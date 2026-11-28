@@ -43,7 +43,23 @@ go run ./cmd/server
 
 The server listens on `127.0.0.1:2222` and stores its database in `./forum.db`, relative to the server's working directory. Run it from the repository directory to use the same database as the setup commands above. The server applies pending database migrations when it starts.
 
-The listener currently accepts connections only from the same machine. For remote access, connect through an SSH tunnel or change the listener address in the server configuration and restrict access with an appropriate firewall.
+The listener currently accepts connections only from the same machine. For remote access, either connect through an SSH tunnel or change the listener address in the server configuration and restrict access with an appropriate firewall. To use a tunnel, run this on the remote client and leave it connected:
+
+```sh
+ssh -L 2222:127.0.0.1:2222 sysadmin@forum-host
+```
+
+Then connect to `127.0.0.1:2222` from another terminal as described below.
+
+## Connect as administrator
+
+The administrator account uses the username and public key supplied to `admin bootstrap`:
+
+```sh
+ssh -i ~/.ssh/id_ed25519 -p 2222 admin@127.0.0.1
+```
+
+From the SSH interface, administrators can create invitations and manage boards and accounts. The same operations are also available through `forumctl`.
 
 ## Create a member account
 
