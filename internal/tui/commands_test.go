@@ -235,8 +235,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 
 	member.output = nil
 	member.execute("ls")
-	if got := strings.Join(member.output, "\n"); got != "boards/" {
-		t.Fatalf("ls at root = %q, want only the immediate boards/ entry", got)
+	if got := strings.Join(member.output, "\n"); got != "boards/\nusers/" {
+		t.Fatalf("ls at root = %q, want immediate boards/ and users/ entries", got)
 	}
 
 	member.output = nil
@@ -294,6 +294,39 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	for _, want := range []string{"Topic title", "Opening post", "A reply"} {
 		if !strings.Contains(topicContent, want) {
 			t.Errorf("show on a topic is missing %q:\n%s", want, topicContent)
+		}
+	}
+}
+
+func TestMemberCanListAndShowUserProfiles(t *testing.T) {
+	actor := service.User{
+		ID: 1, Username: "member", Role: service.RoleMember, Status: service.StatusActive,
+	}
+	users := &testUserSession{
+		actor: actor,
+		profiles: []service.UserProfile{{
+			Username: "alice", DisplayName: "Alice Example",
+			Role: service.RoleMember,
+			JoinedAt: actor.CreatedAt,
+		}},
+	}
+	root := rootNode()
+	member := &sessionModel{
+		user: actor, users: users,
+		location: root, filesystemRoot: root,
+	}
+
+	member.execute("ls /users")
+	if got, want := strings.Join(member.output, "\n"), "alice"; got != want {
+		t.Fatalf("member ls /users = %q, want %q", got, want)
+	}
+
+	member.output = nil
+	member.execute("show /users/alice")
+	got := strings.Join(member.output, "\n")
+	for _, want := range []string{"Username: alice", "Display name: Alice Example", "Role: member", "Joined:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("member show /users/alice is missing %q:\n%s", want, got)
 		}
 	}
 }
