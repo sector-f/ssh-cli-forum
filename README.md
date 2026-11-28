@@ -43,7 +43,7 @@ go run ./cmd/server
 
 The server listens on `127.0.0.1:2222` and stores its database in `./forum.db`, relative to the server's working directory. Run it from the repository directory to use the same database as the setup commands above. The server applies pending database migrations when it starts.
 
-The listener currently accepts connections only from the same machine. For remote access, either connect through an SSH tunnel or change the listener address in the server configuration and restrict access with an appropriate firewall. To use a tunnel, run this on the remote client and leave it connected:
+The listener currently accepts connections only from the same machine. For remote access, either connect through an SSH tunnel or change the listen address in `internal/app/server.go` and restrict access with an appropriate firewall. To use a tunnel, run this on the remote client and leave it connected:
 
 ```sh
 ssh -L 2222:127.0.0.1:2222 sysadmin@forum-host
