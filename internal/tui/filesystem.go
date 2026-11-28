@@ -52,6 +52,9 @@ type usersDirectory struct{}
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if fs.model == nil || fs.model.users == nil {
+		return nil, fmt.Errorf("account service is unavailable")
+	}
 	profile, err := fs.model.users.GetUserProfileByUsername(fs.model.ctx, name)
 	if err != nil {
 		return nil, err
@@ -60,6 +63,9 @@ func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObj
 }
 
 func (d usersDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	if fs.model == nil || fs.model.users == nil {
+		return nil, fmt.Errorf("account service is unavailable")
+	}
 	profiles, err := fs.model.users.ListUserProfiles(fs.model.ctx)
 	if err != nil {
 		return nil, err
