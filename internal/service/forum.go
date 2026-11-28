@@ -33,6 +33,15 @@ type User struct {
 	LastSeenAt  time.Time
 }
 
+// UserProfile is the subset of account information visible to other members.
+// It deliberately excludes internal identifiers, credentials, and account state.
+type UserProfile struct {
+	Username    string
+	DisplayName string
+	Role        string
+	JoinedAt    time.Time
+}
+
 type BoardListing struct {
 	ID          int
 	Slug        string

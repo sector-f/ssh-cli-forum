@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -391,5 +392,83 @@ func TestPathNodeUsesStandardPathJoining(t *testing.T) {
 	child := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
 	if got, want := path.Join(child.Parent().Path(), child.name), "/boards"; got != want {
 		t.Fatalf("joined path = %q, want %q", got, want)
+	}
+}
+
+
+type testUserSession struct {
+	service.UserSession
+	actor    service.User
+	profiles []service.UserProfile
+}
+
+func (s *testUserSession) GetUserByID(_ context.Context, id int) (service.User, error) {
+	if s.actor.ID == id {
+		return s.actor, nil
+	}
+	return service.User{}, service.ErrUserNotFound
+}
+
+func (s *testUserSession) GetUserProfileByUsername(_ context.Context, username string) (service.UserProfile, error) {
+	for _, profile := range s.profiles {
+		if profile.Username == username {
+			return profile, nil
+		}
+	}
+	return service.UserProfile{}, service.ErrUserNotFound
+}
+
+func (s *testUserSession) ListUserProfiles(context.Context) ([]service.UserProfile, error) {
+	return append([]service.UserProfile(nil), s.profiles...), nil
+}
+
+func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
+	joinedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	profile := service.UserProfile{
+		Username: "alice", DisplayName: "Alice Example",
+		Role: service.RoleAdmin, JoinedAt: joinedAt,
+	}
+	users := &testUserSession{profiles: []service.UserProfile{profile}}
+	fs := virtualFilesystem{model: &sessionModel{users: users}}
+
+	entries, err := (usersDirectory{}).ReadDir(fs)
+	if err != nil {
+		t.Fatalf("ReadDir() error = %v", err)
+	}
+	if len(entries) != 1 || entries[0].name != "alice" {
+		t.Fatalf("ReadDir() = %#v, want one alice entry", entries)
+	}
+	object, ok := entries[0].object.(userObject)
+	if !ok || object.profile != profile {
+		t.Fatalf("directory entry object = %#v, want public profile %#v", entries[0].object, profile)
+	}
+
+	lookedUp, err := (usersDirectory{}).Lookup(fs, "alice")
+	if err != nil {
+		t.Fatalf("Lookup() error = %v", err)
+	}
+	lookupObject, ok := lookedUp.(userObject)
+	if !ok || lookupObject.profile != profile {
+		t.Fatalf("Lookup() = %#v, want public profile %#v", lookedUp, profile)
+	}
+
+	content, err := object.Display(fs)
+	if err != nil {
+		t.Fatalf("Display() error = %v", err)
+	}
+	for _, want := range []string{
+		"Username: alice",
+		"Display name: Alice Example",
+		"Role: admin",
+		"Joined: 2026-01-02 03:04:05",
+	} {
+		if !strings.Contains(content, want) {
+			t.Errorf("profile display is missing %q:\\n%s", want, content)
+		}
+	}
+	for _, private := range []string{"ID:", "Status:", "Last seen:", "Public key:", "Invite"} {
+		if strings.Contains(content, private) {
+			t.Errorf("profile display unexpectedly contains private field %q:\\n%s", private, content)
+		}
 	}
 }

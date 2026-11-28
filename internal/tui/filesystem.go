@@ -5,6 +5,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -31,14 +32,71 @@ type displayable interface {
 }
 
 var (
-	_ directory        = (*rootDirectory)(nil)
-	_ directory        = (*boardsDirectory)(nil)
-	_ directory        = (*boardObject)(nil)
-	_ displayable      = (*boardsDirectory)(nil)
-	_ displayable      = (*boardObject)(nil)
-	_ displayable      = (*topicObject)(nil)
-	_ filesystemObject = (*topicObject)(nil)
+	_ directory = (*rootDirectory)(nil)
+
+	_ directory   = (*boardsDirectory)(nil)
+	_ displayable = (*boardsDirectory)(nil)
+
+	_ directory   = (*boardObject)(nil)
+	_ displayable = (*boardObject)(nil)
+
+	_ displayable = (*topicObject)(nil)
+
+	_ directory = (*usersDirectory)(nil)
+
+	_ displayable = (*userObject)(nil)
 )
+
+type usersDirectory struct{}
+
+func (d usersDirectory) Commands() []command { return nil }
+
+func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if fs.model == nil || fs.model.users == nil {
+		return nil, fmt.Errorf("account service is unavailable")
+	}
+	profile, err := fs.model.users.GetUserProfileByUsername(fs.model.ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return userObject{profile: profile}, nil
+}
+
+func (d usersDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	if fs.model == nil || fs.model.users == nil {
+		return nil, fmt.Errorf("account service is unavailable")
+	}
+	profiles, err := fs.model.users.ListUserProfiles(fs.model.ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make([]filesystemEntry, 0, len(profiles))
+	for _, profile := range profiles {
+		entries = append(entries, filesystemEntry{
+			name:   profile.Username,
+			object: userObject{profile: profile},
+		})
+	}
+	return entries, nil
+}
+
+type userObject struct {
+	profile service.UserProfile
+}
+
+func (u userObject) Commands() []command { return nil }
+
+func (u userObject) Display(_ virtualFilesystem) (string, error) {
+	var content strings.Builder
+	fmt.Fprintf(&content, "Username: %s\n", u.profile.Username)
+	if u.profile.DisplayName != "" {
+		fmt.Fprintf(&content, "Display name: %s\n", u.profile.DisplayName)
+	}
+	fmt.Fprintf(&content, "Role: %s\n", u.profile.Role)
+	fmt.Fprintf(&content, "Joined: %s", u.profile.JoinedAt.Format(time.DateTime))
+	return content.String(), nil
+}
 
 // pathNode is one name in the virtual filesystem tree. The same object can be
 // wrapped by different nodes without the object carrying path or parent state.
@@ -77,14 +135,21 @@ type rootDirectory struct{}
 func (rootDirectory) Commands() []command { return nil }
 
 func (rootDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	if name == "boards" {
+	switch name {
+	case "boards":
 		return boardsDirectory{}, nil
+	case "users":
+		return usersDirectory{}, nil
+	default:
+		return nil, fmt.Errorf("no such entry: %s", name)
 	}
-	return nil, fmt.Errorf("no such entry: %s", name)
 }
 
 func (rootDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
-	return []filesystemEntry{{name: "boards", object: boardsDirectory{}}}, nil
+	return []filesystemEntry{
+		{name: "boards", object: boardsDirectory{}},
+		{name: "users", object: usersDirectory{}},
+	}, nil
 }
 
 type boardsDirectory struct{}
@@ -173,7 +238,7 @@ func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 		}
 		for _, thread := range threads {
 			entries = append(entries, filesystemEntry{
-				name: strconv.Itoa(thread.ID),
+				name:   strconv.Itoa(thread.ID),
 				object: topicObject{id: thread.ID},
 			})
 		}
@@ -318,7 +383,6 @@ func (m *sessionModel) filesystem() virtualFilesystem {
 	}
 	return virtualFilesystem{model: m, root: m.filesystemRoot}
 }
-
 
 func (fs virtualFilesystem) Root() *pathNode {
 	if fs.root != nil {

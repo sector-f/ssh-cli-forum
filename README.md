@@ -43,6 +43,7 @@ The main interface is command-oriented and does not use Bubble Tea's alternate s
 - `/boards` is a displayable board listing. `show /boards` displays the board slug, name, and status; `ls /boards` lists the board directories.
 - A board at `/boards/<slug>` is both a directory and a displayable resource: `show` displays its description, status, and topics, while `ls` lists its topic IDs.
 - `/boards/<slug>/<topic-id>` is a topic resource; `show` displays its opening post and replies.
+- `/users` is an authenticated, read-only directory of public member profiles. `ls /users` lists usernames, and `show /users/<username>` displays the username, optional display name, role, and join date.
 - `new` creates a topic from inside a board.
 - `reply` adds a reply from inside a topic.
 - `recent` lists recently active topics with their canonical paths; use `cd <path>` to open one.
@@ -53,7 +54,7 @@ Multi-line post bodies end with a line containing a single period. Enter `/cance
 
 Members can create topics and replies and delete their own topics and replies. Administrators can create and archive boards, create and revoke invitations, list users, and suspend or reactivate accounts.
 
-There is intentionally no `members` or `search` command in this initial version.
+There is intentionally no `members` or `search` command in this initial version; member profiles are browsed through `/users/`.
 
 ## forumctl
 

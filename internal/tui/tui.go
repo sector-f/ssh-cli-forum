@@ -30,7 +30,7 @@ const (
 type sessionModel struct {
 	session ssh.Session
 	ctx     context.Context
-	users   service.UserService
+	users   service.UserSession
 	boards  service.BoardService
 	chat    service.ChatService
 	user    service.User

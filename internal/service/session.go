@@ -93,6 +93,45 @@ func (s *Session) ListUsers(ctx context.Context) ([]User, error) {
 	return s.UserService.ListUsers(ctx)
 }
 
+// GetUserProfileByUsername returns only information intended for other members
+// to see. Profile reads still require an active authenticated session.
+func (s *Session) GetUserProfileByUsername(ctx context.Context, username string) (UserProfile, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return UserProfile{}, err
+	}
+	user, err := s.UserService.GetUserByUsername(ctx, username)
+	if err != nil {
+		return UserProfile{}, err
+	}
+	return publicUserProfile(user), nil
+}
+
+// ListUserProfiles is available to every active member. Administrative account
+// listings remain protected by ListUsers.
+func (s *Session) ListUserProfiles(ctx context.Context) ([]UserProfile, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	users, err := s.UserService.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	profiles := make([]UserProfile, 0, len(users))
+	for _, user := range users {
+		profiles = append(profiles, publicUserProfile(user))
+	}
+	return profiles, nil
+}
+
+func publicUserProfile(user User) UserProfile {
+	return UserProfile{
+		Username:    user.Username,
+		DisplayName: user.DisplayName,
+		Role:        user.Role,
+		JoinedAt:    user.CreatedAt,
+	}
+}
+
 func (s *Session) SetUserStatus(ctx context.Context, username, status string) error {
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
