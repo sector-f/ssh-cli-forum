@@ -1,83 +1,181 @@
 # SSH Community Forum
 
-A small forum reached over SSH, built with Go, Wish, Bubble Tea, and SQLite.
+SSH Community Forum is a self-hosted discussion service that people use through an SSH connection. Discussions are organized into boards and topics, and members can also talk in a persistent global chat.
 
-## Running the server
+Members sign in with SSH keys. An administrator creates invitation codes for new accounts and manages the boards and member accounts.
 
-The SSH server defaults to `127.0.0.1:2222` and uses `./forum.db`.
+## Requirements
 
-```sh
-go run ./cmd/server
-```
+To run the server from source, install:
 
-Users authenticate with SSH public keys. New accounts are created through the `signup` SSH username and require an invitation code. The signup flow and single-use invite behavior are retained.
+- Go 1.24.4 or newer.
+- A C compiler and CGO support, required by the SQLite driver.
+- An OpenSSH client to connect to the server.
 
-## First-time setup
+## Set up the server
 
-Create the database and schema, then create the first administrator account:
+Run the following commands from the repository directory. They create the database, initialize its schema, and create the first administrator account:
 
 ```sh
 go run ./cmd/forumctl --db ./forum.db db migrate
+
 go run ./cmd/forumctl --db ./forum.db admin bootstrap \
   --username admin \
   --public-key-file ~/.ssh/id_ed25519.pub
 ```
 
-Create boards and invitations:
+The public-key file should be an OpenSSH public key, normally the `.pub` file corresponding to the private key you will use to connect.
+
+Create at least one board and an invitation for the first member:
 
 ```sh
-go run ./cmd/forumctl --db ./forum.db board create general "General Discussion" "General topics"
-go run ./cmd/forumctl --db ./forum.db board create programming "Programming" "Software and systems"
+go run ./cmd/forumctl --db ./forum.db board create general "General Discussion" "Topics for the community"
 go run ./cmd/forumctl --db ./forum.db invite create --expires-in 168h
 ```
 
-The generated invitation code is printed once. An administrator can also create invitations from an SSH session with `invite create`.
+The invitation command prints a code. Share it with the person you are inviting. Each invitation can be redeemed once and expires after the selected lifetime; the default is seven days.
 
-## SSH forum commands
+Start the SSH server:
 
-The main interface is command-oriented and does not use Bubble Tea's alternate screen buffer. The `chat` command opens a separate full-screen global chat view in the alternate screen buffer; `/leave` returns to the forum interface.
-
-- `ls [path]` lists the immediate entries in a directory, including both child directories and resources; it does not recurse.
-- `cd <path>` changes the current location without displaying it. `pwd` prints the current path.
-- `show [path]` displays the current resource's content, or the content at the supplied path. Relative paths start at the current location; absolute paths start at the root.
-- `/boards` is a displayable board listing. `show /boards` displays the board slug, name, and status; `ls /boards` lists the board directories.
-- A board at `/boards/<slug>` is both a directory and a displayable resource: `show` displays its description, status, and topics, while `ls` lists its topic IDs.
-- `/boards/<slug>/<topic-id>` is a topic resource; `show` displays its opening post and replies.
-- `/users` is an authenticated, read-only directory of public member profiles. `ls /users` lists usernames, and `show /users/<username>` displays the username, optional display name, role, and join date.
-- `new` creates a topic from inside a board.
-- `reply` adds a reply from inside a topic.
-- `recent` lists recently active topics with their canonical paths; use `cd <path>` to open one.
-- `chat` opens the persistent global chat. Enter a message to post and use `/leave` to return to forum navigation. The most recent 100 messages are loaded on entry; the mouse wheel scrolls history.
-- `help` lists available commands and permissions.
-
-Multi-line post bodies end with a line containing a single period. Enter `/cancel` to abort. Enter `..` to include a literal period on its own line.
-
-Members can create topics and replies and delete their own topics and replies. Administrators can create and archive boards, create and revoke invitations, list users, and suspend or reactivate accounts.
-
-There is intentionally no `members` or `search` command in this initial version; member profiles are browsed through `/users/`.
-
-## forumctl
-
-`forumctl` manages the database directly and does not require an SSH login:
-
-```text
-forumctl --db PATH db migrate
-forumctl --db PATH db status
-forumctl --db PATH db backup ./backup.db
-
-forumctl --db PATH admin bootstrap --username NAME --public-key-file KEY
-
-forumctl --db PATH board create SLUG NAME [DESCRIPTION]
-forumctl --db PATH board list
-forumctl --db PATH board archive SLUG
-
-forumctl --db PATH invite create [--expires-in 168h]
-forumctl --db PATH invite list
-forumctl --db PATH invite revoke CODE
-
-forumctl --db PATH user list
-forumctl --db PATH user suspend USERNAME
-forumctl --db PATH user activate USERNAME
+```sh
+go run ./cmd/server
 ```
 
-The server and normal `forumctl` operations apply pending Goose SQL migrations. Migration files are embedded in the application; add future migrations under `internal/storage/sqlite/migrations/` using Goose's numbered SQL format. `forumctl db status` reports applied versions without applying pending migrations. This branch starts with a fresh initial schema and does not upgrade databases from the earlier prototype; create a new database with `forumctl db migrate`. Backups use SQLite's online `VACUUM INTO` operation.
+The server listens on `127.0.0.1:2222` and stores its database in `./forum.db`, relative to the server's working directory. Run it from the repository directory to use the same database as the setup commands above. The server applies pending database migrations when it starts.
+
+The listener currently accepts connections only from the same machine. For remote access, either connect through an SSH tunnel or change the listen address in `internal/app/server.go` and restrict access with an appropriate firewall. To use a tunnel, run this on the remote client and leave it connected:
+
+```sh
+ssh -L 2222:127.0.0.1:2222 sysadmin@forum-host
+```
+
+Then connect to `127.0.0.1:2222` from another terminal as described below.
+
+## Connect as administrator
+
+The administrator account uses the username and public key supplied to `admin bootstrap`:
+
+```sh
+ssh -i ~/.ssh/id_ed25519 -p 2222 admin@127.0.0.1
+```
+
+From the SSH interface, administrators can create invitations and manage boards and accounts. The same operations are also available through `forumctl`.
+
+## Create a member account
+
+On the member's machine, connect using the SSH key that should be associated with the account:
+
+```sh
+ssh -i ~/.ssh/id_ed25519 -p 2222 signup@127.0.0.1
+```
+
+Enter the invitation code when prompted, then choose a username. Usernames must be 3–20 characters and may contain letters, numbers, underscores, and hyphens.
+
+After signup, connect using the new username and the same SSH key:
+
+```sh
+ssh -i ~/.ssh/id_ed25519 -p 2222 alice@127.0.0.1
+```
+
+Replace `alice` with the username chosen during signup. Omit `-i` when the key is already selected by your SSH client.
+
+## Use the forum
+
+After connecting, enter `help` to see the commands available to your account. The main commands are:
+
+| Command | Description |
+| --- | --- |
+| `pwd` | Show the current location. |
+| `ls [path]` | List the entries in a directory. |
+| `cd <path>` | Move to a directory or topic. |
+| `show [path]` | Display the current resource or the resource at a path. |
+| `recent` | Show recently active topics. |
+| `whoami` | Show your account name, role, and status. |
+| `help [command]` | Show available commands or details for one command. |
+| `chat` | Open the global chat. |
+
+The forum is organized as a browsable path tree:
+
+- `/boards` contains the boards. Use `show /boards` to see each board's slug, name, and status.
+- `/boards/<slug>` is a board. Use `show` to see its description and topics, or `ls` to list its topic IDs.
+- `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
+- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile.
+
+For example, these commands display the topics in the General Discussion board and open topic 42:
+
+```text
+show /boards
+cd /boards/general
+show
+cd 42
+show
+```
+
+You can also pass a path directly to `show` or `ls` without changing your current location. Absolute paths begin with `/`; relative paths begin at your current location. Use `cd ..` to move to the parent directory.
+
+### Create topics and replies
+
+From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
+
+From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies; use `help delete-topic` and `help delete-reply` for command usage.
+
+### Global chat
+
+Run `chat` to enter the global chat. Type a message and press Enter to send it. The most recent 100 messages are shown when you enter; use the mouse wheel to scroll through them. Enter `/leave` to return to forum navigation.
+
+## Administrator commands
+
+Administrator accounts have additional commands in the SSH interface:
+
+| Command | Description |
+| --- | --- |
+| `board list` | List boards. |
+| `board create <slug> <name> [description]` | Create a board. |
+| `board archive <slug>` | Archive a board. |
+| `invite create [duration]` | Create an invitation. The default duration is seven days. |
+| `invite list` | List invitation codes and their status. |
+| `invite revoke <code>` | Revoke an invitation. |
+| `users` | List member accounts. |
+| `user suspend <username>` | Suspend an account. |
+| `user activate <username>` | Reactivate an account. |
+
+## Manage the database with forumctl
+
+`forumctl` manages the SQLite database directly. Use `--db` to select the database file; it defaults to `./forum.db`.
+
+```sh
+# Apply pending schema migrations
+go run ./cmd/forumctl --db ./forum.db db migrate
+
+# Show which migrations have been applied
+go run ./cmd/forumctl --db ./forum.db db status
+
+# Back up the database
+go run ./cmd/forumctl --db ./forum.db db backup ./forum-backup.db
+
+# Manage boards
+go run ./cmd/forumctl --db ./forum.db board list
+go run ./cmd/forumctl --db ./forum.db board create programming "Programming" "Software and systems"
+go run ./cmd/forumctl --db ./forum.db board archive programming
+
+# Manage invitations
+go run ./cmd/forumctl --db ./forum.db invite create --expires-in 168h
+go run ./cmd/forumctl --db ./forum.db invite list
+go run ./cmd/forumctl --db ./forum.db invite revoke INVITATION_CODE
+
+# Manage accounts
+go run ./cmd/forumctl --db ./forum.db user list
+go run ./cmd/forumctl --db ./forum.db user suspend alice
+go run ./cmd/forumctl --db ./forum.db user activate alice
+```
+
+The server and database-management commands apply pending migrations automatically, except for `db status`, which only reports the current migration state. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
+
+## Development
+
+Run the test suite and static analysis from the repository directory:
+
+```sh
+go test ./...
+go vet ./...
+```
