@@ -52,41 +52,44 @@ type usersDirectory struct{}
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	user, err := fs.model.users.GetUserByUsername(fs.model.ctx, name)
+	profile, err := fs.model.users.GetUserProfileByUsername(fs.model.ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return userObject{user: user}, nil
+	return userObject{profile: profile}, nil
 }
 
 func (d usersDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	users, err := fs.model.users.ListUsers(fs.model.ctx)
+	profiles, err := fs.model.users.ListUserProfiles(fs.model.ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	entries := make([]filesystemEntry, 0, len(users))
-	for _, user := range users {
+	entries := make([]filesystemEntry, 0, len(profiles))
+	for _, profile := range profiles {
 		entries = append(entries, filesystemEntry{
-			name:   user.Username,
-			object: userObject{user: user},
+			name:   profile.Username,
+			object: userObject{profile: profile},
 		})
 	}
 	return entries, nil
 }
 
 type userObject struct {
-	user service.User
+	profile service.UserProfile
 }
 
 func (u userObject) Commands() []command { return nil }
 
-func (u userObject) Display(fs virtualFilesystem) (string, error) {
-	return fmt.Sprintf(
-		"Username: %s\nCreated at: %s\n",
-		u.user.Username,
-		u.user.CreatedAt.Format(time.DateTime),
-	), nil
+func (u userObject) Display(_ virtualFilesystem) (string, error) {
+	var content strings.Builder
+	fmt.Fprintf(&content, "Username: %s\\n", u.profile.Username)
+	if u.profile.DisplayName != "" {
+		fmt.Fprintf(&content, "Display name: %s\\n", u.profile.DisplayName)
+	}
+	fmt.Fprintf(&content, "Role: %s\\n", u.profile.Role)
+	fmt.Fprintf(&content, "Joined: %s", u.profile.JoinedAt.Format(time.DateTime))
+	return content.String(), nil
 }
 
 // pathNode is one name in the virtual filesystem tree. The same object can be
