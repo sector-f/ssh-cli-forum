@@ -41,9 +41,28 @@ Start the SSH server:
 go run ./cmd/server
 ```
 
-The server listens on `127.0.0.1:2222` and stores its database in `./forum.db`, relative to the server's working directory. Run it from the repository directory to use the same database as the setup commands above. The server applies pending database migrations when it starts.
+The server listens on `127.0.0.1:2222` by default and uses `./forum.db`, relative to its working directory. These defaults match the database setup commands above. The server applies pending database migrations when it starts.
 
-The listener currently accepts connections only from the same machine. For remote access, either connect through an SSH tunnel or change the listen address in `internal/app/server.go` and restrict access with an appropriate firewall. To use a tunnel, run this on the remote client and leave it connected:
+On first startup, Wish generates an Ed25519 SSH host key pair at `id_ed25519` and `id_ed25519.pub` in the working directory. Keep the private key file: clients use it to identify the server, and replacing it changes the server's host key.
+
+The server accepts these flags:
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--listen` | `127.0.0.1:2222` | SSH listen address. |
+| `--db` | `./forum.db` | SQLite database path. |
+| `--host-key-path` | `id_ed25519` | Path to the SSH host private key. Wish generates an Ed25519 key pair at this path when it does not exist. |
+
+Relative database and host-key paths are resolved from the server's working directory. For example, to listen for connections on all network interfaces while keeping the server data under `/var/lib/ssh-community-forum`:
+
+```sh
+go run ./cmd/server \
+  --listen 0.0.0.0:2222 \
+  --db /var/lib/ssh-community-forum/forum.db \
+  --host-key-path /var/lib/ssh-community-forum/id_ed25519
+```
+
+The default listener accepts connections only from the same machine. For direct remote access, set `--listen` to an externally reachable address and restrict access with an appropriate firewall. Alternatively, connect through an SSH tunnel. Run this on the remote client and leave it connected:
 
 ```sh
 ssh -L 2222:127.0.0.1:2222 sysadmin@forum-host
