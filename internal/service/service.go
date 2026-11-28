@@ -81,6 +81,8 @@ type BoardService interface {
 type UserSession interface {
 	GetUserByID(ctx context.Context, id int) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
+	GetUserProfileByUsername(ctx context.Context, username string) (UserProfile, error)
+	ListUserProfiles(ctx context.Context) ([]UserProfile, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
 	RevokeInvite(ctx context.Context, code string) error
 	ListUsers(ctx context.Context) ([]User, error)
