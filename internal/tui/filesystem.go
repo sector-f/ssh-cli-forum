@@ -83,11 +83,11 @@ func (u userObject) Commands() []command { return nil }
 
 func (u userObject) Display(_ virtualFilesystem) (string, error) {
 	var content strings.Builder
-	fmt.Fprintf(&content, "Username: %s\\n", u.profile.Username)
+	fmt.Fprintf(&content, "Username: %s\n", u.profile.Username)
 	if u.profile.DisplayName != "" {
-		fmt.Fprintf(&content, "Display name: %s\\n", u.profile.DisplayName)
+		fmt.Fprintf(&content, "Display name: %s\n", u.profile.DisplayName)
 	}
-	fmt.Fprintf(&content, "Role: %s\\n", u.profile.Role)
+	fmt.Fprintf(&content, "Role: %s\n", u.profile.Role)
 	fmt.Fprintf(&content, "Joined: %s", u.profile.JoinedAt.Format(time.DateTime))
 	return content.String(), nil
 }
