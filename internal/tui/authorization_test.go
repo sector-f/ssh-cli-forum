@@ -1,0 +1,99 @@
+package tui
+
+import (
+	"context"
+	"testing"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
+)
+
+type failingPermissionUserSession struct {
+	service.UserSession
+}
+
+func (failingPermissionUserSession) GetUserByID(context.Context, int) (service.User, error) {
+	return service.User{}, service.ErrUserNotFound
+}
+
+func TestCommandCapabilitiesFailClosed(t *testing.T) {
+	adminCommand := command{Capabilities: []service.Capability{service.CapabilityAdmin}}
+	unknownCapabilityCommand := command{Capabilities: []service.Capability{"superuser"}}
+
+	tests := []struct {
+		name string
+		user service.User
+		cmds []command
+		want bool
+	}{
+		{
+			name: "member command for member",
+			user: service.User{ID: 1, Role: service.RoleMember, Status: service.StatusActive},
+			want: true,
+		},
+		{
+			name: "admin command for administrator",
+			user: service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
+			cmds: []command{adminCommand},
+			want: true,
+		},
+		{
+			name: "admin command for member",
+			user: service.User{ID: 1, Role: service.RoleMember, Status: service.StatusActive},
+			cmds: []command{adminCommand},
+		},
+		{
+			name: "unknown role",
+			user: service.User{ID: 1, Role: "moderator", Status: service.StatusActive},
+		},
+		{
+			name: "unknown capability",
+			user: service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
+			cmds: []command{unknownCapabilityCommand},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			model := &sessionModel{user: test.user}
+			if got := model.hasCommandCapabilities(test.cmds...); got != test.want {
+				t.Fatalf("hasCommandCapabilities() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestCommandCapabilitiesRefreshAccountAndRevokeStaleAccess(t *testing.T) {
+	adminCommand := command{Capabilities: []service.Capability{service.CapabilityAdmin}}
+
+	t.Run("suspended account", func(t *testing.T) {
+		admin := service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusSuspended}
+		model := &sessionModel{
+			user:  service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
+			users: &testUserSession{actor: admin},
+		}
+		if model.hasCommandCapabilities(adminCommand) {
+			t.Fatal("suspended administrator retained command access")
+		}
+	})
+
+	t.Run("unknown account status", func(t *testing.T) {
+		user := service.User{ID: 1, Role: service.RoleMember, Status: "pending"}
+		model := &sessionModel{user: user, users: &testUserSession{actor: user}}
+		if model.hasCommandCapabilities() {
+			t.Fatal("account with unknown status retained command access")
+		}
+	})
+
+	t.Run("account refresh failure", func(t *testing.T) {
+		model := &sessionModel{
+			user:  service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
+			users: failingPermissionUserSession{},
+		}
+		if model.hasCommandCapabilities(adminCommand) {
+			t.Fatal("failed account refresh retained administrator command access")
+		}
+		if model.user.Role != "" {
+			t.Fatalf("cached role remained after failed refresh: %q", model.user.Role)
+		}
+	})
+}
