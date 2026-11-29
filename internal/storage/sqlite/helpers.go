@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"database/sql"
 	"time"
 )
 
@@ -22,13 +21,6 @@ func parseTime(value string) time.Time {
 		}
 	}
 	return time.Time{}
-}
-
-func nullableText(value sql.NullString) string {
-	if value.Valid {
-		return value.String
-	}
-	return ""
 }
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows.

@@ -115,6 +115,41 @@ func TestConcurrentInviteRedemption(t *testing.T) {
 	}
 }
 
+// A revoke and a registration racing on the same invite must not leave it both
+// redeemed and revoked. _txlock=immediate serializes the two transactions, so
+// whichever commits second reads the first's result and is cleanly refused.
+func TestConcurrentRevokeVsRegister(t *testing.T) {
+	stores := openHandles(t, 2)
+	ctx := context.Background()
+	if err := stores[0].CreateInvite(ctx, "shared", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	errs := race(2, func(i int) error {
+		if i == 0 {
+			return stores[0].RevokeInvite(ctx, "shared")
+		}
+		return stores[1].CreateUser(ctx, "alice", []byte{1}, "shared", service.RoleMember)
+	})
+	revokeErr, registerErr := errs[0], errs[1]
+
+	switch {
+	case revokeErr == nil && errors.Is(registerErr, service.ErrInviteRevoked):
+		// Revoke committed first; registration was correctly refused.
+	case registerErr == nil && errors.Is(revokeErr, service.ErrInviteRedeemed):
+		// Registration committed first; revoke was correctly refused.
+	default:
+		t.Fatalf("inconsistent outcome: revoke err = %v, register err = %v", revokeErr, registerErr)
+	}
+
+	inv, err := loadInvite(ctx, stores[0].db, "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if redeemed, revoked := inv.RedeemedBy != "", !inv.RevokedAt.IsZero(); redeemed == revoked {
+		t.Fatalf("invite must be exactly one of redeemed or revoked, got redeemedBy=%q revoked=%v", inv.RedeemedBy, revoked)
+	}
+}
+
 func TestCreateUserRejectsBadInvites(t *testing.T) {
 	store := openHandles(t, 1)[0]
 	ctx := context.Background()

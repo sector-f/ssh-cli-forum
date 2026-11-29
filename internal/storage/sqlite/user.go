@@ -35,12 +35,12 @@ func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, 
 		return err
 	}
 
-	var exists int
 	_, err = tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
 		VALUES (?, ?, ?, ?, 'active', ?)`,
 		username, pubKey, inviteCode, role, nowText())
 	if err != nil {
 		if isUniqueConstraint(err) {
+			var exists int
 			if lookupErr := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
 				return fmt.Errorf("check conflicting username: %w", lookupErr)
 			}
