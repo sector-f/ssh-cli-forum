@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -8,12 +9,15 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
+// commandArgument declares one positional argument of a command. A command's
+// []commandArgument is the single source of truth for its usage text, its
+// tab-completion, and its argument-count validation, so adding a command means
+// describing its arguments here and nothing else.
 type commandArgument struct {
 	Name        string
 	Description string
 	Optional    bool
 	Variadic    bool
-	Candidates  []string
 	Completer   completionProvider
 }
 
@@ -26,21 +30,38 @@ type command struct {
 	Group        string
 	Capabilities []service.Capability
 	Arguments    []commandArgument
-	Args         commandArgsValidator
 	Subcommands  []command
 	Handler      commandHandler
 }
 
+// argument declares a required single-value argument.
 func argument(name, description string) commandArgument {
 	return commandArgument{Name: name, Description: description}
 }
 
+// optionalArgument declares an optional single-value argument. Optional
+// arguments must follow all required ones.
 func optionalArgument(name, description string) commandArgument {
 	return commandArgument{Name: name, Description: description, Optional: true}
 }
 
+// variadicArgument declares a required argument that takes one or more values.
+// It must be the last argument.
+func variadicArgument(name, description string) commandArgument {
+	return commandArgument{Name: name, Description: description, Variadic: true}
+}
+
+// optionalVariadicArgument declares a trailing argument that takes zero or more
+// values. It must be the last argument.
 func optionalVariadicArgument(name, description string) commandArgument {
 	return commandArgument{Name: name, Description: description, Optional: true, Variadic: true}
+}
+
+// completedBy attaches a tab-completion provider to an argument, so an argument
+// carries its own completion alongside its name and arity.
+func (a commandArgument) completedBy(provider completionProvider) commandArgument {
+	a.Completer = provider
+	return a
 }
 
 func commandCall(fn func(*sessionModel, []string)) commandHandler {
@@ -66,86 +87,76 @@ func commandRegistry() []command {
 				optionalArgument("command", "Command to describe."),
 				optionalArgument("subcommand", "Subcommand to describe."),
 			},
-			Args:    RangeArgs(0, 2),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.help(args) }),
 		},
 		{
 			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
-			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.addOutput(m.currentLocation().Path()) }),
 		},
 		{
 			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
-			Arguments: []commandArgument{{Name: "path", Description: "Location to list.", Optional: true, Completer: completeFilesystemPaths}},
-			Args:      MaximumNArgs(1),
+			Arguments: []commandArgument{optionalArgument("path", "Location to list.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.listLocation(args) }),
 		},
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
-			Arguments: []commandArgument{{Name: "path", Description: "Destination; use .. for the parent location.", Completer: completeFilesystemPaths}},
-			Args:      ExactArgs(1),
+			Arguments: []commandArgument{argument("path", "Destination; use .. for the parent location.").completedBy(completeFilesystemPaths)},
 			Handler:   func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
-			Arguments: []commandArgument{{Name: "path", Description: "Location to display; defaults to the current location.", Optional: true, Completer: completeFilesystemPaths}},
-			Args:      MaximumNArgs(1),
+			Arguments: []commandArgument{optionalArgument("path", "Location to display; defaults to the current location.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
 		},
 		{
 			Name: "recent", Group: "Navigation", Description: "List recently active topics.",
-			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.listRecentTopics() }),
 		},
 		{
 			Name: "whoami", Group: "General", Description: "Show your account name, role, and status.",
-			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) {
 				m.addOutput(fmt.Sprintf("%s (role: %s, status: %s)", m.user.Username, m.user.Role, m.user.Status))
 			}),
 		},
 		{
 			Name: "delete-topic", Group: "Posting", Description: "Delete a topic you authored by ID.",
-			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete.", Completer: completeRecentTopicIDs}},
-			Args:      ExactArgs(1),
+			Arguments: []commandArgument{argument("topic-id", "Topic to delete.").completedBy(completeRecentTopicIDs)},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
 			Name: "board", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage forum boards.",
 			Subcommands: []command{
-				{Name: "list", Description: "List boards.", Args: NoArgs(), Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
-				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Args: MinimumNArgs(2), Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
-				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{{Name: "slug", Description: "Board slug.", Completer: completeDirectory("/boards")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
+				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
+				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
+				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
 			},
 		},
 		{
 			Name: "invite", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage member invitations.",
 			Subcommands: []command{
-				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Args: MaximumNArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
-				{Name: "list", Description: "List invitation codes and their status.", Args: NoArgs(), Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminInvites() })},
-				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{{Name: "code", Description: "Invitation code.", Completer: completeActiveInviteCodes}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
+				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
+				{Name: "list", Description: "List invitation codes and their status.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminInvites() })},
+				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{argument("code", "Invitation code.").completedBy(completeActiveInviteCodes)}, Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
 			},
 		},
 		{
 			Name: "users", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "List registered members.",
-			Args:        NoArgs(),
 			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
 		},
 		{
 			Name: "user", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage member account status.",
 			Subcommands: []command{
-				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to suspend.", Completer: completeDirectory("/users")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
-				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to activate.", Completer: completeDirectory("/users")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
+				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{argument("username", "Member to suspend.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
+				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{argument("username", "Member to activate.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
 			},
 		},
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
 			Description: "Disconnect from the SSH session.",
-			Args:        NoArgs(),
 			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) {
 				m.addOutput("Disconnecting.")
 				return true, nil
@@ -158,7 +169,6 @@ func boardCommands() []command {
 	return []command{
 		{
 			Name: "new", Group: "Board", Description: "Create a topic in the current board.",
-			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startNewTopic() }),
 		},
 	}
@@ -168,19 +178,16 @@ func threadCommands() []command {
 	return []command{
 		{
 			Name: "reply", Group: "Topic", Description: "Reply to the current topic.",
-			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startReply() }),
 		},
 		{
 			Name: "delete-topic", Group: "Topic", Description: "Delete the current topic or another topic by ID.",
-			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete; defaults to the current topic.", Optional: true, Completer: completeRecentTopicIDs}},
-			Args:      RangeArgs(0, 1),
+			Arguments: []commandArgument{optionalArgument("topic-id", "Topic to delete; defaults to the current topic.").completedBy(completeRecentTopicIDs)},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
 			Name: "delete-reply", Group: "Topic", Description: "Delete a reply you authored.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
-			Args:      ExactArgs(1),
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnReply(args) }),
 		},
 	}
@@ -347,6 +354,34 @@ func commandNamesForContext(m *sessionModel) []string {
 		names = append(names, candidate.Aliases...)
 	}
 	return names
+}
+
+var (
+	errTooFewArguments  = errors.New("not enough arguments")
+	errTooManyArguments = errors.New("too many arguments")
+)
+
+// validateArgs checks the given positional arguments against the command's
+// declared Arguments — the one place its arity is specified. Required (non-
+// optional) arguments set the minimum; a trailing variadic argument removes the
+// maximum. The accompanying usage line (printed by the dispatcher) shows the
+// expected shape, so the error only needs to say which way the count is wrong.
+func (c command) validateArgs(args []string) error {
+	required := 0
+	for _, arg := range c.Arguments {
+		if !arg.Optional {
+			required++
+		}
+	}
+	acceptsExtra := len(c.Arguments) > 0 && c.Arguments[len(c.Arguments)-1].Variadic
+	switch {
+	case len(args) < required:
+		return errTooFewArguments
+	case !acceptsExtra && len(args) > len(c.Arguments):
+		return errTooManyArguments
+	default:
+		return nil
+	}
 }
 
 func commandUsage(cmd command, prefix string) string {

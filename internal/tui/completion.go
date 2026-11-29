@@ -222,16 +222,12 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 	if !ok {
 		return nil
 	}
-	options := make([]completionCandidate, 0, len(arg.Candidates))
-	for _, candidate := range arg.Candidates {
-		options = append(options, completionCandidate{Value: candidate})
+	if arg.Completer == nil {
+		return nil
 	}
-	if arg.Completer != nil {
-		provided, err := arg.Completer(m, prefix)
-		if err != nil {
-			return nil
-		}
-		options = append(options, provided...)
+	options, err := arg.Completer(m, prefix)
+	if err != nil {
+		return nil
 	}
 	return matchingCompletionCandidates(options, prefix)
 }

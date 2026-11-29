@@ -334,11 +334,7 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		m.fail(service.ErrPermissionDenied)
 		return false, nil
 	}
-	if cmd.Args == nil {
-		m.addOutput("Command is not available.")
-		return false, nil
-	}
-	if err := cmd.Args(cmd, cmdArgs); err != nil {
+	if err := cmd.validateArgs(cmdArgs); err != nil {
 		m.addOutput("Error: " + err.Error())
 		m.addOutput("Usage: " + commandUsage(cmd, prefix))
 		return false, nil
