@@ -3,6 +3,8 @@ package tui
 import (
 	"reflect"
 	"testing"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func TestCompletionContext(t *testing.T) {
@@ -78,7 +80,7 @@ func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
 		"warehouse": testLeafObject{},
 	}}
 	root := &pathNode{object: testDirectoryObject{children: map[string]filesystemObject{"rooms": rooms}}}
-	model := &sessionModel{location: root, filesystemRoot: root}
+	model := &sessionModel{location: root, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive},}
 
 	relative := model.completionOptions([]string{"cd"}, "rooms/w")
 	if got, want := displayCompletionCandidates(relative), []string{"rooms/warehouse", "rooms/workshop/"}; !reflect.DeepEqual(got, want) {
@@ -109,7 +111,7 @@ func TestPathCompletionOffersParentFromNonDirectoryLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &sessionModel{location: topic, filesystemRoot: root}
+	model := &sessionModel{location: topic, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive},}
 	got := model.completionOptions([]string{"cd"}, "..")
 	if values := displayCompletionCandidates(got); !reflect.DeepEqual(values, []string{".."}) {
 		t.Fatalf("parent completion from a resource = %v, want [..]", values)
