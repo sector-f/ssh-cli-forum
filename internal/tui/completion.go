@@ -193,7 +193,7 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 	}
 
 	cmd, ok := m.lookupAvailableCommand(before[0])
-	if !ok || !m.hasPermission(cmd.Permission) {
+	if !ok || !m.hasCommandCapabilities(cmd) {
 		return nil
 	}
 	precedingArgs := before[1:]
@@ -208,7 +208,7 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 			return matchingCompletionCandidates(options, prefix)
 		}
 		subcommand, found := lookupSubcommand(cmd, precedingArgs[0])
-		if !found || !m.hasPermission(effectivePermission(cmd, subcommand)) {
+		if !found || !m.hasCommandCapabilities(cmd, subcommand) {
 			return nil
 		}
 		cmd = subcommand
