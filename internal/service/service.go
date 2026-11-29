@@ -49,12 +49,19 @@ type AccountStore interface {
 	SetUserStatus(ctx context.Context, username, status string) error
 }
 
+// UserAuthenticator verifies stored credentials and records successful logins.
+// Account-access policy is applied by the caller using the returned account.
+type UserAuthenticator interface {
+	AuthenticateUser(ctx context.Context, username string, givenKey []byte) (User, bool, error)
+	UpdateLastSeen(ctx context.Context, userID int) error
+}
+
 type UserService interface {
 	AccountStore
 	ListInvites(ctx context.Context) ([]Invite, error)
 	RevokeInvite(ctx context.Context, code string) error
 	GetUserByID(ctx context.Context, id int) (User, error)
-	AuthenticateUser(ctx context.Context, username string, givenKey []byte) (bool, error)
+	UserAuthenticator
 }
 type BoardAdminStore interface {
 	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error
