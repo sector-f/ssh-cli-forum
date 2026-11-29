@@ -65,6 +65,7 @@ func TestRequireRoomOwnerOrAdmin(t *testing.T) {
 		{name: "administrator", user: User{ID: 20, Role: RoleAdmin}},
 		{name: "other member", user: User{ID: 20, Role: RoleMember}, want: ErrPermissionDenied},
 		{name: "unknown role", user: User{ID: 20, Role: "moderator"}, want: ErrPermissionDenied},
+		{name: "unknown owner role", user: User{ID: 10, Role: "moderator"}, want: ErrPermissionDenied},
 	}
 
 	for _, test := range tests {
