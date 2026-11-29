@@ -95,5 +95,8 @@ func TestCommandCapabilitiesRefreshAccountAndRevokeStaleAccess(t *testing.T) {
 		if model.user.Role != "" {
 			t.Fatalf("cached role remained after failed refresh: %q", model.user.Role)
 		}
+		if model.user.ID != 1 {
+			t.Fatalf("actor ID was lost after failed refresh: got %d, want 1", model.user.ID)
+		}
 	})
 }
