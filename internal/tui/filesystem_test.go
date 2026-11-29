@@ -334,7 +334,6 @@ func (s *testBoardService) ListCommentsPage(_ context.Context, threadID, page, p
 	return append([]service.Comment(nil), comments[start:end]...), len(comments), nil
 }
 
-
 func TestBoardReadDirReturnsEveryTopicAcrossPages(t *testing.T) {
 	threads := make([]service.ThreadListing, 105)
 	for i := range threads {
@@ -403,9 +402,9 @@ func TestBoardAndTopicDisplayTheirOwnContent(t *testing.T) {
 		}
 	}
 	boardService := &testBoardService{
-		threads: map[int][]service.ThreadListing{7: threads},
+		threads:       map[int][]service.ThreadListing{7: threads},
 		threadDetails: map[int]service.Thread{42: thread},
-		comments: map[int][]service.Comment{42: comments},
+		comments:      map[int][]service.Comment{42: comments},
 	}
 	fs := virtualFilesystem{model: &sessionModel{boards: boardService}}
 	boardContent, err := board.Display(fs)
@@ -439,7 +438,6 @@ func TestPathNodeUsesStandardPathJoining(t *testing.T) {
 		t.Fatalf("joined path = %q, want %q", got, want)
 	}
 }
-
 
 type testUserSession struct {
 	service.UserSession

@@ -692,8 +692,6 @@ func (m *sessionModel) cancelComposition() {
 	m.resetComposition()
 }
 
-
-
 func (m *sessionModel) deleteOwnTopic(args []string) {
 	id, err := m.targetID(args)
 	if err != nil {

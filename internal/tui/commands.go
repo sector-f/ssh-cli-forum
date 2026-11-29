@@ -20,15 +20,15 @@ type commandArgument struct {
 type commandHandler func(*sessionModel, []string) (bool, tea.Cmd)
 
 type command struct {
-	Name        string
-	Aliases     []string
-	Description string
-	Group       string
+	Name         string
+	Aliases      []string
+	Description  string
+	Group        string
 	Capabilities []service.Capability
 	Arguments    []commandArgument
-	Args        commandArgsValidator
-	Subcommands []command
-	Handler     commandHandler
+	Args         commandArgsValidator
+	Subcommands  []command
+	Handler      commandHandler
 }
 
 func argument(name, description string) commandArgument {
@@ -66,35 +66,35 @@ func commandRegistry() []command {
 				optionalArgument("command", "Command to describe."),
 				optionalArgument("subcommand", "Subcommand to describe."),
 			},
-			Args: RangeArgs(0, 2),
+			Args:    RangeArgs(0, 2),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.help(args) }),
 		},
 		{
 			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
-			Args: NoArgs(),
+			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.addOutput(m.currentLocation().Path()) }),
 		},
 		{
 			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
 			Arguments: []commandArgument{{Name: "path", Description: "Location to list.", Optional: true, Completer: completeFilesystemPaths}},
-			Args: MaximumNArgs(1),
-			Handler: commandCall(func(m *sessionModel, args []string) { m.listLocation(args) }),
+			Args:      MaximumNArgs(1),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.listLocation(args) }),
 		},
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
 			Arguments: []commandArgument{{Name: "path", Description: "Destination; use .. for the parent location.", Completer: completeFilesystemPaths}},
-			Args: ExactArgs(1),
-			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
+			Args:      ExactArgs(1),
+			Handler:   func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
 			Arguments: []commandArgument{{Name: "path", Description: "Location to display; defaults to the current location.", Optional: true, Completer: completeFilesystemPaths}},
-			Args: MaximumNArgs(1),
-			Handler: commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
+			Args:      MaximumNArgs(1),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
 		},
 		{
 			Name: "recent", Group: "Navigation", Description: "List recently active topics.",
-			Args: NoArgs(),
+			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.listRecentTopics() }),
 		},
 		{
@@ -107,8 +107,8 @@ func commandRegistry() []command {
 		{
 			Name: "delete-topic", Group: "Posting", Description: "Delete a topic you authored by ID.",
 			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete.", Completer: completeRecentTopicIDs}},
-			Args: ExactArgs(1),
-			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
+			Args:      ExactArgs(1),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
 			Name: "board", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
@@ -131,8 +131,8 @@ func commandRegistry() []command {
 		{
 			Name: "users", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "List registered members.",
-			Args: NoArgs(),
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
+			Args:        NoArgs(),
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
 		},
 		{
 			Name: "user", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
@@ -145,7 +145,7 @@ func commandRegistry() []command {
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
 			Description: "Disconnect from the SSH session.",
-			Args: NoArgs(),
+			Args:        NoArgs(),
 			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) {
 				m.addOutput("Disconnecting.")
 				return true, nil
@@ -158,7 +158,7 @@ func boardCommands() []command {
 	return []command{
 		{
 			Name: "new", Group: "Board", Description: "Create a topic in the current board.",
-			Args: NoArgs(),
+			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startNewTopic() }),
 		},
 	}
@@ -168,20 +168,20 @@ func threadCommands() []command {
 	return []command{
 		{
 			Name: "reply", Group: "Topic", Description: "Reply to the current topic.",
-			Args: NoArgs(),
+			Args:    NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startReply() }),
 		},
 		{
 			Name: "delete-topic", Group: "Topic", Description: "Delete the current topic or another topic by ID.",
 			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete; defaults to the current topic.", Optional: true, Completer: completeRecentTopicIDs}},
-			Args: RangeArgs(0, 1),
-			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
+			Args:      RangeArgs(0, 1),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
 			Name: "delete-reply", Group: "Topic", Description: "Delete a reply you authored.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
-			Args: ExactArgs(1),
-			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnReply(args) }),
+			Args:      ExactArgs(1),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnReply(args) }),
 		},
 	}
 }
@@ -365,4 +365,3 @@ func commandUsage(cmd command, prefix string) string {
 	}
 	return name
 }
-

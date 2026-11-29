@@ -12,7 +12,7 @@ func TestWorldCommandScopes(t *testing.T) {
 	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
 	rooms := &pathNode{name: "rooms", object: roomsDirectory{}, parent: world}
 	room := &pathNode{
-		name: "workshop",
+		name:   "workshop",
 		object: roomObject{room: service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop"}},
 		parent: rooms,
 	}

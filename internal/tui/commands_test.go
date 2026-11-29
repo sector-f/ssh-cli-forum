@@ -169,7 +169,7 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := &sessionModel{
-				user: service.User{Role: test.role},
+				user:     service.User{Role: test.role},
 				location: test.location,
 			}
 			model.help(nil)
@@ -219,7 +219,6 @@ func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	}
 }
 
-
 func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
 	root := rootNode()
 	admin := &sessionModel{
@@ -228,7 +227,7 @@ func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
 			{ID: 1, Slug: "general", Name: "General", Status: service.BoardActive},
 			{ID: 2, Slug: "development", Name: "Development", Status: service.BoardActive},
 		}},
-		location: root,
+		location:       root,
 		filesystemRoot: root,
 	}
 
@@ -267,9 +266,9 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	}
 	root := rootNode()
 	member := &sessionModel{
-		user: service.User{Role: service.RoleMember},
-		boards: boardService,
-		location: root,
+		user:           service.User{Role: service.RoleMember},
+		boards:         boardService,
+		location:       root,
 		filesystemRoot: root,
 	}
 
@@ -356,7 +355,7 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 		actor: actor,
 		profiles: []service.UserProfile{{
 			Username: "alice", DisplayName: "Alice Example",
-			Role: service.RoleMember,
+			Role:     service.RoleMember,
 			JoinedAt: actor.CreatedAt,
 		}},
 	}
