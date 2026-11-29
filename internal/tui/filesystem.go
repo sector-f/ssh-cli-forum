@@ -31,8 +31,28 @@ type displayable interface {
 	Display(virtualFilesystem) (string, error)
 }
 
+// inheritedCommandProvider lets an object make selected commands available
+// throughout its subtree without changing the commands owned by each child.
+type inheritedCommandProvider interface {
+	InheritedCommands() []command
+}
+
 var (
 	_ directory = (*rootDirectory)(nil)
+
+	_ directory   = (*worldDirectory)(nil)
+	_ displayable = (*worldDirectory)(nil)
+
+	_ directory   = (*roomsDirectory)(nil)
+	_ displayable = (*roomsDirectory)(nil)
+
+	_ directory   = (*roomObject)(nil)
+	_ displayable = (*roomObject)(nil)
+
+	_ directory   = (*itemsDirectory)(nil)
+	_ directory   = (*doorsDirectory)(nil)
+	_ displayable = (*itemObject)(nil)
+	_ displayable = (*doorObject)(nil)
 
 	_ directory   = (*boardsDirectory)(nil)
 	_ displayable = (*boardsDirectory)(nil)
@@ -140,6 +160,8 @@ func (rootDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject,
 		return boardsDirectory{}, nil
 	case "users":
 		return usersDirectory{}, nil
+	case "world":
+		return worldDirectory{}, nil
 	default:
 		return nil, fmt.Errorf("no such entry: %s", name)
 	}
@@ -149,7 +171,240 @@ func (rootDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
+		{name: "world", object: worldDirectory{}},
 	}, nil
+}
+
+type worldDirectory struct{}
+
+func (worldDirectory) Commands() []command { return worldCommands() }
+
+func (worldDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
+	if name != "rooms" {
+		return nil, fmt.Errorf("no such entry: %s", name)
+	}
+	return roomsDirectory{}, nil
+}
+
+func (worldDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+	return []filesystemEntry{{name: "rooms", object: roomsDirectory{}}}, nil
+}
+
+func (d worldDirectory) Display(fs virtualFilesystem) (string, error) {
+	return (roomsDirectory{}).Display(fs)
+}
+
+type roomsDirectory struct{}
+
+func (roomsDirectory) Commands() []command { return nil }
+
+func (roomsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return nil, fmt.Errorf("world service is unavailable")
+	}
+	room, err := fs.model.world.GetRoomBySlug(fs.model.ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return roomObject{room: room}, nil
+}
+
+func (roomsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return nil, fmt.Errorf("world service is unavailable")
+	}
+	rooms, err := fs.model.world.ListRooms(fs.model.ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]filesystemEntry, 0, len(rooms))
+	for _, room := range rooms {
+		entries = append(entries, filesystemEntry{name: room.Slug, object: roomObject{room: room}})
+	}
+	return entries, nil
+}
+
+func (roomsDirectory) Display(fs virtualFilesystem) (string, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return "", fmt.Errorf("world service is unavailable")
+	}
+	rooms, err := fs.model.world.ListRooms(fs.model.ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(rooms) == 0 {
+		return "The world is empty. Use 'create-room' here to create the first room.", nil
+	}
+	var content strings.Builder
+	content.WriteString("ROOM                 OWNER                DESCRIPTION\n")
+	for _, room := range rooms {
+		description := room.Description
+		if len([]rune(description)) > 48 {
+			description = string([]rune(description)[:45]) + "..."
+		}
+		fmt.Fprintf(&content, "%-20s %-20s %s\n", room.Slug, room.Owner, description)
+	}
+	return strings.TrimRight(content.String(), "\n"), nil
+}
+
+type roomObject struct {
+	room service.WorldRoom
+}
+
+func (roomObject) Commands() []command { return roomCommands() }
+
+func (roomObject) InheritedCommands() []command { return roomCommands() }
+
+func (r roomObject) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
+	switch name {
+	case "items":
+		return itemsDirectory{room: r.room}, nil
+	case "doors":
+		return doorsDirectory{room: r.room}, nil
+	default:
+		return nil, fmt.Errorf("no such entry: %s", name)
+	}
+}
+
+func (r roomObject) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+	return []filesystemEntry{
+		{name: "doors", object: doorsDirectory{room: r.room}},
+		{name: "items", object: itemsDirectory{room: r.room}},
+	}, nil
+}
+
+func (r roomObject) Display(fs virtualFilesystem) (string, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return "", fmt.Errorf("world service is unavailable")
+	}
+	items, err := fs.model.world.ListItems(fs.model.ctx, r.room.ID)
+	if err != nil {
+		return "", err
+	}
+	doors, err := fs.model.world.ListDoors(fs.model.ctx, r.room.ID)
+	if err != nil {
+		return "", err
+	}
+	occupants, err := fs.model.world.Occupants(fs.model.ctx, r.room.ID)
+	if err != nil {
+		return "", err
+	}
+
+	var content strings.Builder
+	fmt.Fprintf(&content, "%s\n%s\n", r.room.Name, strings.Repeat("-", len([]rune(r.room.Name))))
+	if r.room.Description != "" {
+		content.WriteString(r.room.Description + "\n")
+	}
+	content.WriteString("\nItems:\n")
+	if len(items) == 0 {
+		content.WriteString("  (none)\n")
+	} else {
+		for _, item := range items {
+			fmt.Fprintf(&content, "  %s\n", item.Name)
+		}
+	}
+	content.WriteString("Doors:\n")
+	if len(doors) == 0 {
+		content.WriteString("  (none)\n")
+	} else {
+		for _, door := range doors {
+			fmt.Fprintf(&content, "  %s -> %s\n", door.Name, door.TargetRoomName)
+		}
+	}
+	content.WriteString("People:\n")
+	if len(occupants) == 0 {
+		content.WriteString("  (none)\n")
+	} else {
+		for _, occupant := range occupants {
+			fmt.Fprintf(&content, "  %s\n", occupant.Username)
+		}
+	}
+	fmt.Fprintf(&content, "\nOwner: %s", r.room.Owner)
+	return strings.TrimRight(content.String(), "\n"), nil
+}
+
+type itemsDirectory struct {
+	room service.WorldRoom
+}
+
+func (itemsDirectory) Commands() []command { return nil }
+
+func (d itemsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return nil, fmt.Errorf("world service is unavailable")
+	}
+	item, err := fs.model.world.GetItemBySlug(fs.model.ctx, d.room.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	return itemObject{item: item}, nil
+}
+
+func (d itemsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return nil, fmt.Errorf("world service is unavailable")
+	}
+	items, err := fs.model.world.ListItems(fs.model.ctx, d.room.ID)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]filesystemEntry, 0, len(items))
+	for _, item := range items {
+		entries = append(entries, filesystemEntry{name: item.Slug, object: itemObject{item: item}})
+	}
+	return entries, nil
+}
+
+type itemObject struct {
+	item service.WorldItem
+}
+
+func (itemObject) Commands() []command { return nil }
+
+func (i itemObject) Display(_ virtualFilesystem) (string, error) {
+	return fmt.Sprintf("%s\n%s\n%s\nPlaced by %s.", i.item.Name, strings.Repeat("-", len([]rune(i.item.Name))), i.item.Description, i.item.Creator), nil
+}
+
+type doorsDirectory struct {
+	room service.WorldRoom
+}
+
+func (doorsDirectory) Commands() []command { return nil }
+
+func (d doorsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return nil, fmt.Errorf("world service is unavailable")
+	}
+	door, err := fs.model.world.GetDoorBySlug(fs.model.ctx, d.room.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	return doorObject{door: door}, nil
+}
+
+func (d doorsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	if fs.model == nil || fs.model.world == nil {
+		return nil, fmt.Errorf("world service is unavailable")
+	}
+	doors, err := fs.model.world.ListDoors(fs.model.ctx, d.room.ID)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]filesystemEntry, 0, len(doors))
+	for _, door := range doors {
+		entries = append(entries, filesystemEntry{name: door.Slug, object: doorObject{door: door}})
+	}
+	return entries, nil
+}
+
+type doorObject struct {
+	door service.WorldDoor
+}
+
+func (doorObject) Commands() []command { return nil }
+
+func (d doorObject) Display(_ virtualFilesystem) (string, error) {
+	return fmt.Sprintf("%s\nLeads to %s (/world/rooms/%s).", d.door.Name, d.door.TargetRoomName, d.door.TargetRoomSlug), nil
 }
 
 type boardsDirectory struct{}

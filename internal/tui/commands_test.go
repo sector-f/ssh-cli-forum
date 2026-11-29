@@ -235,7 +235,7 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 
 	member.output = nil
 	member.execute("ls")
-	if got := strings.Join(member.output, "\n"); got != "boards/\nusers/" {
+	if got := strings.Join(member.output, "\n"); got != "boards/\nusers/\nworld/" {
 		t.Fatalf("ls at root = %q, want immediate boards/ and users/ entries", got)
 	}
 

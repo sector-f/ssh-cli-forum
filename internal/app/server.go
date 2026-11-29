@@ -56,6 +56,7 @@ func Run(cfg Config) error {
 	}()
 
 	chat := service.NewChatService(store)
+	world := service.NewWorldService(store, store)
 	accounts := service.NewAccountService(store)
 
 	server, err := wish.NewServer(
@@ -63,7 +64,7 @@ func Run(cfg Config) error {
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, store)),
 		wish.WithMiddleware(
-			bubbletea.MiddlewareWithProgramHandler(tui.Handler(store, store, chat), termenv.Ascii),
+			bubbletea.MiddlewareWithProgramHandler(tui.HandlerWithWorld(store, store, chat, world), termenv.Ascii),
 			signupMiddleware(logger, accounts),
 			loggingMiddleware(logger),
 			activeterm.Middleware(),

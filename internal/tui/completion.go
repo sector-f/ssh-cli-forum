@@ -106,6 +106,12 @@ func (m *sessionModel) completionCandidates(before []string, prefix string) []st
 		candidates = append(candidates, m.inviteCodes()...)
 	case completionTopicIDs:
 		candidates = append(candidates, m.topicIDs()...)
+	case completionRoomSlugs:
+		candidates = append(candidates, m.roomSlugs()...)
+	case completionDoorSlugs:
+		candidates = append(candidates, m.doorSlugs()...)
+	case completionItemSlugs:
+		candidates = append(candidates, m.itemSlugs()...)
 	}
 	return matchingCandidates(candidates, prefix)
 }

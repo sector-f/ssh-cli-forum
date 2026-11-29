@@ -1,0 +1,195 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
+)
+
+const worldRoomSelect = `SELECT r.id, r.slug, r.name, r.description, r.owner_id, u.username, r.created_at
+	FROM world_rooms r JOIN users u ON u.id = r.owner_id`
+
+func (s *Store) CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO world_rooms (slug, name, description, owner_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, slug, name, description, ownerID, nowText(), nowText())
+	if isUniqueConstraint(err) {
+		return service.ErrRoomExists
+	}
+	return err
+}
+
+func (s *Store) ListWorldRooms(ctx context.Context) ([]service.WorldRoom, error) {
+	rows, err := s.db.QueryContext(ctx, worldRoomSelect+" ORDER BY r.name COLLATE NOCASE")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var rooms []service.WorldRoom
+	for rows.Next() {
+		room, err := scanWorldRoom(rows)
+		if err != nil {
+			return nil, err
+		}
+		rooms = append(rooms, room)
+	}
+	return rooms, rows.Err()
+}
+
+func (s *Store) GetWorldRoomBySlug(ctx context.Context, slug string) (service.WorldRoom, error) {
+	room, err := scanWorldRoom(s.db.QueryRowContext(ctx, worldRoomSelect+" WHERE r.slug = ? COLLATE NOCASE", slug))
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.WorldRoom{}, service.ErrRoomNotFound
+	}
+	return room, err
+}
+
+func (s *Store) GetWorldRoomByID(ctx context.Context, id int) (service.WorldRoom, error) {
+	room, err := scanWorldRoom(s.db.QueryRowContext(ctx, worldRoomSelect+" WHERE r.id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.WorldRoom{}, service.ErrRoomNotFound
+	}
+	return room, err
+}
+
+type worldRowScanner interface {
+	Scan(...any) error
+}
+
+func scanWorldRoom(row worldRowScanner) (service.WorldRoom, error) {
+	var room service.WorldRoom
+	var created string
+	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created)
+	if err != nil {
+		return service.WorldRoom{}, err
+	}
+	room.CreatedAt = parseTime(created)
+	return room, nil
+}
+
+func (s *Store) UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET description = ?, updated_at = ? WHERE id = ?", description, nowText(), roomID)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		return service.ErrRoomNotFound
+	}
+	return err
+}
+
+func (s *Store) CreateWorldDoorPair(ctx context.Context, roomID, targetRoomID int, name, slug, returnName, returnSlug string, createdBy int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := nowText()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO world_doors (room_id, target_room_id, slug, name, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, roomID, targetRoomID, slug, name, createdBy, now); err != nil {
+		if isUniqueConstraint(err) {
+			return service.ErrDoorExists
+		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO world_doors (room_id, target_room_id, slug, name, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, targetRoomID, roomID, returnSlug, returnName, createdBy, now); err != nil {
+		if isUniqueConstraint(err) {
+			return service.ErrDoorExists
+		}
+		return err
+	}
+	return tx.Commit()
+}
+
+const worldDoorSelect = `SELECT d.id, d.room_id, d.target_room_id, d.slug, d.name, target.slug, target.name
+	FROM world_doors d JOIN world_rooms target ON target.id = d.target_room_id`
+
+func (s *Store) ListWorldDoors(ctx context.Context, roomID int) ([]service.WorldDoor, error) {
+	rows, err := s.db.QueryContext(ctx, worldDoorSelect+" WHERE d.room_id = ? ORDER BY d.name COLLATE NOCASE", roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var doors []service.WorldDoor
+	for rows.Next() {
+		var door service.WorldDoor
+		if err := rows.Scan(&door.ID, &door.RoomID, &door.TargetRoomID, &door.Slug, &door.Name, &door.TargetRoomSlug, &door.TargetRoomName); err != nil {
+			return nil, err
+		}
+		doors = append(doors, door)
+	}
+	return doors, rows.Err()
+}
+
+func (s *Store) GetWorldDoorBySlug(ctx context.Context, roomID int, slug string) (service.WorldDoor, error) {
+	var door service.WorldDoor
+	err := s.db.QueryRowContext(ctx, worldDoorSelect+" WHERE d.room_id = ? AND d.slug = ? COLLATE NOCASE", roomID, slug).
+		Scan(&door.ID, &door.RoomID, &door.TargetRoomID, &door.Slug, &door.Name, &door.TargetRoomSlug, &door.TargetRoomName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.WorldDoor{}, service.ErrDoorNotFound
+	}
+	return door, err
+}
+
+func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO world_items (room_id, slug, name, description, created_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)`, roomID, slug, name, description, creatorID, nowText())
+	if isUniqueConstraint(err) {
+		return service.ErrItemExists
+	}
+	return err
+}
+
+const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at
+	FROM world_items i JOIN users u ON u.id = i.created_by`
+
+func (s *Store) ListWorldItems(ctx context.Context, roomID int) ([]service.WorldItem, error) {
+	rows, err := s.db.QueryContext(ctx, worldItemSelect+" WHERE i.room_id = ? ORDER BY i.name COLLATE NOCASE", roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []service.WorldItem
+	for rows.Next() {
+		item, err := scanWorldItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (service.WorldItem, error) {
+	item, err := scanWorldItem(s.db.QueryRowContext(ctx, worldItemSelect+" WHERE i.room_id = ? AND i.slug = ? COLLATE NOCASE", roomID, slug))
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.WorldItem{}, service.ErrItemNotFound
+	}
+	return item, err
+}
+
+func scanWorldItem(row worldRowScanner) (service.WorldItem, error) {
+	var item service.WorldItem
+	var created string
+	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created)
+	if err != nil {
+		return service.WorldItem{}, err
+	}
+	item.CreatedAt = parseTime(created)
+	return item, nil
+}
+
+func (s *Store) DeleteWorldItem(ctx context.Context, roomID int, slug string) error {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM world_items WHERE room_id = ? AND slug = ?", roomID, slug)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		return service.ErrItemNotFound
+	}
+	return err
+}
+
+var _ service.WorldStore = (*Store)(nil)
