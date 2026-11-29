@@ -13,14 +13,16 @@ import (
 // WorldScriptConfig tunes the script runtime. Zero fields take the defaults
 // documented on each; tests shrink the durations.
 type WorldScriptConfig struct {
-	Timeout           time.Duration // per-handler wall-clock budget (100ms)
-	MaxEmits          int           // say/emote/tell calls per handler (5)
-	MaxEmitsPerMinute int           // per-object ceiling (30)
-	MaxStateKeys      int           // distinct memory keys per object (64)
-	TickCheck         time.Duration // how often due ticks are looked for (1s)
-	TickUnit          time.Duration // the unit of a script's `tick = N` (1s)
-	MinTick           time.Duration // floor on any script's tick interval (10s)
-	LogLines          int           // author log lines kept per object (50)
+	Timeout                   time.Duration // per-handler wall-clock budget (100ms)
+	MaxEmits                  int           // say/emote/tell calls per handler (5)
+	MaxEmitsPerMinute         int           // per-object ceiling (30)
+	MaxStateKeys              int           // distinct memory keys per object (64)
+	TickCheck                 time.Duration // how often due ticks are looked for (1s)
+	TickUnit                  time.Duration // the unit of a script's `tick = N` (1s)
+	MinTick                   time.Duration // floor on any script's tick interval (10s)
+	LogLines                  int           // author log lines kept per object (50)
+	MaxScriptedItemsPerRoom   int           // enabled scripted items per room (10)
+	MaxScriptedItemsPerMember int           // enabled scripted items per creating member, world-wide (20)
 	// MaxConsecutiveFailures is how many handler failures in a row (errors,
 	// timeouts) disable a script automatically (5). Any success resets the count.
 	MaxConsecutiveFailures int
@@ -52,6 +54,12 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	}
 	if c.LogLines <= 0 {
 		c.LogLines = 50
+	}
+	if c.MaxScriptedItemsPerRoom <= 0 {
+		c.MaxScriptedItemsPerRoom = 10
+	}
+	if c.MaxScriptedItemsPerMember <= 0 {
+		c.MaxScriptedItemsPerMember = 20
 	}
 	if c.MaxConsecutiveFailures <= 0 {
 		c.MaxConsecutiveFailures = 5

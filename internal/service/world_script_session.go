@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"unicode"
 )
@@ -55,6 +56,11 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 		return ErrScriptTooLong
 	}
 	if enabled && strings.TrimSpace(source) != "" {
+		if !isRoom {
+			if err := s.checkScriptCaps(ctx, *target.item); err != nil {
+				return err
+			}
+		}
 		if err := s.runtime.CheckSource(ctx, source); err != nil {
 			return err
 		}
@@ -68,6 +74,30 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 		return err
 	}
 	s.runtime.Reload(roomID)
+	return nil
+}
+
+// checkScriptCaps enforces the limits on enabled scripted items, per room and
+// per creating member, for an item that is about to have a script enabled. The
+// item itself does not count against its own limit. The check is best effort: a
+// concurrent save by the same member could slip one item past a cap.
+func (s *WorldSession) checkScriptCaps(ctx context.Context, item WorldItem) error {
+	cfg := s.runtime.cfg
+	inRoom, err := s.store.CountEnabledWorldItemScripts(ctx, item.RoomID, item.ID)
+	if err != nil {
+		return err
+	}
+	if inRoom >= cfg.MaxScriptedItemsPerRoom {
+		return fmt.Errorf("%w: this room already has the maximum of %d; disable or remove one first", ErrTooManyScripts, cfg.MaxScriptedItemsPerRoom)
+	}
+	byCreator, err := s.store.CountEnabledWorldItemScriptsByCreator(ctx, item.CreatorID, item.ID)
+	if err != nil {
+		return err
+	}
+	if byCreator >= cfg.MaxScriptedItemsPerMember {
+		return fmt.Errorf("%w: its creator (%s) already has the maximum of %d scripted items across all rooms; disable or remove one first",
+			ErrTooManyScripts, item.Creator, cfg.MaxScriptedItemsPerMember)
+	}
 	return nil
 }
 

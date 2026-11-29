@@ -237,6 +237,20 @@ func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug, source
 	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
 }
 
+func (s *Store) CountEnabledWorldItemScripts(ctx context.Context, roomID, excludeItemID int) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM world_items WHERE room_id = ? AND id <> ? AND script_enabled = 1 AND script <> ''",
+		roomID, excludeItemID).Scan(&n)
+	return n, err
+}
+
+func (s *Store) CountEnabledWorldItemScriptsByCreator(ctx context.Context, creatorID, excludeItemID int) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM world_items WHERE created_by = ? AND id <> ? AND script_enabled = 1 AND script <> ''",
+		creatorID, excludeItemID).Scan(&n)
+	return n, err
+}
+
 func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int) error {
 	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0 WHERE id = ?", itemID)
 	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)

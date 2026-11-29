@@ -670,3 +670,99 @@ func TestRoomScriptBreakerPersists(t *testing.T) {
 		return err == nil && !room.ScriptEnabled && room.Script != ""
 	})
 }
+
+func TestScriptedItemCaps(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.MaxScriptedItemsPerRoom = 3
+		c.MaxScriptedItemsPerMember = 5
+	})
+	ctx := w.ctx
+	attic, err := w.alice.CreateRoom(ctx, "Attic", "Dusty.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const src = "x = 1"
+	place := func(s *service.WorldSession, roomID int, name string) {
+		t.Helper()
+		if err := s.CreateItem(ctx, roomID, name, "Something."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program := func(s *service.WorldSession, roomID int, name string, enabled bool) error {
+		return s.SetItemScript(ctx, roomID, service.Slugify(name), src, enabled)
+	}
+
+	// The room cap: three are fine, the fourth is refused.
+	for _, name := range []string{"one", "two", "three", "four"} {
+		place(w.bob, w.room.ID, name)
+	}
+	for _, name := range []string{"one", "two", "three"} {
+		if err := program(w.bob, w.room.ID, name, true); err != nil {
+			t.Fatalf("programming %s: %v", name, err)
+		}
+	}
+	err = program(w.bob, w.room.ID, "four", true)
+	if !errors.Is(err, service.ErrTooManyScripts) || !strings.Contains(err.Error(), "this room") {
+		t.Fatalf("fourth scripted item in a room = %v, want ErrTooManyScripts naming the room limit", err)
+	}
+	// The room owner hits the same cap when programming someone else's item.
+	if err := w.alice.SetItemScript(ctx, w.room.ID, "four", src, true); !errors.Is(err, service.ErrTooManyScripts) {
+		t.Fatalf("owner programming a fourth item = %v", err)
+	}
+
+	// Re-saving an already enabled script works at the limit, as does saving a
+	// disabled one without enabling it.
+	if err := program(w.bob, w.room.ID, "one", true); err != nil {
+		t.Fatalf("re-saving at the limit: %v", err)
+	}
+	if err := program(w.bob, w.room.ID, "four", false); err != nil {
+		t.Fatalf("saving without enabling: %v", err)
+	}
+	// Disabling frees a slot.
+	if err := program(w.bob, w.room.ID, "one", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := program(w.bob, w.room.ID, "four", true); err != nil {
+		t.Fatalf("after freeing a slot: %v", err)
+	}
+	// ...and re-enabling the one that was switched off is now refused.
+	if err := program(w.bob, w.room.ID, "one", true); !errors.Is(err, service.ErrTooManyScripts) {
+		t.Fatalf("re-enabling over the limit = %v", err)
+	}
+
+	// Someone with no scripts is unaffected, even in the full room's neighbour,
+	// and a different member in the full room is still blocked by the room cap.
+	place(w.carol, attic.ID, "lamp")
+	if err := w.carol.SetItemScript(ctx, attic.ID, "lamp", src, true); err != nil {
+		t.Fatalf("member without scripts: %v", err)
+	}
+	place(w.carol, w.room.ID, "carols")
+	if err := w.carol.SetItemScript(ctx, w.room.ID, "carols", src, true); !errors.Is(err, service.ErrTooManyScripts) {
+		t.Fatalf("room cap for another member = %v", err)
+	}
+
+	// The per-member cap counts across rooms: bob has three in the workshop and
+	// two in the attic, so a sixth in the cellar is refused.
+	cellar, err := w.alice.CreateRoom(ctx, "Cellar", "Damp.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		place(w.bob, attic.ID, name)
+		if err := program(w.bob, attic.ID, name, true); err != nil {
+			t.Fatalf("attic %s: %v", name, err)
+		}
+	}
+	place(w.bob, cellar.ID, "c")
+	err = program(w.bob, cellar.ID, "c", true)
+	if !errors.Is(err, service.ErrTooManyScripts) || !strings.Contains(err.Error(), "across all rooms") {
+		t.Fatalf("sixth scripted item = %v, want ErrTooManyScripts naming the per-member limit", err)
+	}
+	// Disabling any of them (in any room) frees a slot for the member.
+	if err := program(w.bob, w.room.ID, "two", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := program(w.bob, cellar.ID, "c", true); err != nil {
+		t.Fatalf("after freeing a member slot: %v", err)
+	}
+}

@@ -32,6 +32,7 @@ var (
 	ErrItemNotScripted        = errors.New("that item has no active script")
 	ErrVerbUnknown            = errors.New("that item does not support that verb")
 	ErrVerbInvalid            = errors.New("verb or arguments are invalid")
+	ErrTooManyScripts         = errors.New("too many scripted items")
 	ErrScriptFailed           = errors.New("the script failed; its author can see details in the script log")
 )
 
@@ -110,6 +111,12 @@ type WorldStore interface {
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)
+	// CountEnabledWorldItemScripts counts items in roomID with a non-empty,
+	// enabled script, not counting excludeItemID.
+	CountEnabledWorldItemScripts(ctx context.Context, roomID, excludeItemID int) (int, error)
+	// CountEnabledWorldItemScriptsByCreator is the same across all rooms for the
+	// items created by creatorID.
+	CountEnabledWorldItemScriptsByCreator(ctx context.Context, creatorID, excludeItemID int) (int, error)
 }
 
 // WorldAccess is the authenticated interface used by a terminal session.
