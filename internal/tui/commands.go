@@ -59,8 +59,6 @@ func commandCallNoArgs(fn func(*sessionModel)) commandHandler {
 	}
 }
 
-var commandGroupOrder = []string{"General", "Navigation", "Posting", "Board", "Topic", "World", "Administration"}
-
 func commandRegistry() []command {
 	return []command{
 		{
@@ -220,8 +218,10 @@ func commandPermissionName(permission commandPermission) string {
 	}
 }
 
-func (m *sessionModel) contextCommands() []command {
-	commands := commandRegistry()
+// contextSpecificCommands returns commands supplied by the current location
+// and any ancestors that explicitly propagate commands to their children.
+func (m *sessionModel) contextSpecificCommands() []command {
+	var commands []command
 	var ancestors []*pathNode
 	for node := m.currentLocation().Parent(); node != nil; node = node.Parent() {
 		ancestors = append(ancestors, node)
@@ -232,6 +232,10 @@ func (m *sessionModel) contextCommands() []command {
 		}
 	}
 	return mergeScopedCommands(commands, m.currentLocation().object.Commands())
+}
+
+func (m *sessionModel) contextCommands() []command {
+	return mergeScopedCommands(commandRegistry(), m.contextSpecificCommands())
 }
 
 func mergeScopedCommands(commands, scopedCommands []command) []command {
