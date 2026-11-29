@@ -1019,19 +1019,17 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 func (m *sessionModel) isAdmin() bool { return m.user.Role == service.RoleAdmin }
 
 func (m *sessionModel) targetID(args []string) (int, error) {
-	if len(args) == 1 {
-		id, err := strconv.Atoi(args[0])
-		if err == nil {
-			return id, nil
-		}
-	}
 	if len(args) == 0 {
 		if current, ok := m.currentTopic(); ok {
 			return current.id, nil
 		}
 		return 0, fmt.Errorf("delete-topic requires a topic ID outside a topic location")
 	}
-	return 0, fmt.Errorf("usage: delete-topic [topic-id]")
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		return 0, fmt.Errorf("invalid topic ID %q", args[0])
+	}
+	return id, nil
 }
 
 func relativeTime(t time.Time) string {
