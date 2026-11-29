@@ -219,6 +219,26 @@ func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	}
 }
 
+func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
+	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+
+	// A valid subcommand and a bogus one must be indistinguishable to someone who
+	// cannot use the parent command: both report permission denied, so the set of
+	// real subcommands is not enumerable.
+	want := "Error: " + service.ErrPermissionDenied.Error()
+	for _, line := range []string{"board list", "board frobnicate", "board"} {
+		member.output = nil
+		member.execute(line)
+		got := strings.Join(member.output, "\n")
+		if got != want {
+			t.Fatalf("%q = %q, want only %q", line, got, want)
+		}
+		if strings.Contains(got, "subcommand") {
+			t.Fatalf("%q leaked subcommand information: %q", line, got)
+		}
+	}
+}
+
 func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
 	root := rootNode()
 	admin := &sessionModel{

@@ -319,8 +319,10 @@ func (m *sessionModel) availableCommands() []command {
 	return visible
 }
 
-func (m *sessionModel) lookupContextCommand(name string) (command, bool) {
-	for _, candidate := range m.contextCommands() {
+// lookupCommand returns the command in commands whose name or alias matches
+// name, case-insensitively.
+func lookupCommand(commands []command, name string) (command, bool) {
+	for _, candidate := range commands {
 		if strings.EqualFold(candidate.Name, name) {
 			return candidate, true
 		}
@@ -333,18 +335,17 @@ func (m *sessionModel) lookupContextCommand(name string) (command, bool) {
 	return command{}, false
 }
 
+// lookupContextCommand resolves over every command in scope, so a command the
+// user lacks capabilities for still resolves (execute then reports permission
+// denied) rather than looking like a typo.
+func (m *sessionModel) lookupContextCommand(name string) (command, bool) {
+	return lookupCommand(m.contextCommands(), name)
+}
+
+// lookupAvailableCommand resolves only over commands the user may run, so one
+// they lack capabilities for is simply absent.
 func (m *sessionModel) lookupAvailableCommand(name string) (command, bool) {
-	for _, candidate := range m.availableCommands() {
-		if strings.EqualFold(candidate.Name, name) {
-			return candidate, true
-		}
-		for _, alias := range candidate.Aliases {
-			if strings.EqualFold(alias, name) {
-				return candidate, true
-			}
-		}
-	}
-	return command{}, false
+	return lookupCommand(m.availableCommands(), name)
 }
 
 func commandNamesForContext(m *sessionModel) []string {

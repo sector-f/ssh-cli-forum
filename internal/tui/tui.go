@@ -306,15 +306,19 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
+	// Authorize the command before inspecting its subcommands or arguments. This
+	// keeps an unauthorized user from distinguishing a real subcommand from a
+	// typo: "board list" and "board frobnicate" both report permission denied
+	// rather than one of them leaking the set of valid subcommands.
+	if !m.commandAllowed(cmd) {
+		m.fail(service.ErrPermissionDenied)
+		return false, nil
+	}
+
 	cmdArgs := args[1:]
 	prefix := ""
-	requiredCommands := []command{cmd}
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
-			if !m.commandAllowed(cmd) {
-				m.fail(service.ErrPermissionDenied)
-				return false, nil
-			}
 			m.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
 			return false, nil
 		}
@@ -324,16 +328,18 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 			m.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
 			return false, nil
 		}
-		requiredCommands = append(requiredCommands, subcommand)
 		prefix = cmd.Name
 		cmd = subcommand
 		cmdArgs = cmdArgs[1:]
+
+		// A subcommand may require capabilities beyond its parent's; the parent
+		// check above does not cover those.
+		if !m.commandAllowed(cmd) {
+			m.fail(service.ErrPermissionDenied)
+			return false, nil
+		}
 	}
 
-	if !m.commandAllowed(requiredCommands...) {
-		m.fail(service.ErrPermissionDenied)
-		return false, nil
-	}
 	if err := cmd.validateArgs(cmdArgs); err != nil {
 		m.addOutput("Error: " + err.Error())
 		m.addOutput("Usage: " + commandUsage(cmd, prefix))
