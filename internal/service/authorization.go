@@ -57,6 +57,9 @@ func ValidateAccountAccess(role, status string) error {
 // requireRoomOwnerOrAdmin centralizes the authorization rule for managing a
 // room. Administrative access is granted only by the explicit admin capability.
 func requireRoomOwnerOrAdmin(user User, room WorldRoom) error {
+	if !user.HasCapability(CapabilityMember) {
+		return ErrPermissionDenied
+	}
 	if room.OwnerID == user.ID || user.HasCapability(CapabilityAdmin) {
 		return nil
 	}
