@@ -43,7 +43,7 @@ go run ./cmd/server
 
 The server listens on `127.0.0.1:2222` by default and uses `./forum.db`, relative to its working directory. These defaults match the database setup commands above. The server applies pending database migrations when it starts.
 
-On first startup, Wish generates an Ed25519 SSH host key pair at `id_ed25519` and `id_ed25519.pub` in the working directory. Keep the private key file: clients use it to identify the server, and replacing it changes the server's host key.
+On first startup, the server creates an Ed25519 SSH host key pair at `id_ed25519` and `id_ed25519.pub` in the working directory. Keep the private key file: clients use it to identify the server, and replacing it changes the server's host key.
 
 The server accepts these flags:
 
@@ -51,7 +51,7 @@ The server accepts these flags:
 | --- | --- | --- |
 | `--listen` | `127.0.0.1:2222` | SSH listen address. |
 | `--db` | `./forum.db` | SQLite database path. |
-| `--host-key-path` | `id_ed25519` | Path to the SSH host private key. Wish generates an Ed25519 key pair at this path when it does not exist. |
+| `--host-key-path` | `id_ed25519` | Path to the SSH host private key. The server creates an Ed25519 key pair at this path if it does not exist. |
 
 Relative database and host-key paths are resolved from the server's working directory. For example, to listen for connections on all network interfaces while keeping the server data under `/var/lib/ssh-community-forum`:
 
