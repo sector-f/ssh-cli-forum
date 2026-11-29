@@ -103,6 +103,10 @@ type WorldStore interface {
 	DeleteWorldItem(ctx context.Context, roomID int, slug string) error
 	SetWorldRoomScript(ctx context.Context, roomID int, source string, enabled bool) error
 	SetWorldItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error
+	// DisableWorldItemScript/DisableWorldRoomScript clear only the enabled flag,
+	// leaving the source intact (an author may have just saved a new version).
+	DisableWorldItemScript(ctx context.Context, itemID int) error
+	DisableWorldRoomScript(ctx context.Context, roomID int) error
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)

@@ -21,8 +21,11 @@ type WorldScriptConfig struct {
 	TickUnit          time.Duration // the unit of a script's `tick = N` (1s)
 	MinTick           time.Duration // floor on any script's tick interval (10s)
 	LogLines          int           // author log lines kept per object (50)
-	MaxAllocBytes     uint64        // bytes one handler may allocate (script default, 64 MB)
-	MaxStateBytes     int           // bytes of data a script may retain (script default, 4 MB)
+	// MaxConsecutiveFailures is how many handler failures in a row (errors,
+	// timeouts) disable a script automatically (5). Any success resets the count.
+	MaxConsecutiveFailures int
+	MaxAllocBytes          uint64 // bytes one handler may allocate (script default, 64 MB)
+	MaxStateBytes          int    // bytes of data a script may retain (script default, 4 MB)
 }
 
 func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
@@ -50,6 +53,9 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	if c.LogLines <= 0 {
 		c.LogLines = 50
 	}
+	if c.MaxConsecutiveFailures <= 0 {
+		c.MaxConsecutiveFailures = 5
+	}
 	return c
 }
 
@@ -76,6 +82,12 @@ type scriptObject struct {
 	script   *script.Script
 	log      *scriptLog
 	nextTick time.Time
+
+	// Circuit breaker, touched only by the run loop. A tripped object has its
+	// script closed and is skipped everywhere until the room's slice is rebuilt
+	// (prune) or the room is reloaded.
+	failures int
+	tripped  bool
 }
 
 // WorldScriptRuntime owns every Lua state. A single goroutine (run) touches
@@ -309,14 +321,61 @@ func (o *scriptObject) schedule(rt *WorldScriptRuntime, now time.Time) {
 }
 
 func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error {
+	if obj.tripped {
+		return nil
+	}
 	if ev.Now == 0 {
 		ev.Now = time.Now().Unix()
 	}
 	err := obj.script.Dispatch(ev)
-	if err != nil {
-		obj.log.add(fmt.Sprintf("%s handler failed: %v", ev.Kind, err))
+	if err == nil {
+		obj.failures = 0
+		return nil
+	}
+	obj.log.add(fmt.Sprintf("%s handler failed: %v", ev.Kind, err))
+	obj.failures++
+	switch {
+	case errors.Is(err, script.ErrMemoryBudget), errors.Is(err, script.ErrStateTooLarge):
+		rt.trip(obj, "disabled automatically: exceeded memory limits ("+err.Error()+")")
+	case obj.failures >= rt.cfg.MaxConsecutiveFailures:
+		rt.trip(obj, fmt.Sprintf("disabled automatically after %d consecutive failures: %v", obj.failures, err))
 	}
 	return err
+}
+
+// trip disables a failing object for good: it is closed, never dispatched to
+// again, and its enabled flag is cleared in the database so a restart or room
+// reactivation does not bring it back. The source is left alone; an author may
+// have just saved a new version. Callers may be ranging over the room's slice,
+// so the object is only marked here and prune removes it afterwards.
+func (rt *WorldScriptRuntime) trip(obj *scriptObject, reason string) {
+	obj.tripped = true
+	obj.script.Close()
+	var err error
+	if obj.key.kind == WorldOwnerRoom {
+		err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id)
+	} else {
+		err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id)
+	}
+	if err != nil {
+		reason += " (could not record this: " + err.Error() + ")"
+	}
+	obj.log.add(reason + ". Fix the script and save it again to turn it back on.")
+}
+
+// prune drops tripped objects from roomID's list. Call it only when not ranging
+// over that list.
+func (rt *WorldScriptRuntime) prune(roomID int) {
+	objects := rt.rooms[roomID]
+	live := objects[:0:0]
+	for _, obj := range objects {
+		if !obj.tripped {
+			live = append(live, obj)
+		}
+	}
+	if len(live) != len(objects) {
+		rt.rooms[roomID] = live
+	}
 }
 
 func (rt *WorldScriptRuntime) handleEvent(msg WorldMessage) {
@@ -338,23 +397,27 @@ func (rt *WorldScriptRuntime) handleEvent(msg WorldMessage) {
 	for _, obj := range objects {
 		rt.dispatch(obj, ev)
 	}
+	rt.prune(msg.RoomID)
 }
 
 func (rt *WorldScriptRuntime) tick(now time.Time) {
-	for _, objects := range rt.rooms {
+	for roomID, objects := range rt.rooms {
 		for _, obj := range objects {
-			if obj.nextTick.IsZero() || now.Before(obj.nextTick) {
+			if obj.tripped || obj.nextTick.IsZero() || now.Before(obj.nextTick) {
 				continue
 			}
 			rt.dispatch(obj, script.Event{Kind: "tick", Now: now.Unix()})
-			obj.schedule(rt, now)
+			if !obj.tripped {
+				obj.schedule(rt, now)
+			}
 		}
+		rt.prune(roomID) // reassigning an existing key while ranging is safe
 	}
 }
 
 func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObject {
 	for _, obj := range rt.rooms[roomID] {
-		if obj.key == key {
+		if obj.key == key && !obj.tripped {
 			return obj
 		}
 	}
@@ -406,7 +469,9 @@ func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, a
 		if !known {
 			return ErrVerbUnknown
 		}
-		if err := rt.dispatch(obj, script.Event{Kind: "verb", Actor: actor, Verb: verb, Args: args}); err != nil {
+		err := rt.dispatch(obj, script.Event{Kind: "verb", Actor: actor, Verb: verb, Args: args})
+		rt.prune(roomID)
+		if err != nil {
 			return ErrScriptFailed
 		}
 		return nil

@@ -237,6 +237,16 @@ func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug, source
 	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
 }
 
+func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0 WHERE id = ?", itemID)
+	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
+}
+
+func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0 WHERE id = ?", roomID)
+	return rowsAffectedOrNotFound(res, err, service.ErrRoomNotFound)
+}
+
 func (s *Store) GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error) {
 	var value string
 	err := s.db.QueryRowContext(ctx, "SELECT value FROM world_object_state WHERE owner_kind = ? AND owner_id = ? AND key = ?",

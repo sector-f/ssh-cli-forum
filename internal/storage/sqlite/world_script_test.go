@@ -24,6 +24,12 @@ type scriptWorld struct {
 
 func newScriptWorld(t *testing.T) *scriptWorld {
 	t.Helper()
+	return newScriptWorldWith(t, nil)
+}
+
+// newScriptWorldWith is newScriptWorld with the runtime config adjusted by tweak.
+func newScriptWorldWith(t *testing.T, tweak func(*service.WorldScriptConfig)) *scriptWorld {
+	t.Helper()
 	store, err := Open(filepath.Join(t.TempDir(), "scripts.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +47,16 @@ func newScriptWorld(t *testing.T) *scriptWorld {
 			t.Fatal(err)
 		}
 	}
-	world := service.NewWorldServiceWithConfig(store, store, service.WorldScriptConfig{
+	cfg := service.WorldScriptConfig{
 		Timeout:   500 * time.Millisecond,
 		TickCheck: 5 * time.Millisecond,
 		TickUnit:  10 * time.Millisecond,
 		MinTick:   10 * time.Millisecond,
-	})
+	}
+	if tweak != nil {
+		tweak(&cfg)
+	}
+	world := service.NewWorldServiceWithConfig(store, store, cfg)
 	t.Cleanup(world.Close)
 	w := &scriptWorld{t: t, store: store, world: world, ctx: ctx,
 		alice: world.NewSession(1), bob: world.NewSession(2), carol: world.NewSession(3)}
@@ -450,4 +460,213 @@ function on_say(ev) room.say("said") room.emote("waves") end
 			t.Errorf("script say from %q is not bracketed", m.Username)
 		}
 	}
+}
+
+// eventually polls cond until it holds or a generous deadline passes.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func (w *scriptWorld) scriptLog(slug string) string {
+	w.t.Helper()
+	lines, err := w.bob.ItemScriptLog(w.ctx, w.room.ID, slug)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// scriptEnabled reports the stored enabled flag and source of an item.
+func (w *scriptWorld) scriptEnabled(slug string) (bool, string) {
+	w.t.Helper()
+	item, err := w.store.GetWorldItemBySlug(w.ctx, w.room.ID, slug)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return item.ScriptEnabled, item.Script
+}
+
+func (w *scriptWorld) counter(item service.WorldItem, key string) int {
+	w.t.Helper()
+	v, ok, err := w.store.GetWorldObjectState(w.ctx, service.WorldOwnerItem, item.ID, key)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if !ok {
+		return 0
+	}
+	n := 0
+	for _, c := range v {
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+func (w *scriptWorld) say(text string) {
+	w.t.Helper()
+	if err := w.alice.Say(w.ctx, w.room.ID, text); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestScriptThatAlwaysFailsIsDisabledAndStaysOff(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveFailures = 3 })
+	const src = `
+function on_say(ev)
+  self:set("calls", (self:get("calls") or 0) + 1)
+  error("kaput")
+end
+`
+	item := w.item("flaky", src)
+	sub := w.join(w.alice)
+	for i := 0; i < 3; i++ {
+		w.say("hello")
+	}
+	eventually(t, "the script to be disabled", func() bool {
+		on, _ := w.scriptEnabled("flaky")
+		return !on
+	})
+	if !strings.Contains(w.scriptLog("flaky"), "disabled automatically after 3 consecutive failures") {
+		t.Fatalf("log does not explain the shutdown:\n%s", w.scriptLog("flaky"))
+	}
+	if on, source := w.scriptEnabled("flaky"); on || source != src {
+		t.Fatalf("stored enabled=%v, source kept=%v; want disabled with the source untouched", on, source == src)
+	}
+
+	// It no longer reacts, even to a burst of events.
+	calls := w.counter(item, "calls")
+	if calls != 3 {
+		t.Fatalf("handler ran %d times before the breaker, want 3", calls)
+	}
+	for i := 0; i < 5; i++ {
+		w.say("again")
+	}
+	w.say("flush")
+	time.Sleep(100 * time.Millisecond)
+	if got := w.counter(item, "calls"); got != calls {
+		t.Fatalf("disabled script kept running: %d -> %d calls", calls, got)
+	}
+
+	// Leaving and re-entering the room reloads it; the script stays off because
+	// the database says so.
+	sub.Cancel()
+	time.Sleep(50 * time.Millisecond)
+	w.join(w.alice)
+	w.say("anyone?")
+	time.Sleep(100 * time.Millisecond)
+	if got := w.counter(item, "calls"); got != calls {
+		t.Fatalf("script came back after the room reactivated: %d -> %d calls", calls, got)
+	}
+	if src, on, err := w.bob.ItemScript(w.ctx, w.room.ID, "flaky"); err != nil || on || src == "" {
+		t.Fatalf("ItemScript = %q, %v, %v", src, on, err)
+	}
+
+	// Saving again re-enables it with a fresh failure count.
+	if err := w.bob.SetItemScript(w.ctx, w.room.ID, "flaky", src, true); err != nil {
+		t.Fatal(err)
+	}
+	w.say("back")
+	eventually(t, "the re-enabled script to run", func() bool { return w.counter(item, "calls") > calls })
+}
+
+func TestScriptTimeoutsTripTheBreaker(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.MaxConsecutiveFailures = 2
+		c.Timeout = 20 * time.Millisecond
+	})
+	w.item("spinner", `function on_say() while true do end end`)
+	w.join(w.alice)
+	w.say("one")
+	w.say("two")
+	eventually(t, "the spinner to be disabled", func() bool {
+		on, _ := w.scriptEnabled("spinner")
+		return !on
+	})
+	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 2 consecutive failures") {
+		t.Fatalf("log:\n%s", w.scriptLog("spinner"))
+	}
+}
+
+func TestScriptThatFailsOnlySometimesIsNeverDisabled(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveFailures = 2 })
+	item := w.item("moody", `
+function on_say(ev)
+  self:set("calls", (self:get("calls") or 0) + 1)
+  if ev.text == "bad" then error("no") end
+end
+verbs = {
+  boom = function() error("verb failed") end,
+  fine = function() self:set("fine", (self:get("fine") or 0) + 1) end,
+}
+`)
+	w.join(w.alice)
+	for i := 0; i < 6; i++ {
+		w.say("bad")
+		w.say("good")
+	}
+	eventually(t, "every event to be handled", func() bool { return w.counter(item, "calls") == 12 })
+	for i := 0; i < 4; i++ {
+		if err := w.alice.UseItem(w.ctx, w.room.ID, "moody", "boom", nil); err != service.ErrScriptFailed {
+			t.Fatalf("boom = %v, want ErrScriptFailed", err)
+		}
+		if err := w.alice.UseItem(w.ctx, w.room.ID, "moody", "fine", nil); err != nil {
+			t.Fatalf("fine = %v", err)
+		}
+	}
+	if on, _ := w.scriptEnabled("moody"); !on {
+		t.Fatalf("alternating failures disabled the script:\n%s", w.scriptLog("moody"))
+	}
+	if strings.Contains(w.scriptLog("moody"), "disabled automatically") {
+		t.Fatalf("log claims a shutdown:\n%s", w.scriptLog("moody"))
+	}
+}
+
+func TestScriptThatHoardsMemoryIsDisabledImmediately(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.MaxStateBytes = 64 << 10
+		c.MaxConsecutiveFailures = 100
+	})
+	w.item("hoarder", `
+local hoard = {}
+function on_say()
+  for i = 1, 1000 do hoard[#hoard+1] = ("x"):rep(100) end
+end
+verbs = { noop = function() end }
+`)
+	w.join(w.alice)
+	w.say("fill up")
+	eventually(t, "the hoarder to be disabled", func() bool {
+		on, _ := w.scriptEnabled("hoarder")
+		return !on
+	})
+	if !strings.Contains(w.scriptLog("hoarder"), "exceeded memory limits") {
+		t.Fatalf("log:\n%s", w.scriptLog("hoarder"))
+	}
+	if err := w.alice.UseItem(w.ctx, w.room.ID, "hoarder", "noop", nil); err != service.ErrItemNotScripted {
+		t.Fatalf("UseItem on a disabled script = %v, want ErrItemNotScripted", err)
+	}
+	if verbs, err := w.alice.ItemVerbs(w.ctx, w.room.ID, "hoarder"); err != nil || len(verbs) != 0 {
+		t.Fatalf("ItemVerbs on a disabled script = %v, %v", verbs, err)
+	}
+}
+
+func TestRoomScriptBreakerPersists(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveFailures = 1 })
+	if err := w.alice.SetRoomScript(w.ctx, w.room.ID, `function on_say() error("x") end`, true); err != nil {
+		t.Fatal(err)
+	}
+	w.join(w.alice)
+	w.say("hi")
+	eventually(t, "the room script to be disabled", func() bool {
+		room, err := w.store.GetWorldRoomByID(w.ctx, w.room.ID)
+		return err == nil && !room.ScriptEnabled && room.Script != ""
+	})
 }
