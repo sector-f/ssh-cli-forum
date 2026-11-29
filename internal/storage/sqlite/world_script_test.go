@@ -518,12 +518,15 @@ func (w *scriptWorld) say(text string) {
 	}
 }
 
-func TestScriptThatAlwaysFailsIsDisabledAndStaysOff(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveFailures = 3 })
+func TestScriptThatAlwaysTimesOutIsDisabledAndStaysOff(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.MaxConsecutiveTimeouts = 3
+		c.Timeout = 20 * time.Millisecond
+	})
 	const src = `
 function on_say(ev)
   self:set("calls", (self:get("calls") or 0) + 1)
-  error("kaput")
+  while true do end
 end
 `
 	item := w.item("flaky", src)
@@ -535,7 +538,7 @@ end
 		on, _ := w.scriptEnabled("flaky")
 		return !on
 	})
-	if !strings.Contains(w.scriptLog("flaky"), "disabled automatically after 3 consecutive failures") {
+	if !strings.Contains(w.scriptLog("flaky"), "disabled automatically after 3 consecutive timeouts") {
 		t.Fatalf("log does not explain the shutdown:\n%s", w.scriptLog("flaky"))
 	}
 	if on, source := w.scriptEnabled("flaky"); on || source != src {
@@ -580,7 +583,7 @@ end
 
 func TestScriptTimeoutsTripTheBreaker(t *testing.T) {
 	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
-		c.MaxConsecutiveFailures = 2
+		c.MaxConsecutiveTimeouts = 2
 		c.Timeout = 20 * time.Millisecond
 	})
 	w.item("spinner", `function on_say() while true do end end`)
@@ -591,13 +594,13 @@ func TestScriptTimeoutsTripTheBreaker(t *testing.T) {
 		on, _ := w.scriptEnabled("spinner")
 		return !on
 	})
-	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 2 consecutive failures") {
+	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 2 consecutive timeouts") {
 		t.Fatalf("log:\n%s", w.scriptLog("spinner"))
 	}
 }
 
 func TestScriptThatFailsOnlySometimesIsNeverDisabled(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveFailures = 2 })
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveTimeouts = 2 })
 	item := w.item("moody", `
 function on_say(ev)
   self:set("calls", (self:get("calls") or 0) + 1)
@@ -633,7 +636,7 @@ verbs = {
 func TestScriptThatHoardsMemoryIsDisabledImmediately(t *testing.T) {
 	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
 		c.MaxStateBytes = 64 << 10
-		c.MaxConsecutiveFailures = 100
+		c.MaxConsecutiveTimeouts = 100
 	})
 	w.item("hoarder", `
 local hoard = {}
@@ -660,8 +663,11 @@ verbs = { noop = function() end }
 }
 
 func TestRoomScriptBreakerPersists(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveFailures = 1 })
-	if err := w.alice.SetRoomScript(w.ctx, w.room.ID, `function on_say() error("x") end`, true); err != nil {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.MaxConsecutiveTimeouts = 1
+		c.Timeout = 20 * time.Millisecond
+	})
+	if err := w.alice.SetRoomScript(w.ctx, w.room.ID, `function on_say() while true do end end`, true); err != nil {
 		t.Fatal(err)
 	}
 	w.join(w.alice)
@@ -841,4 +847,144 @@ func TestScriptOutputCeilingSurvivesReload(t *testing.T) {
 	if !strings.Contains(w.scriptLog("echo"), "rate limit") {
 		t.Fatalf("log does not mention the rate limit:\n%s", w.scriptLog("echo"))
 	}
+}
+
+// Chat text and verb arguments come from other members, so a script that does
+// not validate its input must not be switchable off by them: plain Lua errors
+// are logged but never count against the circuit breaker.
+func TestBadInputFromAnotherMemberCannotDisableAnHonestScript(t *testing.T) {
+	w := newScriptWorld(t)
+	w.item("calc", `
+verbs = { add = function(ev)
+  local n = tonumber(ev.args[1]) + 1
+  room.say("sum " .. n)
+end }
+`)
+	carol := w.join(w.carol)
+	for i := 0; i < 10; i++ {
+		if err := w.carol.UseItem(w.ctx, w.room.ID, "calc", "add", nil); err != service.ErrScriptFailed {
+			t.Fatalf("add without an argument = %v, want ErrScriptFailed", err)
+		}
+	}
+	if on, _ := w.scriptEnabled("calc"); !on {
+		t.Fatalf("bad input from another member disabled the script:\n%s", w.scriptLog("calc"))
+	}
+	if err := w.carol.UseItem(w.ctx, w.room.ID, "calc", "add", []string{"41"}); err != nil {
+		t.Fatalf("add 41 after the bad calls = %v, want success", err)
+	}
+	waitFor(t, carol, "the sum", fromScriptLine("[calc]", "sum 42"))
+	log := w.scriptLog("calc")
+	if strings.Count(log, "verb handler failed") < 10 {
+		t.Fatalf("the author's log should show every error:\n%s", log)
+	}
+	if strings.Contains(log, "disabled automatically") {
+		t.Fatalf("log claims a shutdown:\n%s", log)
+	}
+}
+
+func TestScriptThatAlwaysRaisesPlainErrorsIsNeverDisabled(t *testing.T) {
+	w := newScriptWorld(t)
+	item := w.item("grumpy", `
+function on_say(ev)
+  self:set("calls", (self:get("calls") or 0) + 1)
+  error("kaput")
+end
+`)
+	w.join(w.alice)
+	const events = 25
+	for i := 0; i < events; i++ {
+		w.say("hello")
+	}
+	eventually(t, "every event to be handled", func() bool { return w.counter(item, "calls") == events })
+	if on, _ := w.scriptEnabled("grumpy"); !on {
+		t.Fatalf("plain errors disabled the script:\n%s", w.scriptLog("grumpy"))
+	}
+	if strings.Contains(w.scriptLog("grumpy"), "disabled automatically") {
+		t.Fatalf("log claims a shutdown:\n%s", w.scriptLog("grumpy"))
+	}
+}
+
+// timeoutScript spins on "timeout", raises a plain error on "error" and
+// succeeds on anything else, counting every event it sees first.
+const timeoutScript = `
+function on_say(ev)
+  self:set("calls", (self:get("calls") or 0) + 1)
+  if ev.text == "timeout" then while true do end end
+  if ev.text == "error" then error("plain") end
+end
+`
+
+func newTimeoutWorld(t *testing.T, limit int) *scriptWorld {
+	return newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.MaxConsecutiveTimeouts = limit
+		c.Timeout = 20 * time.Millisecond
+	})
+}
+
+// sayAll sends the events and waits until the script has handled them all.
+func (w *scriptWorld) sayAll(item service.WorldItem, handled int, texts ...string) {
+	w.t.Helper()
+	for _, text := range texts {
+		w.say(text)
+	}
+	eventually(w.t, "the events to be handled", func() bool { return w.counter(item, "calls") >= handled })
+}
+
+func TestConsecutiveTimeoutsTripAtExactlyTheLimit(t *testing.T) {
+	w := newTimeoutWorld(t, 3)
+	item := w.item("spinner", timeoutScript)
+	w.join(w.alice)
+	w.sayAll(item, 2, "timeout", "timeout")
+	if on, _ := w.scriptEnabled("spinner"); !on {
+		t.Fatalf("disabled after only 2 timeouts:\n%s", w.scriptLog("spinner"))
+	}
+	w.say("timeout")
+	eventually(t, "the script to be disabled", func() bool {
+		on, _ := w.scriptEnabled("spinner")
+		return !on
+	})
+	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 3 consecutive timeouts") {
+		t.Fatalf("log does not explain the shutdown:\n%s", w.scriptLog("spinner"))
+	}
+	// The object receives no further events.
+	for i := 0; i < 3; i++ {
+		w.say("ok")
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := w.counter(item, "calls"); got != 3 {
+		t.Fatalf("handler ran %d times, want 3 (no events after the trip)", got)
+	}
+}
+
+func TestPlainErrorsBetweenTimeoutsNeitherResetNorAdvance(t *testing.T) {
+	w := newTimeoutWorld(t, 3)
+	item := w.item("mixed", timeoutScript)
+	w.join(w.alice)
+	// timeout, error, timeout, error: two timeouts, not tripped.
+	w.sayAll(item, 4, "timeout", "error", "timeout", "error")
+	if on, _ := w.scriptEnabled("mixed"); !on {
+		t.Fatalf("plain errors advanced the count:\n%s", w.scriptLog("mixed"))
+	}
+	// ... and the third timeout trips it, so the errors did not reset the count.
+	w.say("timeout")
+	eventually(t, "the third timeout to trip the script", func() bool {
+		on, _ := w.scriptEnabled("mixed")
+		return !on
+	})
+}
+
+func TestSuccessBetweenTimeoutsResetsTheCount(t *testing.T) {
+	w := newTimeoutWorld(t, 3)
+	item := w.item("recovering", timeoutScript)
+	w.join(w.alice)
+	w.sayAll(item, 5, "timeout", "timeout", "ok", "timeout", "timeout")
+	if on, _ := w.scriptEnabled("recovering"); !on {
+		t.Fatalf("a success did not reset the count:\n%s", w.scriptLog("recovering"))
+	}
+	// Two more timeouts since the success: the next one is the third.
+	w.say("timeout")
+	eventually(t, "the script to be disabled", func() bool {
+		on, _ := w.scriptEnabled("recovering")
+		return !on
+	})
 }

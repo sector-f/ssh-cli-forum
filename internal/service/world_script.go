@@ -23,9 +23,14 @@ type WorldScriptConfig struct {
 	LogLines                  int           // author log lines kept per object (50)
 	MaxScriptedItemsPerRoom   int           // enabled scripted items per room (10)
 	MaxScriptedItemsPerMember int           // enabled scripted items per creating member, world-wide (20)
-	// MaxConsecutiveFailures is how many handler failures in a row (errors,
-	// timeouts) disable a script automatically (5). Any success resets the count.
-	MaxConsecutiveFailures int
+	// MaxConsecutiveTimeouts is how many handler timeouts in a row disable a
+	// script automatically (5). Only expensive failures count: a timeout holds the
+	// shared run loop for its whole budget, while a plain Lua error aborts in
+	// microseconds and, since chat text and verb arguments come from other
+	// members, must not let anyone switch a script off. A successful handler
+	// resets the count; a plain error neither advances nor resets it. Memory
+	// violations disable a script immediately and do not use this count.
+	MaxConsecutiveTimeouts int
 	MaxAllocBytes          uint64 // bytes one handler may allocate (script default, 64 MB)
 	MaxStateBytes          int    // bytes of data a script may retain (script default, 4 MB)
 }
@@ -61,8 +66,8 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	if c.MaxScriptedItemsPerMember <= 0 {
 		c.MaxScriptedItemsPerMember = 20
 	}
-	if c.MaxConsecutiveFailures <= 0 {
-		c.MaxConsecutiveFailures = 5
+	if c.MaxConsecutiveTimeouts <= 0 {
+		c.MaxConsecutiveTimeouts = 5
 	}
 	return c
 }
@@ -94,7 +99,7 @@ type scriptObject struct {
 	// Circuit breaker, touched only by the run loop. A tripped object has its
 	// script closed and is skipped everywhere until the room's slice is rebuilt
 	// (prune) or the room is reloaded.
-	failures int
+	timeouts int
 	tripped  bool
 }
 
@@ -348,17 +353,23 @@ func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error
 	}
 	err := obj.script.Dispatch(ev)
 	if err == nil {
-		obj.failures = 0
+		obj.timeouts = 0
 		return nil
 	}
 	obj.log.add(fmt.Sprintf("%s handler failed: %v", ev.Kind, err))
-	obj.failures++
+	// errors.Is, not ==: Dispatch can join a handler error with a state error,
+	// and a handler that timed out AND retained too much must still trip via the
+	// immediate memory path.
 	switch {
 	case errors.Is(err, script.ErrMemoryBudget), errors.Is(err, script.ErrStateTooLarge):
 		rt.trip(obj, "disabled automatically: exceeded memory limits ("+err.Error()+")")
-	case obj.failures >= rt.cfg.MaxConsecutiveFailures:
-		rt.trip(obj, fmt.Sprintf("disabled automatically after %d consecutive failures: %v", obj.failures, err))
+	case errors.Is(err, script.ErrTimeout):
+		if obj.timeouts++; obj.timeouts >= rt.cfg.MaxConsecutiveTimeouts {
+			rt.trip(obj, fmt.Sprintf("disabled automatically after %d consecutive timeouts: %v", obj.timeouts, err))
+		}
 	}
+	// Any other error is the script's own bug or bad input from a caller: it is
+	// logged above and otherwise ignored, so it neither trips nor resets the count.
 	return err
 }
 
