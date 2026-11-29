@@ -397,18 +397,29 @@ func (rt *WorldScriptRuntime) trip(obj *scriptObject, reason string) {
 }
 
 // prune drops tripped objects from roomID's list. Call it only when not ranging
-// over that list.
+// over that list. It runs once per room per tick and once per event, nearly
+// always with nothing to remove, so it scans first and builds a replacement
+// slice (never compacting in place) only when something is tripped.
 func (rt *WorldScriptRuntime) prune(roomID int) {
 	objects := rt.rooms[roomID]
-	live := objects[:0:0]
-	for _, obj := range objects {
+	first := -1
+	for i, obj := range objects {
+		if obj.tripped {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return
+	}
+	live := make([]*scriptObject, first, len(objects)-1)
+	copy(live, objects[:first])
+	for _, obj := range objects[first+1:] {
 		if !obj.tripped {
 			live = append(live, obj)
 		}
 	}
-	if len(live) != len(objects) {
-		rt.rooms[roomID] = live
-	}
+	rt.rooms[roomID] = live
 }
 
 func (rt *WorldScriptRuntime) handleEvent(msg WorldMessage) {
