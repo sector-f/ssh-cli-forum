@@ -766,3 +766,52 @@ func TestScriptedItemCaps(t *testing.T) {
 		t.Fatalf("after freeing a member slot: %v", err)
 	}
 }
+
+func TestScriptOnExamineTellsOnlyTheExaminer(t *testing.T) {
+	w := newScriptWorld(t)
+	item := w.item("guestbook", `
+function on_examine(ev)
+  self:set("looks", (self:get("looks") or 0) + 1)
+  room.tell(ev.actor, "The book is open to a page signed " .. ev.actor)
+end
+`)
+	alice := w.join(w.alice)
+	bob := w.join(w.bob)
+
+	got, err := w.alice.ExamineItem(w.ctx, w.room.ID, "guestbook")
+	if err != nil || got.Name != "guestbook" || got.Description != "A scripted thing." || got.Script != "" {
+		t.Fatalf("ExamineItem = %+v, %v; want the description with the source hidden", got, err)
+	}
+	m := waitFor(t, alice, "the examine whisper", func(m service.WorldMessage) bool {
+		return strings.Contains(m.Body, "whispers to you")
+	})
+	if want := "* guestbook whispers to you: The book is open to a page signed alice"; m.Body != want {
+		t.Fatalf("whisper = %q, want %q", m.Body, want)
+	}
+	for _, m := range collect(bob, 300*time.Millisecond) {
+		if strings.Contains(m.Body, "whispers to you") {
+			t.Fatalf("bob overheard the whisper meant for alice: %q", m.Body)
+		}
+	}
+
+	// Someone who is not in the room still reads the description, but does not
+	// trigger the script.
+	if got, err := w.carol.ExamineItem(w.ctx, w.room.ID, "guestbook"); err != nil || got.Description != "A scripted thing." {
+		t.Fatalf("ExamineItem while absent = %+v, %v", got, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := w.counter(item, "looks"); n != 1 {
+		t.Fatalf("on_examine ran %d times, want exactly 1 (the absent examiner must not trigger it)", n)
+	}
+
+	// Plain items and unknown ones.
+	if err := w.bob.CreateItem(w.ctx, w.room.ID, "rock", "Just a rock."); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.alice.ExamineItem(w.ctx, w.room.ID, "rock"); err != nil || got.Description != "Just a rock." {
+		t.Fatalf("ExamineItem(plain) = %+v, %v", got, err)
+	}
+	if _, err := w.alice.ExamineItem(w.ctx, w.room.ID, "nothing"); err != service.ErrItemNotFound {
+		t.Fatalf("ExamineItem(missing) = %v, want ErrItemNotFound", err)
+	}
+}

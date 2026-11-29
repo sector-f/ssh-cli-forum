@@ -18,16 +18,18 @@ type scriptWorld struct {
 	room  service.WorldRoom
 	items []service.WorldItem
 
-	verbs     []string
-	setErr    error
-	source    string
-	enabled   bool
-	logLines  []string
-	usedSlug  string
-	usedVerb  string
-	usedArgs  []string
-	setCalls  []scriptSave
-	roomSaves []scriptSave
+	verbs       []string
+	examined    []string
+	examineItem service.WorldItem
+	setErr      error
+	source      string
+	enabled     bool
+	logLines    []string
+	usedSlug    string
+	usedVerb    string
+	usedArgs    []string
+	setCalls    []scriptSave
+	roomSaves   []scriptSave
 }
 
 type scriptSave struct {
@@ -44,6 +46,10 @@ func (w *scriptWorld) ListItems(context.Context, int) ([]service.WorldItem, erro
 func (w *scriptWorld) ListDoors(context.Context, int) ([]service.WorldDoor, error) { return nil, nil }
 func (w *scriptWorld) Occupants(context.Context, int) ([]service.WorldOccupant, error) {
 	return nil, nil
+}
+func (w *scriptWorld) ExamineItem(_ context.Context, _ int, slug string) (service.WorldItem, error) {
+	w.examined = append(w.examined, slug)
+	return w.examineItem, nil
 }
 func (w *scriptWorld) ItemVerbs(context.Context, int, string) ([]string, error) { return w.verbs, nil }
 func (w *scriptWorld) UseItem(_ context.Context, _ int, slug, verb string, args []string) error {
@@ -217,5 +223,20 @@ func TestScriptCommandsAreRoomScopedAndComplete(t *testing.T) {
 	candidates, err := cmd.Arguments[0].Completer(m, "g")
 	if err != nil || len(candidates) != 2 || candidates[0].Value != "guestbook" || candidates[1].Value != "parrot" {
 		t.Fatalf("completion for %q = %+v, %v", "g", candidates, err)
+	}
+}
+
+func TestExamineCommandUsesExamineItem(t *testing.T) {
+	w := &scriptWorld{examineItem: service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "bob", ScriptEnabled: true}}
+	m := newScriptModel(w)
+	m.execute("examine guestbook")
+	if !reflect.DeepEqual(w.examined, []string{"guestbook"}) {
+		t.Fatalf("ExamineItem calls = %v", w.examined)
+	}
+	out := m.outputText()
+	for _, want := range []string{"Guestbook", "A big book.", "Placed by bob."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("examine output missing %q:\n%s", want, out)
+		}
 	}
 }

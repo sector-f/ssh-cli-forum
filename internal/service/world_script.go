@@ -486,6 +486,18 @@ func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, a
 	})
 }
 
+// Examine tells the item's running script, if any, that actor examined it. It
+// only queues the event: the caller never waits for script execution, and the
+// event is dropped if the run loop is badly behind.
+func (rt *WorldScriptRuntime) Examine(roomID, itemID int, actor string) {
+	rt.enqueue(func() {
+		if obj := rt.findObject(roomID, objectKey{WorldOwnerItem, itemID}); obj != nil {
+			rt.dispatch(obj, script.Event{Kind: "examine", Actor: actor})
+			rt.prune(roomID)
+		}
+	}, false)
+}
+
 // CheckSource compiles source in a throwaway sandbox and reports any error, so
 // authors see mistakes before a script is saved.
 func (rt *WorldScriptRuntime) CheckSource(ctx context.Context, source string) error {

@@ -140,6 +140,9 @@ type WorldAccess interface {
 	CreateItem(ctx context.Context, roomID int, name, description string) error
 	ListItems(ctx context.Context, roomID int) ([]WorldItem, error)
 	GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
+	// ExamineItem returns the item like GetItemBySlug and also lets its script
+	// react (on_examine) when the caller is in the room.
+	ExamineItem(ctx context.Context, roomID int, slug string) (WorldItem, error)
 	DeleteItem(ctx context.Context, roomID int, slug string) error
 	JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error)
 	Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error)
@@ -349,15 +352,37 @@ func (s *WorldSession) ListItems(ctx context.Context, roomID int) ([]WorldItem, 
 }
 
 func (s *WorldSession) GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error) {
-	if _, err := s.actor(ctx); err != nil {
-		return WorldItem{}, err
+	_, item, err := s.lookupItem(ctx, roomID, slug)
+	return item, err
+}
+
+// lookupItem resolves the acting user and the item, with the script source
+// blanked (it is only available through ItemScript).
+func (s *WorldSession) lookupItem(ctx context.Context, roomID int, slug string) (User, WorldItem, error) {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return User{}, WorldItem{}, err
 	}
 	if _, err := s.roomByID(ctx, roomID); err != nil {
-		return WorldItem{}, err
+		return User{}, WorldItem{}, err
 	}
 	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 	item.Script = ""
-	return item, err
+	return user, item, err
+}
+
+// ExamineItem is GetItemBySlug plus an "examine" event for the item's script,
+// if the caller is present in the room. The event is queued, never awaited:
+// whatever the script says in response arrives later as ordinary room events.
+func (s *WorldSession) ExamineItem(ctx context.Context, roomID int, slug string) (WorldItem, error) {
+	user, item, err := s.lookupItem(ctx, roomID, slug)
+	if err != nil {
+		return item, err
+	}
+	if item.ScriptEnabled && s.hub.HasSession(roomID, s.sessionID) {
+		s.runtime.Examine(roomID, item.ID, user.Username)
+	}
+	return item, nil
 }
 
 func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) error {

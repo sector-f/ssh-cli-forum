@@ -436,7 +436,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[0])
+	item, err := m.world.ExamineItem(m.ctx, room.id, args[0])
 	if err != nil {
 		m.fail(err)
 		return
