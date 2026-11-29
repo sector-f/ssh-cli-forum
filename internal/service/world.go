@@ -138,8 +138,8 @@ func (s *WorldSession) actor(ctx context.Context) (User, error) {
 	if err != nil {
 		return User{}, fmt.Errorf("load acting user: %w", err)
 	}
-	if user.Status != StatusActive {
-		return User{}, ErrUserSuspended
+	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
+		return User{}, err
 	}
 	return user, nil
 }
@@ -187,8 +187,8 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 	if err != nil {
 		return err
 	}
-	if room.OwnerID != user.ID && user.Role != RoleAdmin {
-		return ErrPermissionDenied
+	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
+		return err
 	}
 	description = strings.TrimSpace(description)
 	if len([]rune(description)) > WorldDescriptionMaxLength {
@@ -210,8 +210,8 @@ func (s *WorldSession) CreateDoor(ctx context.Context, roomID int, name, targetS
 	if err != nil {
 		return err
 	}
-	if room.OwnerID != user.ID && user.Role != RoleAdmin {
-		return ErrPermissionDenied
+	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
+		return err
 	}
 	target, err := s.store.GetWorldRoomBySlug(ctx, Slugify(targetSlug))
 	if err != nil {
@@ -309,8 +309,10 @@ func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) 
 	if err != nil {
 		return err
 	}
-	if item.CreatorID != user.ID && room.OwnerID != user.ID && user.Role != RoleAdmin {
-		return ErrPermissionDenied
+	if item.CreatorID != user.ID {
+		if err := requireRoomOwnerOrAdmin(user, room); err != nil {
+			return err
+		}
 	}
 	return s.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
 }
