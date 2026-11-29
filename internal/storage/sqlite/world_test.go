@@ -56,6 +56,29 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 		t.Fatalf("lounge doors = %+v, error = %v", loungeDoors, err)
 	}
 
+	// A second SSH session for the same account must not be able to speak
+	// in a room that only the first session has entered.
+	alicePresence, err := alice.JoinRoom(ctx, workshop.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alicePresence.Cancel()
+	otherAliceSession := world.NewSession(1)
+	if err := otherAliceSession.Say(ctx, workshop.ID, "ghost message"); err != service.ErrPermissionDenied {
+		t.Fatalf("unjoined session Say() error = %v, want permission denied", err)
+	}
+	if err := alice.Say(ctx, workshop.ID, "hello"); err != nil {
+		t.Fatalf("joined session could not speak: %v", err)
+	}
+	select {
+	case message := <-alicePresence.Events:
+		if message.Username != "alice" || message.Body != "hello" {
+			t.Fatalf("room message = %+v, want alice: hello", message)
+		}
+	default:
+		t.Fatal("joined session did not receive its room message")
+	}
+
 	if err := bob.CreateItem(ctx, workshop.ID, "strange device", "A device with unfamiliar markings."); err != nil {
 		t.Fatal(err)
 	}
