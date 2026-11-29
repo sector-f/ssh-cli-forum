@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -139,6 +140,49 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 	if !strings.Contains(adminHelp, "Usage: board archive <slug>") || !strings.Contains(adminHelp, "Permission: administrator") {
 		t.Fatalf("subcommand help is missing registry metadata:\n%s", adminHelp)
 	}
+}
+
+func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
+	root := rootNode()
+	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
+
+	board := boardNode(service.Board{ID: 1, Slug: "general"})
+	topic := topicNode(service.Board{ID: 1, Slug: "general"}, 12)
+
+	for _, test := range []struct {
+		name     string
+		location *pathNode
+		role     string
+		want     []string
+	}{
+		{name: "world location", location: world, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
+		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Posting"}},
+		{name: "topic location shadows global posting command", location: topic, role: service.RoleMember, want: []string{"Topic", "General", "Navigation"}},
+		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Posting", "Administration"}},
+		{name: "administrator in world", location: world, role: service.RoleAdmin, want: []string{"World", "General", "Navigation", "Posting", "Administration"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := &sessionModel{
+				user: service.User{Role: test.role},
+				location: test.location,
+			}
+			model.help(nil)
+			got := helpGroupNames(model.output)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("help groups = %v, want %v; output:\n%s", got, test.want, strings.Join(model.output, "\n"))
+			}
+		})
+	}
+}
+
+func helpGroupNames(lines []string) []string {
+	var groups []string
+	for _, line := range lines {
+		if strings.HasSuffix(line, ":") && strings.TrimSpace(line) == line {
+			groups = append(groups, strings.TrimSuffix(line, ":"))
+		}
+	}
+	return groups
 }
 
 func helpHasCommand(help, name string) bool {
