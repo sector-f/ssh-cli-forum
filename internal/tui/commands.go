@@ -200,16 +200,13 @@ func (m *sessionModel) hasCommandCapabilities(commands ...command) bool {
 	// Refresh authorization state so role changes and account suspension take
 	// effect during an existing SSH session. A failed refresh revokes access.
 	if m.users != nil {
-		current, err := m.users.GetUserByID(m.ctx, m.user.ID)
+		current, err := service.ResolveActor(m.ctx, m.users, m.user.ID)
 		if err != nil {
 			m.user.Role = ""
 			m.user.Status = ""
 			return false
 		}
 		m.user = current
-		if err := service.ValidateAccountAccess(current.Role, current.Status); err != nil {
-			return false
-		}
 	}
 
 	// Every command requires a recognized member account. Admins inherit the

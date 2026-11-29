@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -131,17 +130,7 @@ type WorldSession struct {
 }
 
 func (s *WorldSession) actor(ctx context.Context) (User, error) {
-	if s == nil || s.users == nil || s.store == nil || s.hub == nil || s.actorID <= 0 {
-		return User{}, ErrPermissionDenied
-	}
-	user, err := s.users.GetUserByID(ctx, s.actorID)
-	if err != nil {
-		return User{}, fmt.Errorf("load acting user: %w", err)
-	}
-	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
-		return User{}, err
-	}
-	return user, nil
+	return ResolveActor(ctx, s.users, s.actorID)
 }
 
 func (s *WorldSession) ListRooms(ctx context.Context) ([]WorldRoom, error) {

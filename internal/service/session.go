@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -31,17 +30,7 @@ func NewSession(actorID int, users UserService, boards BoardService) *Session {
 }
 
 func (s *Session) actor(ctx context.Context) (User, error) {
-	if s.users == nil || s.actorID <= 0 {
-		return User{}, ErrPermissionDenied
-	}
-	user, err := s.users.GetUserByID(ctx, s.actorID)
-	if err != nil {
-		return User{}, fmt.Errorf("load acting user: %w", err)
-	}
-	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
-		return User{}, err
-	}
-	return user, nil
+	return ResolveActor(ctx, s.users, s.actorID)
 }
 
 func (s *Session) requireAdmin(ctx context.Context) (User, error) {

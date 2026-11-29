@@ -1,5 +1,36 @@
 package service
 
+import (
+	"context"
+	"fmt"
+)
+
+// ActorLoader loads an account by its ID. Both the persistence UserService and
+// the session-facing UserSession satisfy it, so ResolveActor can serve every
+// session type without depending on a particular one.
+type ActorLoader interface {
+	GetUserByID(ctx context.Context, id int) (User, error)
+}
+
+// ResolveActor is the single definition of "load the acting user and confirm the
+// account may act in a session." The session facades and the terminal's
+// per-input capability refresh all go through it, so the policy for who may act
+// lives in exactly one place. A nil loader or a non-positive actorID is treated
+// as an unauthenticated caller.
+func ResolveActor(ctx context.Context, users ActorLoader, actorID int) (User, error) {
+	if users == nil || actorID <= 0 {
+		return User{}, ErrPermissionDenied
+	}
+	user, err := users.GetUserByID(ctx, actorID)
+	if err != nil {
+		return User{}, fmt.Errorf("load acting user: %w", err)
+	}
+	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
 // Capability is an explicit action a user may perform. Capabilities are not
 // ordered: callers must ask for the specific capability they need.
 type Capability string
