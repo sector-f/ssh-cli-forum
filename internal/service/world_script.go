@@ -21,6 +21,8 @@ type WorldScriptConfig struct {
 	TickUnit          time.Duration // the unit of a script's `tick = N` (1s)
 	MinTick           time.Duration // floor on any script's tick interval (10s)
 	LogLines          int           // author log lines kept per object (50)
+	MaxAllocBytes     uint64        // bytes one handler may allocate (script default, 64 MB)
+	MaxStateBytes     int           // bytes of data a script may retain (script default, 4 MB)
 }
 
 func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
@@ -282,6 +284,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log}
 	s, err := script.New(source, script.Options{
 		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
+		MaxAllocBytes: rt.cfg.MaxAllocBytes, MaxStateBytes: rt.cfg.MaxStateBytes,
 	}, &objectStore{rt: rt, key: key}, emitter)
 	if err != nil {
 		log.add("script failed to load: " + err.Error())

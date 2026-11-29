@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"runtime/metrics"
 	"sort"
 	"strings"
 	"sync"
@@ -32,8 +33,26 @@ const (
 	// maxJSONDepth bounds nesting of tables converted to JSON.
 	maxJSONDepth = 16
 
-	defaultTimeout  = 100 * time.Millisecond
-	defaultMaxEmits = 5
+	defaultTimeout       = 100 * time.Millisecond
+	defaultMaxEmits      = 5
+	defaultMaxAllocBytes = 64 << 20
+	defaultMaxStateBytes = 4 << 20
+
+	// allocPollInterval is how often the allocation watchdog samples the
+	// process's allocation counter while a handler runs.
+	allocPollInterval = 2 * time.Millisecond
+)
+
+var (
+	// ErrTimeout is returned (wrapped) when a handler is stopped by its
+	// wall-clock budget.
+	ErrTimeout = errors.New("script timed out")
+	// ErrMemoryBudget is returned (wrapped) when a handler allocated more than
+	// Options.MaxAllocBytes while it ran and was aborted.
+	ErrMemoryBudget = errors.New("script exceeded its allocation budget")
+	// ErrStateTooLarge is returned (wrapped) when the data a script's Lua state
+	// retains between handlers exceeds Options.MaxStateBytes.
+	ErrStateTooLarge = errors.New("script retains too much memory")
 )
 
 // Store is the per-object persistent key/value memory behind self:get/self:set.
@@ -69,6 +88,15 @@ type Options struct {
 	Room     string        // self.room
 	Timeout  time.Duration // per-handler wall-clock budget (default 100ms)
 	MaxEmits int           // max say/emote/tell calls per handler invocation (default 5)
+
+	// MaxAllocBytes aborts a handler that allocates more than this many bytes
+	// while it runs (default 64 MB). The allocation counter is process-wide, so
+	// allocations by other goroutines during the handler also count; with a
+	// budget this large and handlers capped at ~100ms that is only noise.
+	MaxAllocBytes uint64
+	// MaxStateBytes bounds the data the script's state retains (strings plus a
+	// small per-entry cost) once a handler has finished (default 4 MB).
+	MaxStateBytes int
 }
 
 // Script is one compiled, sandboxed object script.
@@ -81,6 +109,7 @@ type Script struct {
 	rng    *rand.Rand
 	emits  int // emits used by the handler currently running
 	capped bool
+	closed bool
 }
 
 // New compiles src in a fresh sandbox. A syntax error or a top-level runtime
@@ -92,6 +121,12 @@ func New(src string, opts Options, store Store, emit Emitter) (*Script, error) {
 	}
 	if opts.MaxEmits <= 0 {
 		opts.MaxEmits = defaultMaxEmits
+	}
+	if opts.MaxAllocBytes == 0 {
+		opts.MaxAllocBytes = defaultMaxAllocBytes
+	}
+	if opts.MaxStateBytes <= 0 {
+		opts.MaxStateBytes = defaultMaxStateBytes
 	}
 	s := &Script{
 		opts:  opts,
@@ -108,6 +143,10 @@ func New(src string, opts Options, store Store, emit Emitter) (*Script, error) {
 		return nil, err
 	}
 	if err := s.protectedCall(fn); err != nil {
+		s.L.Close()
+		return nil, err
+	}
+	if err := s.checkState(); err != nil {
 		s.L.Close()
 		return nil, err
 	}
@@ -470,22 +509,154 @@ func (s *Script) apiSet(L *lua.LState) int {
 	return 0
 }
 
-// protectedCall runs fn under the handler time budget and returns Lua errors
-// (including timeouts) as Go errors.
+// allocSample reads the process's cumulative heap allocation counter. It
+// reports false if the runtime does not provide the metric.
+func allocSample(sample []metrics.Sample) (uint64, bool) {
+	metrics.Read(sample)
+	if sample[0].Value.Kind() != metrics.KindUint64 {
+		return 0, false
+	}
+	return sample[0].Value.Uint64(), true
+}
+
+// watchAllocations cancels ctx with ErrMemoryBudget if the process allocates
+// more than max bytes before the returned stop function is called. Stop waits
+// for the watchdog goroutine to exit, so none outlives the handler.
+//
+// The counter (/gc/heap/allocs:bytes) is cumulative and process-wide, and
+// reading it does not stop the world. Other goroutines' allocations therefore
+// count against the handler too; that is acceptable because the budget is far
+// above what the rest of the server allocates in a handler's ~100ms.
+func watchAllocations(cancel context.CancelCauseFunc, max uint64) (stop func()) {
+	sample := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	start, ok := allocSample(sample)
+	if !ok {
+		return func() {}
+	}
+	done, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(allocPollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if now, ok := allocSample(sample); ok && now-start > max {
+					cancel(ErrMemoryBudget)
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
+}
+
+// protectedCall runs fn under the handler time and allocation budgets and
+// returns Lua errors (including timeouts) as Go errors.
 func (s *Script) protectedCall(fn lua.LValue, args ...lua.LValue) error {
-	ctx, cancel := context.WithTimeout(context.Background(), s.opts.Timeout)
-	defer cancel()
+	timeoutCtx, cancelTimeout := context.WithTimeout(context.Background(), s.opts.Timeout)
+	defer cancelTimeout()
+	ctx, cancel := context.WithCancelCause(timeoutCtx)
+	defer cancel(nil)
 	s.L.SetContext(ctx)
 	defer s.L.RemoveContext()
 	s.emits, s.capped = 0, false
 
+	stopWatch := watchAllocations(cancel, s.opts.MaxAllocBytes)
 	err := s.L.CallByParam(lua.P{Fn: fn, NRet: 0, Protect: true}, args...)
-	if err != nil {
-		var apiErr *lua.ApiError
-		if errors.As(err, &apiErr) && apiErr.Object != nil {
-			return errors.New(apiErr.Object.String())
+	stopWatch()
+
+	// A script can pcall away the abort error, so the cause is checked even
+	// when the call returned normally.
+	if errors.Is(context.Cause(ctx), ErrMemoryBudget) {
+		return fmt.Errorf("%w (more than %d MB allocated in one handler)", ErrMemoryBudget, s.opts.MaxAllocBytes>>20)
+	}
+	if err == nil {
+		return nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w (limit %v)", ErrTimeout, s.opts.Timeout)
+	}
+	var apiErr *lua.ApiError
+	if errors.As(err, &apiErr) && apiErr.Object != nil {
+		return errors.New(apiErr.Object.String())
+	}
+	return err
+}
+
+// Accounting constants for the retained-state audit.
+const (
+	stateEntryCost = 32 // per table entry, function or upvalue
+	stateTableCost = 48 // per table
+)
+
+// stateSize walks everything reachable from the script's globals, through table
+// keys, values and metatables and the upvalues of Lua closures (scripts often
+// keep data in captured locals), and returns an estimate of the bytes retained:
+// string lengths plus a small constant per entry. The walk stops as soon as the
+// total exceeds limit, so its own cost is bounded by limit.
+func stateSize(L *lua.LState, limit int) (total int, exceeded bool) {
+	seenTables := map[*lua.LTable]bool{}
+	seenFuncs := map[*lua.LFunction]bool{}
+	seenUpvals := map[*lua.Upvalue]bool{}
+	var stack []lua.LValue
+	push := func(v lua.LValue) {
+		switch x := v.(type) {
+		case lua.LString:
+			total += len(x)
+		case *lua.LTable:
+			if !seenTables[x] {
+				seenTables[x] = true
+				total += stateTableCost
+				stack = append(stack, x)
+			}
+		case *lua.LFunction:
+			if !x.IsG && !seenFuncs[x] {
+				seenFuncs[x] = true
+				total += stateEntryCost
+				stack = append(stack, x)
+			}
 		}
-		return err
+	}
+	push(L.G.Global)
+	for len(stack) > 0 && total <= limit {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch x := v.(type) {
+		case *lua.LTable:
+			push(x.Metatable)
+			for k, val := x.Next(lua.LNil); k != lua.LNil; k, val = x.Next(k) {
+				total += stateEntryCost
+				push(k)
+				push(val)
+				if total > limit {
+					break
+				}
+			}
+		case *lua.LFunction:
+			for _, uv := range x.Upvalues {
+				if uv == nil || seenUpvals[uv] {
+					continue
+				}
+				seenUpvals[uv] = true
+				total += stateEntryCost
+				push(uv.Value())
+			}
+		}
+	}
+	return total, total > limit
+}
+
+// checkState fails if the script retains more than Options.MaxStateBytes.
+func (s *Script) checkState() error {
+	if n, exceeded := stateSize(s.L, s.opts.MaxStateBytes); exceeded {
+		return fmt.Errorf("%w (more than %d KB of data kept in script variables; found at least %d KB)",
+			ErrStateTooLarge, s.opts.MaxStateBytes>>10, n>>10)
 	}
 	return nil
 }
@@ -516,6 +687,9 @@ func (s *Script) Dispatch(ev Event) (err error) {
 			err = fmt.Errorf("script panic: %v", r)
 		}
 	}()
+	if s.closed {
+		return errors.New("script is closed")
+	}
 
 	var handler lua.LValue
 	switch ev.Kind {
@@ -533,7 +707,14 @@ func (s *Script) Dispatch(ev Event) (err error) {
 	if _, ok := handler.(*lua.LFunction); !ok {
 		return nil
 	}
-	return s.protectedCall(handler, eventTable(s.L, ev))
+	err = s.protectedCall(handler, eventTable(s.L, ev))
+	if stateErr := s.checkState(); stateErr != nil {
+		if err == nil {
+			return stateErr
+		}
+		return fmt.Errorf("%w; %w", err, stateErr)
+	}
+	return err
 }
 
 // TickSeconds reports the script's declared tick interval (the `tick` global),
@@ -568,10 +749,14 @@ func (s *Script) Verbs() []string {
 	return names
 }
 
-// Close releases the Lua state.
+// Close releases the Lua state. It is safe to call more than once.
 func (s *Script) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
 	s.L.Close()
 }
 

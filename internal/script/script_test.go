@@ -1,7 +1,9 @@
 package script
 
 import (
+	"errors"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -504,5 +506,187 @@ func TestSandboxExposesOnlyAllowlistedFunctions(t *testing.T) {
 	// string values dispatch methods through the string table.
 	if mt, ok := s.L.GetMetatable(lua.LString("")).(*lua.LTable); !ok || mt != s.L.GetGlobal("string") {
 		t.Errorf("string metatable is not the audited string table")
+	}
+}
+
+// newWith compiles src with explicit options (a generous timeout unless given),
+// for the budget tests. The script is closed when the test ends.
+func newWith(t *testing.T, src string, opts Options) (*Script, *recorder, error) {
+	t.Helper()
+	if opts.Timeout == 0 {
+		opts.Timeout = 5 * time.Second
+	}
+	rec := &recorder{}
+	s, err := New(src, opts, newMemStore(), rec)
+	if err == nil {
+		t.Cleanup(s.Close)
+	}
+	return s, rec, err
+}
+
+func TestConcatDoublingHitsAllocationBudget(t *testing.T) {
+	s, _, err := newWith(t, `
+		function on_tick()
+			local s = ("x"):rep(1024)
+			while true do s = s .. s; big = s end
+		end
+	`, Options{MaxAllocBytes: 8 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	err = s.Dispatch(Event{Kind: "tick"})
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrMemoryBudget) {
+		t.Fatalf("Dispatch error = %v, want ErrMemoryBudget", err)
+	}
+	if errors.Is(err, ErrTimeout) {
+		t.Fatalf("budget abort was reported as a timeout: %v", err)
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("budget abort took %v", elapsed)
+	}
+	// An 8 MB budget polled every 2ms may overshoot a little, but nowhere near
+	// the hundreds of MB an unchecked doubling loop reaches.
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 512<<20 {
+		t.Fatalf("handler allocated %d MB before it was stopped", allocated>>20)
+	}
+	s.Close()
+	s = nil
+	runtime.GC()
+	runtime.GC()
+	var live runtime.MemStats
+	runtime.ReadMemStats(&live)
+	if live.HeapAlloc > 128<<20 {
+		t.Fatalf("heap after the script is gone = %d MB", live.HeapAlloc>>20)
+	}
+}
+
+func TestAllocationWatchdogDoesNotLeakGoroutines(t *testing.T) {
+	s, _, err := newWith(t, `function on_tick() local x = {} end`, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := runtime.NumGoroutine()
+	for i := 0; i < 200; i++ {
+		if err := s.Dispatch(Event{Kind: "tick"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// stop() joins the watchdog, so none can be left over once Dispatch returns.
+	if n := runtime.NumGoroutine(); n > base+2 {
+		t.Fatalf("goroutines grew from %d to %d across 200 handlers", base, n)
+	}
+}
+
+func TestRetainedStateIsBounded(t *testing.T) {
+	for name, src := range map[string]string{
+		"global": `
+			function on_tick()
+				hoard = hoard or {}
+				for i = 1, 1000 do hoard[#hoard+1] = ("x"):rep(100) end
+			end`,
+		"upvalue": `
+			local hoard = {}
+			function on_tick()
+				for i = 1, 1000 do hoard[#hoard+1] = ("x"):rep(100) end
+			end`,
+		"nested upvalue": `
+			local function make()
+				local hoard = {}
+				return function() for i = 1, 1000 do hoard[#hoard+1] = ("x"):rep(100) end end
+			end
+			local add = make()
+			function on_tick() add() end`,
+		"metatable": `
+			local mt = {}
+			function on_tick()
+				hoard = hoard or setmetatable({}, mt)
+				for i = 1, 1000 do mt[#mt+1] = ("x"):rep(100) end
+			end`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, err := newWith(t, src, Options{MaxStateBytes: 256 << 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var failed error
+			dispatches := 0
+			for i := 0; i < 10 && failed == nil; i++ {
+				failed = s.Dispatch(Event{Kind: "tick"})
+				dispatches++
+			}
+			if !errors.Is(failed, ErrStateTooLarge) {
+				t.Fatalf("after %d dispatches error = %v, want ErrStateTooLarge", dispatches, failed)
+			}
+			if dispatches < 2 {
+				t.Fatalf("tripped on the first dispatch (%d bytes of data is under the limit)", 1000*(100+32))
+			}
+		})
+	}
+}
+
+func TestStateAuditHandlesCyclesAndSharing(t *testing.T) {
+	s, _, err := newWith(t, `
+		a = {}; b = {a}; a[1] = b; a.self = a
+		shared = {("x"):rep(1000)}
+		for i = 1, 100 do list = list or {}; list[i] = shared end
+		function on_tick() end
+	`, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Dispatch(Event{Kind: "tick"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNormalScriptsAreUnaffectedByBudgets(t *testing.T) {
+	s, _, rec := mustNew(t, parrotLike)
+	for i := 0; i < 50; i++ {
+		if err := s.Dispatch(Event{Kind: "say", Actor: "alice", Text: "squawk"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Dispatch(Event{Kind: "tick"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(rec.says) == 0 {
+		t.Fatal("parrot never spoke")
+	}
+}
+
+const parrotLike = `
+	tick = 1
+	local heard
+	function on_say(ev) heard = ev.text; self:set("heard", ev.text) end
+	function on_tick(ev)
+		local h = self:get("heard")
+		if h then self:set("heard", nil); room.say(h) end
+	end
+`
+
+func TestTimeoutIsDistinguishable(t *testing.T) {
+	s, _, err := newWith(t, `function on_tick() while true do end end`, Options{Timeout: 30 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Dispatch(Event{Kind: "tick"})
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("Dispatch error = %v, want ErrTimeout", err)
+	}
+	if errors.Is(err, ErrMemoryBudget) {
+		t.Fatalf("timeout reported as a memory failure: %v", err)
+	}
+	if _, _, err := newWith(t, `while true do end`, Options{Timeout: 30 * time.Millisecond}); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("top-level loop error = %v, want ErrTimeout", err)
+	}
+	// An ordinary script error is neither.
+	s2, _, _ := newWith(t, `function on_tick() error("kaput") end`, Options{})
+	if err := s2.Dispatch(Event{Kind: "tick"}); err == nil || errors.Is(err, ErrTimeout) || errors.Is(err, ErrMemoryBudget) {
+		t.Fatalf("plain error = %v", err)
 	}
 }
