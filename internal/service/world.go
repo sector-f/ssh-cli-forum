@@ -459,6 +459,17 @@ func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
 	return h.occupantsLocked(roomID)
 }
 
+func (h *WorldHub) HasUser(roomID, userID int) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, subscriber := range h.rooms[roomID] {
+		if subscriber.user.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
