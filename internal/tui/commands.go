@@ -196,22 +196,34 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 	return command{}, false
 }
 
-func (m *sessionModel) hasCommandCapabilities(commands ...command) bool {
-	// Refresh authorization state so role changes and account suspension take
-	// effect during an existing SSH session. A failed refresh revokes access.
-	if m.users != nil {
-		current, err := service.ResolveActor(m.ctx, m.users, m.user.ID)
-		if err != nil {
-			m.user.Role = ""
-			m.user.Status = ""
-			return false
-		}
-		m.user = current
+// refreshActor reloads the acting user's account so that role changes and
+// account suspensions take effect within an existing session. It is called once
+// at each command-handling entry point (execute, completeInput) before
+// consulting commandAllowed, which keeps the capability checks that follow to a
+// single database read per command run or completion request, rather than one
+// per command inspected. A failed refresh clears the cached role and status so
+// every subsequent capability check fails closed; the actor's ID is preserved.
+func (m *sessionModel) refreshActor() {
+	if m.users == nil {
+		return
 	}
+	current, err := service.ResolveActor(m.ctx, m.users, m.user.ID)
+	if err != nil {
+		m.user.Role = ""
+		m.user.Status = ""
+		return
+	}
+	m.user = current
+}
 
-	// Every command requires a recognized member account. Admins inherit the
-	// member capability; unknown roles do not receive a default permission.
-	if !m.user.HasCapability(service.CapabilityMember) {
+// commandAllowed reports whether the acting user may use every given command. It
+// is a pure check over the already-refreshed account: it performs no I/O and
+// does not mutate the session, so it is safe to call repeatedly while listing or
+// completing commands. Any recognized account may run a command that requires no
+// capability; an unknown or cleared role (such as the one left by a failed
+// refresh) is denied outright.
+func (m *sessionModel) commandAllowed(commands ...command) bool {
+	if service.ValidateUserRole(m.user.Role) != nil {
 		return false
 	}
 	for _, cmd := range commands {
@@ -243,8 +255,6 @@ func commandCapabilityNames(capabilities []service.Capability) []string {
 	names := make([]string, 0, len(capabilities))
 	for _, capability := range capabilities {
 		switch capability {
-		case service.CapabilityMember:
-			names = append(names, "member")
 		case service.CapabilityAdmin:
 			names = append(names, "administrator")
 		default:
@@ -295,7 +305,7 @@ func (m *sessionModel) availableCommands() []command {
 	commands := m.contextCommands()
 	visible := make([]command, 0, len(commands))
 	for _, candidate := range commands {
-		if m.hasCommandCapabilities(candidate) {
+		if m.commandAllowed(candidate) {
 			visible = append(visible, candidate)
 		}
 	}

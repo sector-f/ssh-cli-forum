@@ -35,17 +35,14 @@ func ResolveActor(ctx context.Context, users ActorLoader, actorID int) (User, er
 // ordered: callers must ask for the specific capability they need.
 type Capability string
 
-const (
-	CapabilityMember Capability = "member"
-	CapabilityAdmin  Capability = "admin"
-)
+const CapabilityAdmin Capability = "admin"
 
 // HasCapability reports whether the user's recognized role grants capability.
-// Unknown roles and unknown capabilities are denied.
+// Capabilities name powers above the baseline that every recognized account
+// already has, so there is deliberately no "member" capability. Unknown roles
+// and unknown capabilities are denied.
 func (u User) HasCapability(capability Capability) bool {
 	switch capability {
-	case CapabilityMember:
-		return u.Role == RoleMember || u.Role == RoleAdmin
 	case CapabilityAdmin:
 		return u.Role == RoleAdmin
 	default:
@@ -86,9 +83,10 @@ func ValidateAccountAccess(role, status string) error {
 }
 
 // requireRoomOwnerOrAdmin centralizes the authorization rule for managing a
-// room. Administrative access is granted only by the explicit admin capability.
+// room: a recognized account may manage a room it owns, and the admin capability
+// may manage any room. An unknown or cleared role is denied.
 func requireRoomOwnerOrAdmin(user User, room WorldRoom) error {
-	if !user.HasCapability(CapabilityMember) {
+	if ValidateUserRole(user.Role) != nil {
 		return ErrPermissionDenied
 	}
 	if room.OwnerID == user.ID || user.HasCapability(CapabilityAdmin) {

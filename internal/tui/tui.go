@@ -296,6 +296,10 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
+	// Refresh the acting user once for this command so the capability checks
+	// below read a current account without each hitting the database.
+	m.refreshActor()
+
 	cmd, ok := m.lookupContextCommand(args[0])
 	if !ok {
 		m.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
@@ -307,7 +311,7 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 	requiredCommands := []command{cmd}
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
-			if !m.hasCommandCapabilities(cmd) {
+			if !m.commandAllowed(cmd) {
 				m.fail(service.ErrPermissionDenied)
 				return false, nil
 			}
@@ -326,7 +330,7 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		cmdArgs = cmdArgs[1:]
 	}
 
-	if !m.hasCommandCapabilities(requiredCommands...) {
+	if !m.commandAllowed(requiredCommands...) {
 		m.fail(service.ErrPermissionDenied)
 		return false, nil
 	}
@@ -368,7 +372,7 @@ func (m *sessionModel) help(args []string) {
 			m.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
 			return
 		}
-		if !m.hasCommandCapabilities(cmd, subcommand) {
+		if !m.commandAllowed(cmd, subcommand) {
 			m.fail(service.ErrPermissionDenied)
 			return
 		}
@@ -385,7 +389,7 @@ func (m *sessionModel) help(args []string) {
 		}
 		m.addOutput("Subcommands:")
 		for _, subcommand := range cmd.Subcommands {
-			if !m.hasCommandCapabilities(cmd, subcommand) {
+			if !m.commandAllowed(cmd, subcommand) {
 				continue
 			}
 			m.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
@@ -437,12 +441,12 @@ func (m *sessionModel) writeCommandGroups(commands []command) {
 	for _, group := range groupCommands(commands) {
 		var entries []string
 		for _, cmd := range group.commands {
-			if !m.hasCommandCapabilities(cmd) {
+			if !m.commandAllowed(cmd) {
 				continue
 			}
 			if len(cmd.Subcommands) > 0 {
 				for _, subcommand := range cmd.Subcommands {
-					if !m.hasCommandCapabilities(cmd, subcommand) {
+					if !m.commandAllowed(cmd, subcommand) {
 						continue
 					}
 					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
