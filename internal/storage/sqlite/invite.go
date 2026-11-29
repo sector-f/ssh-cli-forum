@@ -2,9 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -35,29 +32,6 @@ func (s *Store) ListInvites(ctx context.Context) ([]service.Invite, error) {
 		invites = append(invites, i)
 	}
 	return invites, rows.Err()
-}
-
-func (s *Store) GetInvite(ctx context.Context, code string) (service.Invite, error) {
-	var i service.Invite
-	var created, expires, revoked sql.NullString
-	err := s.db.QueryRowContext(ctx, "SELECT code, created_at, expires_at, revoked_at FROM invites WHERE code = ?", code).
-		Scan(&i.Code, &created, &expires, &revoked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return service.Invite{}, service.ErrInviteInvalid
-	}
-	if err != nil {
-		return service.Invite{}, err
-	}
-	i.CreatedAt, i.ExpiresAt, i.RevokedAt = parseTime(created.String), parseTime(expires.String), parseTime(revoked.String)
-	var redeemed sql.NullString
-	err = s.db.QueryRowContext(ctx, "SELECT username, created_at FROM users WHERE invite_code = ?", code).Scan(&i.RedeemedBy, &redeemed)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return service.Invite{}, fmt.Errorf("load invitation redemption: %w", err)
-	}
-	if err == nil {
-		i.RedeemedAt = parseTime(redeemed.String)
-	}
-	return i, nil
 }
 
 func (s *Store) RevokeInvite(ctx context.Context, code string) error {

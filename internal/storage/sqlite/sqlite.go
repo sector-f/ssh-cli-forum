@@ -18,6 +18,14 @@ type Store struct {
 }
 
 func Open(path string) (*Store, error) {
+	// _txlock=immediate makes every transaction take SQLite's write lock when it
+	// begins, rather than upgrading from a read lock at its first write. The
+	// account invariants (single bootstrap admin, never suspending the last
+	// active admin, one redemption per invite) read and then write inside one
+	// transaction. With the default deferred locking, a concurrent writer that
+	// commits in between makes that upgrade fail with SQLITE_BUSY_SNAPSHOT
+	// instead of waiting out _busy_timeout. Do not remove this option without
+	// re-checking those transactions.
 	db, err := sql.Open("sqlite3", path+"?_foreign_keys=on&_busy_timeout=5000&_txlock=immediate")
 	if err != nil {
 		return nil, err

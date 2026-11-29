@@ -128,7 +128,7 @@ func (s *Session) SetUserStatus(ctx context.Context, username, status string) er
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return NewAccountService(s.users).SetUserStatus(ctx, username, status)
+	return s.accounts.SetUserStatus(ctx, username, status)
 }
 
 func (s *Session) CreateBoard(ctx context.Context, name string) error {

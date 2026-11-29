@@ -80,6 +80,9 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []by
 	}
 	defer tx.Rollback()
 	var adminExists int
+	// "Administrator" here must stay in step with
+	// service.User.HasCapability(service.CapabilityAdmin), which is currently
+	// just Role == RoleAdmin; TestAdminCapabilityMatchesStoredAdminRole guards it.
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE role = ?)", service.RoleAdmin).Scan(&adminExists); err != nil {
 		return fmt.Errorf("check existing administrator: %w", err)
 	}
@@ -211,6 +214,9 @@ func (s *Store) SetUserStatus(ctx context.Context, username, status string) erro
 	}
 	if role == service.RoleAdmin && current == service.StatusActive && status == service.StatusSuspended {
 		var activeAdmins int
+		// "Administrator" here must stay in step with
+		// service.User.HasCapability(service.CapabilityAdmin), which is currently
+		// just Role == RoleAdmin; TestAdminCapabilityMatchesStoredAdminRole guards it.
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role = ? AND status = ?", service.RoleAdmin, service.StatusActive).Scan(&activeAdmins); err != nil {
 			return fmt.Errorf("count active administrators: %w", err)
 		}

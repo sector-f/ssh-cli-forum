@@ -14,8 +14,11 @@ const (
 
 var validUsername = regexp.MustCompile("^[A-Za-z0-9_-]+$")
 
-// AccountService implements account and invitation use cases. UserService is
-// deliberately a persistence contract; policy belongs here.
+// AccountService implements account and invitation use cases: it validates input
+// and delegates to its AccountStore. Invariants that must hold under concurrent
+// callers (invite redemption, first-admin bootstrap, keeping one active
+// administrator) are enforced by the store inside a transaction; see
+// AccountStore.
 type AccountService struct {
 	users AccountStore
 }

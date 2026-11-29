@@ -39,12 +39,28 @@ var (
 	ErrUnknown = errors.New("unknown error")
 )
 
+// AccountStore persists accounts and invitations. AccountService validates input
+// and chooses the use case, but it does NOT re-check the invariants below: the
+// store must enforce them atomically, so a store that skips one silently loses
+// the guarantee under concurrent callers.
 type AccountStore interface {
 	CreateInvite(ctx context.Context, code string, expiresAt time.Time) error
+
+	// CreateUser registers a user against an invitation in one transaction.
+	// It returns, in this order of precedence: ErrInviteInvalid (no such code),
+	// ErrInviteRevoked, ErrInviteExpired, ErrInviteUsed (already redeemed), and
+	// finally ErrUserExists (username taken, case-insensitively). A failed call
+	// must not consume the invitation.
 	CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error
+
+	// BootstrapAdmin creates the first administrator together with its invite.
+	// It returns ErrAdminExists if any account with the admin role already
+	// exists (suspended or not), and ErrUserExists if the username is taken.
 	BootstrapAdmin(ctx context.Context, username string, pubKey []byte) error
-	GetUserByUsername(ctx context.Context, username string) (User, error)
-	ListUsers(ctx context.Context) ([]User, error)
+
+	// SetUserStatus changes an account's status. It returns ErrUserNotFound for
+	// an unknown username and ErrLastAdmin if the change would leave the forum
+	// with no active administrator.
 	SetUserStatus(ctx context.Context, username, status string) error
 }
 
@@ -57,6 +73,8 @@ type UserAuthenticator interface {
 
 type UserService interface {
 	AccountStore
+	GetUserByUsername(ctx context.Context, username string) (User, error)
+	ListUsers(ctx context.Context) ([]User, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
 	RevokeInvite(ctx context.Context, code string) error
 	GetUserByID(ctx context.Context, id int) (User, error)
