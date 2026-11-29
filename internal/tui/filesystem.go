@@ -14,8 +14,9 @@ import (
 // a displayable resource, or both. An object never knows the path at which it is
 // exposed; paths live in pathNode, so the same object can appear at several
 // locations. A new resource type implements filesystemObject plus whichever of
-// the optional directory / displayable / inheritedCommandProvider interfaces
-// below describe what it can do.
+// the optional interfaces below fit it: directory or staticDirectory to be
+// navigable, displayable for "show", and inheritedCommandProvider to lend
+// commands to its subtree.
 type filesystemObject interface {
 	// Commands returns the commands that become available while this object is
 	// the current location, such as "new" inside a board. Return nil when the
@@ -23,11 +24,11 @@ type filesystemObject interface {
 	Commands() []command
 }
 
-// directory is a filesystemObject that contains named children. Lookup and
-// ReadDir must agree: every name ReadDir lists must resolve through Lookup, and
-// nothing else should. A directory with a fixed set of children declares them
-// once and implements both methods via staticLookup (see rootDirectory); a
-// data-driven directory backs both with the relevant service query.
+// directory is a service-backed directory that resolves and enumerates its own
+// children. Implement it when resolving a single child is cheaper than listing
+// every child or needs its own query — for example looking a room up by slug
+// rather than scanning all rooms. A directory whose children are a fixed,
+// in-memory set should implement the simpler staticDirectory instead.
 type directory interface {
 	filesystemObject
 	// Lookup resolves one child by its exact name and returns the object exposed
@@ -38,6 +39,18 @@ type directory interface {
 	// ReadDir returns every child, in display order, as one filesystemEntry each.
 	// It backs "ls" and path completion.
 	ReadDir(virtualFilesystem) ([]filesystemEntry, error)
+}
+
+// staticDirectory is a directory whose children are a fixed set known without
+// I/O. It declares them once in Children; the filesystem derives both name
+// resolution and listing from that single list, so a static directory cannot
+// list a child it cannot resolve, or resolve one it would not list.
+type staticDirectory interface {
+	filesystemObject
+	// Children returns the complete, fixed set of children in display order. It
+	// backs both listing the directory and resolving a child by name, so it must
+	// not depend on I/O or on which of the two operations is in progress.
+	Children() []filesystemEntry
 }
 
 // displayable is a filesystemObject that "show" can render. A directory may also
@@ -63,16 +76,17 @@ type inheritedCommandProvider interface {
 }
 
 var (
-	_ directory = (*rootDirectory)(nil)
+	_ staticDirectory = (*rootDirectory)(nil)
 
-	_ directory   = (*worldDirectory)(nil)
-	_ displayable = (*worldDirectory)(nil)
+	_ staticDirectory = (*worldDirectory)(nil)
+	_ displayable     = (*worldDirectory)(nil)
 
 	_ directory   = (*roomsDirectory)(nil)
 	_ displayable = (*roomsDirectory)(nil)
 
-	_ directory   = (*roomObject)(nil)
-	_ displayable = (*roomObject)(nil)
+	_ staticDirectory          = (*roomObject)(nil)
+	_ displayable              = (*roomObject)(nil)
+	_ inheritedCommandProvider = (*roomObject)(nil)
 
 	_ directory   = (*itemsDirectory)(nil)
 	_ directory   = (*doorsDirectory)(nil)
@@ -175,23 +189,44 @@ type virtualFilesystem struct {
 	root  *pathNode
 }
 
-// staticLookup resolves name against a fixed set of children. A static directory
-// declares its children once, returns them from ReadDir, and resolves names with
-// this, so its listing and its navigation can never fall out of sync.
-func staticLookup(children []filesystemEntry, name string) (filesystemObject, error) {
-	for _, child := range children {
-		if child.name == name {
-			return child.object, nil
+// lookupChild resolves one child of a navigable object by name, bridging the two
+// directory kinds: a directory resolves its own child, while a staticDirectory's
+// child is found in its fixed Children list. Callers confirm the object is
+// navigable (isDirectory) first; a non-directory is reported defensively.
+func lookupChild(fs virtualFilesystem, object filesystemObject, name string) (filesystemObject, error) {
+	switch dir := object.(type) {
+	case directory:
+		return dir.Lookup(fs, name)
+	case staticDirectory:
+		for _, child := range dir.Children() {
+			if child.name == name {
+				return child.object, nil
+			}
 		}
+		return nil, fmt.Errorf("no such entry: %s", name)
+	default:
+		return nil, fmt.Errorf("not a directory")
 	}
-	return nil, fmt.Errorf("no such entry: %s", name)
+}
+
+// childEntries enumerates the children of a navigable object, bridging the two
+// directory kinds. Callers confirm the object is navigable (isDirectory) first.
+func childEntries(fs virtualFilesystem, object filesystemObject) ([]filesystemEntry, error) {
+	switch dir := object.(type) {
+	case directory:
+		return dir.ReadDir(fs)
+	case staticDirectory:
+		return dir.Children(), nil
+	default:
+		return nil, fmt.Errorf("not a directory")
+	}
 }
 
 type rootDirectory struct{}
 
 func (rootDirectory) Commands() []command { return nil }
 
-func (rootDirectory) children() []filesystemEntry {
+func (rootDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
@@ -199,28 +234,12 @@ func (rootDirectory) children() []filesystemEntry {
 	}
 }
 
-func (d rootDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	return staticLookup(d.children(), name)
-}
-
-func (d rootDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
-	return d.children(), nil
-}
-
 type worldDirectory struct{}
 
 func (worldDirectory) Commands() []command { return worldCommands() }
 
-func (worldDirectory) children() []filesystemEntry {
+func (worldDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{{name: "rooms", object: roomsDirectory{}}}
-}
-
-func (d worldDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	return staticLookup(d.children(), name)
-}
-
-func (d worldDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
-	return d.children(), nil
 }
 
 func (d worldDirectory) Display(fs virtualFilesystem) (string, error) {
@@ -288,19 +307,11 @@ func (roomObject) Commands() []command { return roomCommands() }
 
 func (roomObject) InheritedCommands() []command { return roomCommands() }
 
-func (r roomObject) children() []filesystemEntry {
+func (r roomObject) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "doors", object: doorsDirectory{room: r.room}},
 		{name: "items", object: itemsDirectory{room: r.room}},
 	}
-}
-
-func (r roomObject) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	return staticLookup(r.children(), name)
-}
-
-func (r roomObject) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
-	return r.children(), nil
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
@@ -703,11 +714,10 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 				current = parent
 			}
 		default:
-			dir, ok := current.object.(directory)
-			if !ok {
+			if !isDirectory(current.object) {
 				return nil, fmt.Errorf("%s is not a directory", current.Path())
 			}
-			object, err := dir.Lookup(fs, component)
+			object, err := lookupChild(fs, current.object, component)
 			if err != nil {
 				return nil, err
 			}
@@ -721,11 +731,10 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 // path node. The directory object itself remains unaware of the resulting path.
 
 func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
-	dir, ok := parent.object.(directory)
-	if !ok {
+	if !isDirectory(parent.object) {
 		return nil, fmt.Errorf("%s is not a directory", parent.Path())
 	}
-	entries, err := dir.ReadDir(fs)
+	entries, err := childEntries(fs, parent.object)
 	if err != nil {
 		return nil, err
 	}
@@ -769,7 +778,13 @@ func (fs virtualFilesystem) Paths() []string {
 	return paths
 }
 
+// isDirectory reports whether object can be navigated into, i.e. it implements
+// either directory or staticDirectory.
 func isDirectory(object filesystemObject) bool {
-	_, ok := object.(directory)
-	return ok
+	switch object.(type) {
+	case directory, staticDirectory:
+		return true
+	default:
+		return false
+	}
 }
