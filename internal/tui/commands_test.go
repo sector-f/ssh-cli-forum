@@ -88,14 +88,14 @@ func TestCommandAvailabilityFollowsLocation(t *testing.T) {
 func TestContextualDeleteTopicShadowsGlobalCommand(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	rootCommand, ok := member.lookupAvailableCommand("delete-topic")
-	if !ok || requiredArguments(rootCommand) != 1 {
-		t.Fatalf("global delete-topic should require an explicit ID: %+v, %t", rootCommand, ok)
+	if !ok || rootCommand.Args == nil || rootCommand.Args(rootCommand, []string{"12"}) != nil || rootCommand.Args(rootCommand, nil) == nil {
+		t.Fatalf("global delete-topic should require exactly one explicit ID: %+v, %t", rootCommand, ok)
 	}
 
 	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
 	threadCommand, ok := member.lookupAvailableCommand("delete-topic")
-	if !ok || requiredArguments(threadCommand) != 0 {
-		t.Fatalf("topic-local delete-topic should default to the current topic: %+v, %t", threadCommand, ok)
+	if !ok || threadCommand.Args == nil || threadCommand.Args(threadCommand, nil) != nil || threadCommand.Args(threadCommand, []string{"12"}) != nil || threadCommand.Args(threadCommand, []string{"12", "13"}) == nil {
+		t.Fatalf("topic-local delete-topic should accept zero or one ID: %+v, %t", threadCommand, ok)
 	}
 	if threadCommand.Arguments[0].Completer == nil {
 		t.Fatal("topic-local delete-topic should offer topic ID completion")
@@ -279,8 +279,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	}
 	member.output = nil
 	member.execute("show /boards general")
-	if got := strings.Join(member.output, "\n"); got != "Usage: show [path]" {
-		t.Fatalf("show with multiple arguments = %q, want usage error", got)
+	if got, want := strings.Join(member.output, "\n"), "Error: show accepts at most 1 argument(s), received 2\nUsage: show [path]"; got != want {
+		t.Fatalf("show with multiple arguments = %q, want %q", got, want)
 	}
 
 	member.output = nil

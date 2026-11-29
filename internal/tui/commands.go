@@ -33,6 +33,7 @@ type command struct {
 	Group       string
 	Permission  commandPermission
 	Arguments   []commandArgument
+	Args        commandArgsValidator
 	Subcommands []command
 	Handler     commandHandler
 }
@@ -43,6 +44,10 @@ func argument(name, description string) commandArgument {
 
 func optionalArgument(name, description string) commandArgument {
 	return commandArgument{Name: name, Description: description, Optional: true}
+}
+
+func optionalVariadicArgument(name, description string) commandArgument {
+	return commandArgument{Name: name, Description: description, Optional: true, Variadic: true}
 }
 
 func commandCall(fn func(*sessionModel, []string)) commandHandler {
@@ -64,81 +69,95 @@ func commandRegistry() []command {
 		{
 			Name: "help", Aliases: []string{"?"}, Group: "General",
 			Description: "Show available commands or detailed help for a command.",
-			Arguments: []commandArgument{optionalArgument("command [subcommand]", "Command to describe.")},
+			Arguments: []commandArgument{
+				optionalArgument("command", "Command to describe."),
+				optionalArgument("subcommand", "Subcommand to describe."),
+			},
+			Args: RangeArgs(0, 2),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.help(args) }),
 		},
 		{
 			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.addOutput(m.currentLocation().Path()) }),
 		},
 		{
 			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
 			Arguments: []commandArgument{{Name: "path", Description: "Location to list.", Optional: true, Completer: completeFilesystemPaths}},
+			Args: MaximumNArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.listLocation(args) }),
 		},
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
 			Arguments: []commandArgument{{Name: "path", Description: "Destination; use .. for the parent location.", Completer: completeFilesystemPaths}},
+			Args: ExactArgs(1),
 			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
 			Arguments: []commandArgument{{Name: "path", Description: "Location to display; defaults to the current location.", Optional: true, Completer: completeFilesystemPaths}},
+			Args: MaximumNArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
 		},
 		{
 			Name: "recent", Group: "Navigation", Description: "List recently active topics.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.listRecentTopics() }),
 		},
 		{
 			Name: "whoami", Group: "General", Description: "Show your account name, role, and status.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) {
 				m.addOutput(fmt.Sprintf("%s (role: %s, status: %s)", m.user.Username, m.user.Role, m.user.Status))
 			}),
 		},
 		{
 			Name: "chat", Group: "General", Description: "Enter the global live chat.",
+			Args: NoArgs(),
 			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) { return false, m.enterChat() },
 		},
 		{
 			Name: "delete-topic", Group: "Posting", Description: "Delete a topic you authored by ID.",
 			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete.", Completer: completeRecentTopicIDs}},
+			Args: ExactArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
 			Name: "board", Group: "Administration", Permission: permissionAdmin,
 			Description: "Manage forum boards.",
 			Subcommands: []command{
-				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
-				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalArgument("description", "Board description.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
-				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{{Name: "slug", Description: "Board slug.", Completer: completeDirectory("/boards")}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
+				{Name: "list", Description: "List boards.", Args: NoArgs(), Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
+				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Args: MinimumNArgs(2), Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
+				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{{Name: "slug", Description: "Board slug.", Completer: completeDirectory("/boards")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
 			},
 		},
 		{
 			Name: "invite", Group: "Administration", Permission: permissionAdmin,
 			Description: "Manage member invitations.",
 			Subcommands: []command{
-				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
-				{Name: "list", Description: "List invitation codes and their status.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminInvites() })},
-				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{{Name: "code", Description: "Invitation code.", Completer: completeActiveInviteCodes}}, Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
+				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Args: MaximumNArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
+				{Name: "list", Description: "List invitation codes and their status.", Args: NoArgs(), Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminInvites() })},
+				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{{Name: "code", Description: "Invitation code.", Completer: completeActiveInviteCodes}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
 			},
 		},
 		{
 			Name: "users", Group: "Administration", Permission: permissionAdmin,
 			Description: "List registered members.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
 		},
 		{
 			Name: "user", Group: "Administration", Permission: permissionAdmin,
 			Description: "Manage member account status.",
 			Subcommands: []command{
-				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to suspend.", Completer: completeDirectory("/users")}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
-				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to activate.", Completer: completeDirectory("/users")}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
+				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to suspend.", Completer: completeDirectory("/users")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
+				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to activate.", Completer: completeDirectory("/users")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
 			},
 		},
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
 			Description: "Disconnect from the SSH session.",
+			Args: NoArgs(),
 			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) {
 				m.addOutput("Disconnecting.")
 				return true, nil
@@ -151,6 +170,7 @@ func boardCommands() []command {
 	return []command{
 		{
 			Name: "new", Group: "Board", Description: "Create a topic in the current board.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startNewTopic() }),
 		},
 	}
@@ -160,16 +180,19 @@ func threadCommands() []command {
 	return []command{
 		{
 			Name: "reply", Group: "Topic", Description: "Reply to the current topic.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startReply() }),
 		},
 		{
 			Name: "delete-topic", Group: "Topic", Description: "Delete the current topic or another topic by ID.",
 			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete; defaults to the current topic.", Optional: true, Completer: completeRecentTopicIDs}},
+			Args: RangeArgs(0, 1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
 			Name: "delete-reply", Group: "Topic", Description: "Delete a reply you authored.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
+			Args: ExactArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnReply(args) }),
 		},
 	}
@@ -327,12 +350,3 @@ func commandUsage(cmd command, prefix string) string {
 	return name
 }
 
-func requiredArguments(cmd command) int {
-	required := 0
-	for _, arg := range cmd.Arguments {
-		if !arg.Optional && !arg.Variadic {
-			required++
-		}
-	}
-	return required
-}
