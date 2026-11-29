@@ -386,7 +386,7 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	var content strings.Builder
 	fmt.Fprintf(&content, "%s\n%s\n", room.Name, strings.Repeat("-", len([]rune(room.Name))))
 	if room.Description != "" {
-		content.WriteString(room.Description + "\n")
+		fmt.Fprintf(&content, "%s\n", room.Description)
 	}
 	content.WriteString("\nItems:\n")
 	if len(items) == 0 {
@@ -649,7 +649,7 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	if board.Description != "" {
 		fmt.Fprintf(&content, "%s — %s\n", board.Name, board.Description)
 	} else {
-		content.WriteString(board.Name + "\n")
+		fmt.Fprintf(&content, "%s\n", board.Name)
 	}
 	fmt.Fprintf(&content, "Board status: %s\n", board.Status)
 
@@ -725,18 +725,19 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	}
 
 	var content strings.Builder
+	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
 		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), total)
-	content.WriteString(strings.Repeat("-", 72) + "\n")
-	content.WriteString(thread.Author.Username + ":\n")
-	content.WriteString(thread.Body + "\n")
-	content.WriteString(strings.Repeat("-", 72) + "\n")
+	fmt.Fprintf(&content, "%s\n", separator)
+	fmt.Fprintf(&content, "%s:\n", thread.Author.Username)
+	fmt.Fprintf(&content, "%s\n", thread.Body)
+	fmt.Fprintf(&content, "%s\n", separator)
 	for _, comment := range comments {
 		fmt.Fprintf(&content, "%s · %s\n",
 			comment.Author.Username, comment.PostedAt.Format("2006-01-02 15:04"))
-		content.WriteString(comment.Body + "\n")
-		content.WriteString(strings.Repeat("-", 72) + "\n")
+		fmt.Fprintf(&content, "%s\n", comment.Body)
+		fmt.Fprintf(&content, "%s\n", separator)
 	}
 	return strings.TrimRight(content.String(), "\n"), nil
 }
