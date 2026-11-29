@@ -277,6 +277,12 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	if fs.model == nil || fs.model.world == nil {
 		return "", fmt.Errorf("world service is unavailable")
 	}
+	// Path nodes cache room objects, so reload mutable metadata before display.
+	room, err := fs.model.world.GetRoomBySlug(fs.model.ctx, r.room.Slug)
+	if err != nil {
+		return "", err
+	}
+	r.room = room
 	items, err := fs.model.world.ListItems(fs.model.ctx, r.room.ID)
 	if err != nil {
 		return "", err
