@@ -17,6 +17,7 @@ func worldCommands() []command {
 				argument("name", "Room name."),
 				optionalArgument("description", "Room description."),
 			},
+			Args: RangeArgs(1, 2),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.createWorldRoom(args) }),
 		},
 	}
@@ -27,18 +28,21 @@ func roomCommands() []command {
 		{
 			Name: "look", Group: "World",
 			Description: "Look around the current room.",
+			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.lookWorldRoom() }),
 		},
 		{
 			Name: "say", Group: "World",
 			Description: "Say something to everyone in the current room.",
 			Arguments: []commandArgument{{Name: "message", Description: "Message to send.", Variadic: true}},
+			Args: MinimumNArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.sayInWorldRoom(args) }),
 		},
 		{
 			Name: "go", Group: "World",
 			Description: "Go through a door in the current room.",
 			Arguments: []commandArgument{{Name: "door", Description: "Door to go through.", Completer: completeCurrentRoomDirectory("doors")}},
+			Args: ExactArgs(1),
 			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) {
 				return false, m.goThroughDoor(args)
 			},
@@ -51,6 +55,7 @@ func roomCommands() []command {
 				{Name: "destination-room", Description: "Room to connect to.", Completer: completeDirectory("/world/rooms")},
 				optionalArgument("return-door-name", "Name of the door from the other room."),
 			},
+			Args: RangeArgs(2, 3),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.createWorldDoor(args) }),
 		},
 		{
@@ -60,24 +65,28 @@ func roomCommands() []command {
 				argument("name", "Item name."),
 				{Name: "description", Description: "Item description.", Variadic: true},
 			},
+			Args: MinimumNArgs(2),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.placeWorldItem(args) }),
 		},
 		{
 			Name: "describe", Group: "World",
 			Description: "Change the current room's description.",
 			Arguments: []commandArgument{{Name: "description", Description: "New room description.", Variadic: true}},
+			Args: MinimumNArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.describeWorldRoom(args) }),
 		},
 		{
 			Name: "examine", Group: "World",
 			Description: "Read an item's description.",
 			Arguments: []commandArgument{{Name: "item", Description: "Item to examine.", Completer: completeCurrentRoomDirectory("items")}},
+			Args: ExactArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.examineWorldItem(args) }),
 		},
 		{
 			Name: "remove-item", Group: "World",
 			Description: "Remove an item you placed, or any item in a room you own.",
 			Arguments: []commandArgument{{Name: "item", Description: "Item to remove.", Completer: completeCurrentRoomDirectory("items")}},
+			Args: ExactArgs(1),
 			Handler: commandCall(func(m *sessionModel, args []string) { m.removeWorldItem(args) }),
 		},
 	}
@@ -86,10 +95,6 @@ func roomCommands() []command {
 func (m *sessionModel) createWorldRoom(args []string) {
 	if m.world == nil {
 		m.addOutput("The world is unavailable.")
-		return
-	}
-	if len(args) < 1 || len(args) > 2 {
-		m.addOutput("Usage: create-room <name> [description]")
 		return
 	}
 	description := ""
@@ -133,10 +138,6 @@ func (m *sessionModel) sayInWorldRoom(args []string) {
 		m.addOutput("You are not in a room.")
 		return
 	}
-	if len(args) == 0 {
-		m.addOutput("Usage: say <message>")
-		return
-	}
 	if m.world == nil {
 		m.addOutput("The world is unavailable.")
 		return
@@ -150,10 +151,6 @@ func (m *sessionModel) goThroughDoor(args []string) tea.Cmd {
 	room, ok := m.currentWorldRoom()
 	if !ok {
 		m.addOutput("You are not in a room.")
-		return nil
-	}
-	if len(args) != 1 {
-		m.addOutput("Usage: go <door>")
 		return nil
 	}
 	if m.world == nil {
@@ -181,10 +178,6 @@ func (m *sessionModel) createWorldDoor(args []string) {
 		m.addOutput("You are not in a room.")
 		return
 	}
-	if len(args) < 2 || len(args) > 3 {
-		m.addOutput("Usage: create-door <name> <destination-room> [return-door-name]")
-		return
-	}
 	if m.world == nil {
 		m.addOutput("The world is unavailable.")
 		return
@@ -206,10 +199,6 @@ func (m *sessionModel) placeWorldItem(args []string) {
 		m.addOutput("You are not in a room.")
 		return
 	}
-	if len(args) < 2 {
-		m.addOutput("Usage: place-item <name> <description...>")
-		return
-	}
 	if m.world == nil {
 		m.addOutput("The world is unavailable.")
 		return
@@ -227,10 +216,6 @@ func (m *sessionModel) describeWorldRoom(args []string) {
 		m.addOutput("You are not in a room.")
 		return
 	}
-	if len(args) == 0 {
-		m.addOutput("Usage: describe <description...>")
-		return
-	}
 	if m.world == nil {
 		m.addOutput("The world is unavailable.")
 		return
@@ -246,10 +231,6 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	room, ok := m.currentWorldRoom()
 	if !ok {
 		m.addOutput("You are not in a room.")
-		return
-	}
-	if len(args) != 1 {
-		m.addOutput("Usage: examine <item>")
 		return
 	}
 	if m.world == nil {
@@ -271,10 +252,6 @@ func (m *sessionModel) removeWorldItem(args []string) {
 	room, ok := m.currentWorldRoom()
 	if !ok {
 		m.addOutput("You are not in a room.")
-		return
-	}
-	if len(args) != 1 {
-		m.addOutput("Usage: remove-item <item>")
 		return
 	}
 	if m.world == nil {
