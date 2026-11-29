@@ -1,10 +1,14 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func worldCommands() []command {
@@ -99,12 +103,34 @@ func roomCommands() []command {
 			Name: "program", Group: "World",
 			Description: "Write or replace an item's Lua script (item creator or room owner).",
 			Arguments:   []commandArgument{argument("item", "Item to program.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTarget{slug: args[0]}) }),
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTarget{slug: args[0]}, false) }),
 		},
 		{
 			Name: "program-room", Group: "World",
 			Description: "Write or replace the current room's Lua script (room owner).",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.startScript(scriptTarget{room: true}) }),
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.startScript(scriptTarget{room: true}, false) }),
+		},
+		{
+			Name: "edit-script", Group: "World",
+			Description: "Edit an item's existing script: its source is loaded into the draft (/list, /edit N text, /undo).",
+			Arguments:   []commandArgument{argument("item", "Item whose script to edit.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTarget{slug: args[0]}, true) }),
+		},
+		{
+			Name: "edit-room-script", Group: "World",
+			Description: "Edit the current room's existing script (room owner); see edit-script.",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.startScript(scriptTarget{room: true}, true) }),
+		},
+		{
+			Name: "enable-script", Group: "World",
+			Description: "Re-enable an item's saved script (after unprogram or an automatic shutdown).",
+			Arguments:   []commandArgument{argument("item", "Item whose script to enable.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.enableScript(scriptTarget{slug: args[0]}) }),
+		},
+		{
+			Name: "enable-room-script", Group: "World",
+			Description: "Re-enable the current room's saved script.",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.enableScript(scriptTarget{room: true}) }),
 		},
 		{
 			Name: "unprogram", Group: "World",
@@ -185,18 +211,21 @@ func (m *sessionModel) useItem(args []string) {
 	}
 }
 
-func (m *sessionModel) startScript(target scriptTarget) {
+// startScript begins composing a script for target. With edit, the target's
+// current source is loaded into the draft instead of starting empty.
+func (m *sessionModel) startScript(target scriptTarget, edit bool) {
 	room, ok := m.requireWorldRoom()
 	if !ok {
 		return
 	}
 	// Check permission now so a member who cannot save a script is not made to
 	// type one first.
+	var source string
 	var err error
 	if target.room {
-		_, _, err = m.world.RoomScript(m.ctx, room.id)
+		source, _, err = m.world.RoomScript(m.ctx, room.id)
 	} else {
-		_, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
+		source, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
 	}
 	if err != nil {
 		m.fail(err)
@@ -206,13 +235,22 @@ func (m *sessionModel) startScript(target scriptTarget) {
 	m.draftScript = target
 	m.compose = composeScript
 	m.draftLines = nil
-	m.addOutput("Programming " + target.label() + ". Enter Lua; finish with a single '.' on its own line (use '..' for a literal '.'), or /cancel to abort.")
+	if edit && source != "" {
+		m.draftLines = strings.Split(source, "\n")
+	}
+	if edit {
+		m.addOutput(fmt.Sprintf("Editing the script for %s (%d lines loaded). Use /list to see it, /edit N <text> to replace a line, /undo to drop the last line, or type more lines to append. Finish with a single '.' to save, or /cancel to abort.",
+			target.label(), len(m.draftLines)))
+	} else {
+		m.addOutput("Programming " + target.label() + ". Enter Lua; finish with a single '.' on its own line (use '..' for a literal '.'), or /cancel to abort. While composing: /list, /edit N <text>, /undo.")
+	}
 	m.input.Prompt = m.currentPrompt()
 }
 
-// saveScript stores the composed script. Compile errors are reported and the
-// draft is discarded; run the command again to retry.
-func (m *sessionModel) saveScript(source string) {
+// saveScript stores the composed script and reports whether the draft should be
+// kept for another attempt. A compile error keeps it so a typo can be fixed in
+// place; other failures (permission, size, caps) end the draft.
+func (m *sessionModel) saveScript(source string) (keepDraft bool) {
 	target := m.draftScript
 	var err error
 	if target.room {
@@ -222,9 +260,93 @@ func (m *sessionModel) saveScript(source string) {
 	}
 	if err != nil {
 		m.fail(err)
-		return
+		var scriptErr *service.ScriptError
+		if errors.As(err, &scriptErr) {
+			// The draft is joined with "\n", so "script:N:" in the error is the
+			// 1-based draft line number /list shows.
+			m.addOutput("Your draft is kept. Fix it with /list, /edit N <text>, /undo, then enter '.' to retry, or /cancel to abort.")
+			return true
+		}
+		return false
 	}
 	m.addOutput("Script saved and enabled for " + target.label() + ".")
+	return false
+}
+
+// handleScriptDraftCommand handles the draft-editing commands available only
+// while composing a script. It reports whether line was one of them.
+func (m *sessionModel) handleScriptDraftCommand(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	switch {
+	case trimmed == "/list":
+		if len(m.draftLines) == 0 {
+			m.addOutput("The draft is empty.")
+			return true
+		}
+		width := len(strconv.Itoa(len(m.draftLines)))
+		for i, l := range m.draftLines {
+			m.addOutput(fmt.Sprintf("%*d| %s", width, i+1, l))
+		}
+		return true
+	case trimmed == "/undo":
+		if len(m.draftLines) == 0 {
+			m.addOutput("The draft is empty.")
+			return true
+		}
+		m.draftLines = m.draftLines[:len(m.draftLines)-1]
+		m.addOutput(fmt.Sprintf("Removed the last line (%d left).", len(m.draftLines)))
+		return true
+	case trimmed == "/edit" || strings.HasPrefix(line, "/edit ") || strings.HasPrefix(line, "/edit\t"):
+		rest := strings.TrimLeft(strings.TrimPrefix(line, "/edit"), " \t")
+		numText, text, _ := strings.Cut(rest, " ") // one space separates N from the new text
+		n, err := strconv.Atoi(numText)
+		if err != nil {
+			m.addOutput("Usage: /edit N <new text> (N is a line number from /list).")
+			return true
+		}
+		if n < 1 || n > len(m.draftLines) {
+			m.addOutput(fmt.Sprintf("There is no line %d; the draft has %d.", n, len(m.draftLines)))
+			return true
+		}
+		m.draftLines[n-1] = text
+		m.addOutput(fmt.Sprintf("Line %d replaced.", n))
+		return true
+	}
+	return false
+}
+
+// enableScript turns a saved script back on. SetItemScript/SetRoomScript run
+// the compile check and the scripted-item caps again.
+func (m *sessionModel) enableScript(target scriptTarget) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	var source string
+	var err error
+	if target.room {
+		source, _, err = m.world.RoomScript(m.ctx, room.id)
+	} else {
+		source, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	if strings.TrimSpace(source) == "" {
+		m.addOutput("There is no script to enable.")
+		return
+	}
+	if target.room {
+		err = m.world.SetRoomScript(m.ctx, room.id, source, true)
+	} else {
+		err = m.world.SetItemScript(m.ctx, room.id, target.slug, source, true)
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput("Script enabled for " + target.label() + ".")
 }
 
 func (m *sessionModel) disableScript(target scriptTarget) {

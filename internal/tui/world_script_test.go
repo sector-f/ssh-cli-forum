@@ -2,13 +2,14 @@ package tui
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/bubbles/textinput"
 
+	"github.com/sector-f/ssh-cli-forum/internal/script"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
@@ -141,17 +142,19 @@ func TestProgramComposesAndSavesScript(t *testing.T) {
 	}
 }
 
-func TestProgramReportsCompileErrorsAndLeavesComposeMode(t *testing.T) {
-	w := &scriptWorld{setErr: errors.New("script error: script:1: unexpected symbol")}
+// Only compile errors keep the draft (see TestCompileErrorKeepsDraft...); any
+// other failure still ends composition and is reported.
+func TestProgramReportsOtherErrorsAndLeavesComposeMode(t *testing.T) {
+	w := &scriptWorld{setErr: fmt.Errorf("%w: this room already has the maximum of 10", service.ErrTooManyScripts)}
 	m := newScriptModel(w)
 	m.execute("program parrot")
-	m.handleComposition("function (")
+	m.handleComposition("x = 1")
 	m.handleComposition(".")
-	if m.compose != composeNone {
-		t.Fatal("compose mode was not left after a compile error")
+	if m.compose != composeNone || len(m.draftLines) != 0 {
+		t.Fatal("compose mode was not left after a non-compile error")
 	}
-	if !strings.Contains(m.outputText(), "Error: script error: script:1: unexpected symbol") {
-		t.Fatalf("compile error was not shown: %q", m.output)
+	if !strings.Contains(m.outputText(), "Error: too many scripted items: this room already has the maximum of 10") {
+		t.Fatalf("error was not shown: %q", m.output)
 	}
 }
 
@@ -206,7 +209,8 @@ func TestScriptCommandsAreRoomScopedAndComplete(t *testing.T) {
 		items: []service.WorldItem{{ID: 1, Slug: "guestbook", Name: "Guestbook"}, {ID: 2, Slug: "parrot", Name: "Parrot"}},
 	})
 	names := commandNamesForContext(m)
-	for _, name := range []string{"verbs", "use", "program", "program-room", "unprogram", "show-script", "script-log"} {
+	for _, name := range []string{"verbs", "use", "program", "program-room", "unprogram", "show-script", "script-log",
+		"edit-script", "edit-room-script", "enable-script", "enable-room-script"} {
 		if !contains(names, name) {
 			t.Errorf("room commands are missing %q", name)
 		}
@@ -238,5 +242,216 @@ func TestExamineCommandUsesExamineItem(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("examine output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// compileError builds the error the service returns for a bad draft, using the
+// real engine so the line numbers are the real ones.
+func compileError(t *testing.T, source string) error {
+	t.Helper()
+	_, err := script.New(source, script.Options{}, nopScriptStore{}, nopScriptEmitter{})
+	if err == nil {
+		t.Fatalf("expected %q to fail to compile", source)
+	}
+	return &service.ScriptError{Err: err}
+}
+
+type nopScriptStore struct{}
+
+func (nopScriptStore) Get(string) (string, bool, error) { return "", false, nil }
+func (nopScriptStore) Set(string, string) error         { return nil }
+
+type nopScriptEmitter struct{}
+
+func (nopScriptEmitter) Say(string)          {}
+func (nopScriptEmitter) Emote(string)        {}
+func (nopScriptEmitter) Tell(string, string) {}
+func (nopScriptEmitter) Occupants() []string { return nil }
+func (nopScriptEmitter) Log(string)          {}
+
+func typeLines(m *sessionModel, lines ...string) {
+	for _, l := range lines {
+		m.handleComposition(l)
+	}
+}
+
+func TestCompileErrorKeepsDraftAndRetrySaves(t *testing.T) {
+	draft := []string{"x = 1", "y = 2", "function (", "z = 3"}
+	w := &scriptWorld{setErr: compileError(t, strings.Join(draft, "\n"))}
+	m := newScriptModel(w)
+	m.execute("program parrot")
+	typeLines(m, draft...)
+	typeLines(m, ".")
+	if m.compose != composeScript || !reflect.DeepEqual(m.draftLines, draft) {
+		t.Fatalf("draft was not kept: compose=%v draft=%q", m.compose, m.draftLines)
+	}
+	out := m.outputText()
+	// The error's line number is the draft's 1-based line number: the bad line
+	// is #3. (Syntax errors read "script line:3(column:N)", runtime errors in the
+	// chunk's own body read "script:3:".)
+	if !strings.Contains(out, "Error: script error: script line:3(") {
+		t.Fatalf("error does not point at draft line 3: %q", out)
+	}
+	if !strings.Contains(out, "Your draft is kept.") {
+		t.Fatalf("no hint about the kept draft: %q", out)
+	}
+	if got := m.currentPrompt(); got != "| " {
+		t.Fatalf("prompt after a compile error = %q", got)
+	}
+
+	// Fix line 3, retry, and the corrected source is saved.
+	w.setErr = nil
+	typeLines(m, "/edit 3 w = 2", ".")
+	if m.compose != composeNone {
+		t.Fatal("still composing after a successful retry")
+	}
+	want := scriptSave{"parrot", "x = 1\ny = 2\nw = 2\nz = 3", true}
+	if len(w.setCalls) != 2 || w.setCalls[1] != want {
+		t.Fatalf("SetItemScript calls = %#v, want the second to be %#v", w.setCalls, want)
+	}
+	if !strings.Contains(m.outputText(), "Script saved") {
+		t.Fatalf("output = %q", m.output)
+	}
+}
+
+func TestRuntimeCompileErrorLineNumbersMatchDraftLines(t *testing.T) {
+	draft := []string{"x = 1", "", "error('boom')"}
+	err := compileError(t, strings.Join(draft, "\n"))
+	if !strings.Contains(err.Error(), "script:3:") {
+		t.Fatalf("runtime error %q does not use the 1-based draft line number 3", err)
+	}
+	m := newScriptModel(&scriptWorld{setErr: err})
+	m.execute("program parrot")
+	typeLines(m, draft...)
+	typeLines(m, ".")
+	if m.compose != composeScript || !reflect.DeepEqual(m.draftLines, draft) {
+		t.Fatalf("draft was not kept: compose=%v draft=%q", m.compose, m.draftLines)
+	}
+}
+
+func TestDraftListEditUndo(t *testing.T) {
+	m := newScriptModel(&scriptWorld{})
+	m.execute("program parrot")
+	typeLines(m, "a = 1", "  b = 2", "c = 3")
+	m.output = nil
+
+	typeLines(m, "/list")
+	if got := m.outputText(); got != "1| a = 1\n2|   b = 2\n3| c = 3" {
+		t.Fatalf("/list output = %q", got)
+	}
+	m.output = nil
+	typeLines(m, "/edit 2   indented", "/edit 3")
+	if want := []string{"a = 1", "  indented", ""}; !reflect.DeepEqual(m.draftLines, want) {
+		t.Fatalf("after /edit: %q, want %q", m.draftLines, want)
+	}
+	typeLines(m, "/undo")
+	if want := []string{"a = 1", "  indented"}; !reflect.DeepEqual(m.draftLines, want) {
+		t.Fatalf("after /undo: %q, want %q", m.draftLines, want)
+	}
+
+	for _, bad := range []string{"/edit 0 x", "/edit 3 x", "/edit -1 x", "/edit", "/edit x y"} {
+		m.output = nil
+		before := append([]string(nil), m.draftLines...)
+		typeLines(m, bad)
+		if !reflect.DeepEqual(m.draftLines, before) {
+			t.Errorf("%q changed the draft to %q", bad, m.draftLines)
+		}
+		if out := m.outputText(); !strings.Contains(out, "no line") && !strings.Contains(out, "Usage") {
+			t.Errorf("%q printed %q, want a rejection", bad, out)
+		}
+		if m.compose != composeScript {
+			t.Errorf("%q left compose mode", bad)
+		}
+	}
+
+	typeLines(m, "/undo", "/undo")
+	m.output = nil
+	typeLines(m, "/undo", "/list")
+	if got := m.outputText(); strings.Count(got, "The draft is empty.") != 2 {
+		t.Fatalf("empty-draft output = %q", got)
+	}
+	if m.compose != composeScript || len(m.draftLines) != 0 {
+		t.Fatalf("compose=%v draft=%q", m.compose, m.draftLines)
+	}
+}
+
+func TestDraftCommandsDoNotAffectOtherCompositions(t *testing.T) {
+	m := newScriptModel(&scriptWorld{})
+	for _, state := range []composeState{composeNewBody, composeReplyBody} {
+		m.compose, m.draftLines = state, nil
+		typeLines(m, "/list", "/undo", "/edit 1 x", "hello")
+		if want := []string{"/list", "/undo", "/edit 1 x", "hello"}; !reflect.DeepEqual(m.draftLines, want) {
+			t.Fatalf("compose state %v: draft = %q, want the commands kept as plain text", state, m.draftLines)
+		}
+	}
+}
+
+func TestEditScriptPreloadsDraft(t *testing.T) {
+	w := &scriptWorld{source: "tick = 30\nfunction on_tick()\nend", enabled: false}
+	m := newScriptModel(w)
+	m.execute("edit-script parrot")
+	if m.compose != composeScript || !reflect.DeepEqual(m.draftLines, []string{"tick = 30", "function on_tick()", "end"}) {
+		t.Fatalf("compose=%v draft=%q; output=%q", m.compose, m.draftLines, m.output)
+	}
+	if out := m.outputText(); !strings.Contains(out, "/list") || !strings.Contains(out, "/edit N") || !strings.Contains(out, "/undo") {
+		t.Fatalf("no editing hint: %q", out)
+	}
+	typeLines(m, "/edit 1 tick = 60", "-- done", ".")
+	want := []scriptSave{{"parrot", "tick = 60\nfunction on_tick()\nend\n-- done", true}}
+	if !reflect.DeepEqual(w.setCalls, want) {
+		t.Fatalf("SetItemScript calls = %#v, want %#v", w.setCalls, want)
+	}
+
+	w = &scriptWorld{source: "tick = 5"}
+	m = newScriptModel(w)
+	m.execute("edit-room-script")
+	if m.compose != composeScript || !reflect.DeepEqual(m.draftLines, []string{"tick = 5"}) || !m.draftScript.room {
+		t.Fatalf("edit-room-script: compose=%v draft=%q target=%+v", m.compose, m.draftLines, m.draftScript)
+	}
+	typeLines(m, ".")
+	if !reflect.DeepEqual(w.roomSaves, []scriptSave{{"", "tick = 5", true}}) {
+		t.Fatalf("SetRoomScript calls = %#v", w.roomSaves)
+	}
+
+	// Editing a script that does not exist yet just starts an empty draft.
+	m = newScriptModel(&scriptWorld{})
+	m.execute("edit-script parrot")
+	if m.compose != composeScript || len(m.draftLines) != 0 {
+		t.Fatalf("edit-script without a script: compose=%v draft=%q", m.compose, m.draftLines)
+	}
+}
+
+func TestEnableScript(t *testing.T) {
+	w := &scriptWorld{source: "tick = 5", enabled: false}
+	m := newScriptModel(w)
+	m.execute("enable-script parrot")
+	if !reflect.DeepEqual(w.setCalls, []scriptSave{{"parrot", "tick = 5", true}}) {
+		t.Fatalf("SetItemScript calls = %#v", w.setCalls)
+	}
+	if !strings.Contains(m.outputText(), "Script enabled") {
+		t.Fatalf("output = %q", m.output)
+	}
+
+	w = &scriptWorld{source: "tick = 5"}
+	m = newScriptModel(w)
+	m.execute("enable-room-script")
+	if !reflect.DeepEqual(w.roomSaves, []scriptSave{{"", "tick = 5", true}}) {
+		t.Fatalf("SetRoomScript calls = %#v", w.roomSaves)
+	}
+
+	// Nothing saved: nothing to enable.
+	w = &scriptWorld{}
+	m = newScriptModel(w)
+	m.execute("enable-script parrot")
+	if !strings.Contains(m.outputText(), "There is no script to enable.") || len(w.setCalls) != 0 {
+		t.Fatalf("output = %q, calls = %v", m.output, w.setCalls)
+	}
+
+	// Errors from the service (caps, compile checks) are surfaced.
+	w = &scriptWorld{source: "tick = 5", setErr: fmt.Errorf("%w: this room already has the maximum of 10", service.ErrTooManyScripts)}
+	m = newScriptModel(w)
+	m.execute("enable-script parrot")
+	if !strings.Contains(m.outputText(), "Error: too many scripted items") {
+		t.Fatalf("output = %q", m.output)
 	}
 }

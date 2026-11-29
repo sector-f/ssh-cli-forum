@@ -185,12 +185,14 @@ program parrot
 | .
 ```
 
-End the script with a single `.` on its own line (`..` types a literal `.`), or `/cancel` to abort. A script with a syntax error is not saved.
+End the script with a single `.` on its own line (`..` types a literal `.`), or `/cancel` to abort. If the script does not compile, nothing is saved but your draft is kept: the error's line number is the draft's line number, so use `/list` to see the draft with line numbers, `/edit N <new text>` to replace line N, `/undo` to drop the last line, then `.` to try again. These three commands only exist while you are writing a script.
 
 | Command | Description |
 | --- | --- |
 | `program <item>` / `program-room` | Write or replace a script. The item's creator or the room owner (or an administrator) may do this; only the owner or an administrator may program the room itself. |
+| `edit-script <item>` / `edit-room-script` | Like `program`, but starts with the current source loaded into the draft, so you can fix a line instead of retyping everything. |
 | `unprogram <item>` / `unprogram-room` | Disable a script but keep its source. |
+| `enable-script <item>` / `enable-room-script` | Turn a saved script back on (after `unprogram`). The script is compiled again first. |
 | `show-script <item>` / `show-room-script` | Print the script source (authors only). |
 | `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (authors only; cleared on restart). |
 | `verbs <item>` | List the custom verbs an item supports. |

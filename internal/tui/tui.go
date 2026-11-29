@@ -643,6 +643,9 @@ func (m *sessionModel) handleComposition(line string) {
 		m.cancelComposition()
 		return
 	}
+	if m.compose == composeScript && m.handleScriptDraftCommand(line) {
+		return
+	}
 	switch m.compose {
 	case composeNewTitle:
 		if strings.TrimSpace(line) == "" {
@@ -693,7 +696,9 @@ func (m *sessionModel) finishComposition() {
 		m.location = target
 		m.showCurrent()
 	case composeScript:
-		m.saveScript(body)
+		if m.saveScript(body) {
+			return // keep composing so the draft can be fixed and retried
+		}
 	case composeReplyBody:
 		err := m.boards.CreateComment(m.ctx, m.draftThreadID, m.user.ID, body)
 		if err != nil {
