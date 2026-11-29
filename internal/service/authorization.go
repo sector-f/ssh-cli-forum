@@ -22,23 +22,36 @@ func (u User) HasCapability(capability Capability) bool {
 	}
 }
 
-// ValidateAccountAccess rejects accounts that must not be allowed to establish
-// or continue an application session. Unknown persisted states fail closed.
-func ValidateAccountAccess(role, status string) error {
+// ValidateUserStatus validates a persisted or requested account status.
+func ValidateUserStatus(status string) error {
 	switch status {
-	case StatusActive:
-	case StatusSuspended:
-		return ErrUserSuspended
+	case StatusActive, StatusSuspended:
+		return nil
 	default:
 		return ErrInvalidStatus
 	}
+}
 
+// ValidateUserRole rejects roles that have no defined capability mapping.
+func ValidateUserRole(role string) error {
 	switch role {
 	case RoleMember, RoleAdmin:
 		return nil
 	default:
 		return ErrInvalidRole
 	}
+}
+
+// ValidateAccountAccess rejects accounts that must not be allowed to establish
+// or continue an application session. Unknown persisted states fail closed.
+func ValidateAccountAccess(role, status string) error {
+	if err := ValidateUserStatus(status); err != nil {
+		return err
+	}
+	if status == StatusSuspended {
+		return ErrUserSuspended
+	}
+	return ValidateUserRole(role)
 }
 
 // requireRoomOwnerOrAdmin centralizes the authorization rule for managing a
