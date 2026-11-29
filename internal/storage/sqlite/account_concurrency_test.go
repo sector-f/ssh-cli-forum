@@ -1,0 +1,139 @@
+package sqlite
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
+)
+
+// openHandles opens n independent stores on one database file so the tests
+// exercise real cross-connection contention.
+func openHandles(t *testing.T, n int) []*Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "forum.db")
+	stores := make([]*Store, n)
+	for i := range stores {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		stores[i] = s
+	}
+	if err := stores[0].Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	return stores
+}
+
+// race runs fn(i) for i in [0,n) concurrently and returns the errors.
+func race(n int, fn func(i int) error) []error {
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs[i] = fn(i)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	return errs
+}
+
+func countErrs(errs []error, target error) (matched, nilCount int) {
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			nilCount++
+		case errors.Is(err, target):
+			matched++
+		}
+	}
+	return
+}
+
+func TestConcurrentBootstrapAdmin(t *testing.T) {
+	stores := openHandles(t, 2)
+	ctx := context.Background()
+	errs := race(2, func(i int) error {
+		return stores[i].BootstrapAdmin(ctx, []string{"alice", "bob"}[i], []byte{byte(i + 1)})
+	})
+	if exists, ok := countErrs(errs, service.ErrAdminExists); exists != 1 || ok != 1 {
+		t.Fatalf("errs = %v, want one success and one ErrAdminExists", errs)
+	}
+	var admins int
+	if err := stores[0].db.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&admins); err != nil || admins != 1 {
+		t.Fatalf("admins = %d, err = %v", admins, err)
+	}
+}
+
+func TestConcurrentLastAdminSuspension(t *testing.T) {
+	stores := openHandles(t, 2)
+	ctx := context.Background()
+	for i, name := range []string{"alice", "bob"} {
+		code := "inv" + name
+		if _, err := stores[0].db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES(?, ?, ?)", code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stores[0].db.Exec(`INSERT INTO users(username, pubkey, invite_code, role, status, created_at)
+			VALUES(?, ?, ?, 'admin', 'active', ?)`, name, []byte{byte(i + 1)}, code, nowText()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	errs := race(2, func(i int) error {
+		return stores[i].SetUserStatus(ctx, []string{"alice", "bob"}[i], service.StatusSuspended)
+	})
+	if last, ok := countErrs(errs, service.ErrLastAdmin); last != 1 || ok != 1 {
+		t.Fatalf("errs = %v, want one success and one ErrLastAdmin", errs)
+	}
+	var active int
+	if err := stores[0].db.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'").Scan(&active); err != nil || active != 1 {
+		t.Fatalf("active admins = %d, err = %v", active, err)
+	}
+}
+
+func TestConcurrentInviteRedemption(t *testing.T) {
+	stores := openHandles(t, 2)
+	ctx := context.Background()
+	if err := stores[0].CreateInvite(ctx, "shared", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	errs := race(2, func(i int) error {
+		return stores[i].CreateUser(ctx, []string{"alice", "bob"}[i], []byte{byte(i + 1)}, "shared", service.RoleMember)
+	})
+	if used, ok := countErrs(errs, service.ErrInviteUsed); used != 1 || ok != 1 {
+		t.Fatalf("errs = %v, want one success and one ErrInviteUsed", errs)
+	}
+}
+
+func TestCreateUserRejectsBadInvites(t *testing.T) {
+	store := openHandles(t, 1)[0]
+	ctx := context.Background()
+	if err := store.CreateInvite(ctx, "old", time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateInvite(ctx, "revoked", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeInvite(ctx, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[string]error{
+		"missing": service.ErrInviteInvalid,
+		"old":     service.ErrInviteExpired,
+		"revoked": service.ErrInviteRevoked,
+	} {
+		if err := store.CreateUser(ctx, "carol", []byte{1}, code, service.RoleMember); !errors.Is(err, want) {
+			t.Errorf("invite %q: err = %v, want %v", code, err, want)
+		}
+	}
+}

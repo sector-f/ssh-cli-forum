@@ -6,37 +6,70 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/token"
 )
 
+// CreateUser registers a user against an invite. The invite's validity
+// (existing, not revoked, not expired, not redeemed) is checked in the same
+// transaction as the insert, so a concurrent revoke or redemption cannot slip
+// in between the check and the write.
 func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error {
 	if len(pubKey) == 0 {
 		return fmt.Errorf("public key is required")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var expires string
+	var revoked sql.NullString
+	err = tx.QueryRowContext(ctx, "SELECT expires_at, revoked_at FROM invites WHERE code = ?", inviteCode).Scan(&expires, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrInviteInvalid
+	}
+	if err != nil {
+		return fmt.Errorf("load invitation: %w", err)
+	}
+	if revoked.Valid && revoked.String != "" {
+		return service.ErrInviteRevoked
+	}
+	if time.Now().After(parseTime(expires)) {
+		return service.ErrInviteExpired
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE invite_code = ?)", inviteCode).Scan(&exists); err != nil {
+		return fmt.Errorf("check redeemed invitation: %w", err)
+	}
+	if exists != 0 {
+		return service.ErrInviteUsed
+	}
+
+	_, err = tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
 		VALUES (?, ?, ?, ?, 'active', ?)`,
 		username, pubKey, inviteCode, role, nowText())
-	if err != nil && isUniqueConstraint(err) {
-		var exists int
-		if lookupErr := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
-			return fmt.Errorf("check conflicting username: %w", lookupErr)
+	if err != nil {
+		if isUniqueConstraint(err) {
+			if lookupErr := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
+				return fmt.Errorf("check conflicting username: %w", lookupErr)
+			}
+			if exists != 0 {
+				return service.ErrUserExists
+			}
 		}
-		if exists != 0 {
-			return service.ErrUserExists
-		}
-		if lookupErr := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE invite_code = ?)", inviteCode).Scan(&exists); lookupErr != nil {
-			return fmt.Errorf("check redeemed invitation: %w", lookupErr)
-		}
-		if exists != 0 {
-			return service.ErrInviteUsed
-		}
+		return err
 	}
-	return err
+	return tx.Commit()
 }
 
+// BootstrapAdmin creates the first administrator. The "no admin yet" check runs
+// inside the same transaction as the inserts, so concurrent bootstraps cannot
+// both succeed.
 func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []byte) error {
 	if len(pubKey) == 0 {
 		return fmt.Errorf("public key is required")
@@ -46,6 +79,13 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []by
 		return err
 	}
 	defer tx.Rollback()
+	var adminExists int
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE role = ?)", service.RoleAdmin).Scan(&adminExists); err != nil {
+		return fmt.Errorf("check existing administrator: %w", err)
+	}
+	if adminExists != 0 {
+		return service.ErrAdminExists
+	}
 	code, err := token.New(24)
 	if err != nil {
 		return err
@@ -151,16 +191,37 @@ func (s *Store) ListUsers(ctx context.Context) ([]service.User, error) {
 	return users, rows.Err()
 }
 
+// SetUserStatus updates an account's status. Suspending the last active
+// administrator is refused; the count and the update share one transaction so
+// concurrent suspensions cannot leave the forum with no active admin.
 func (s *Store) SetUserStatus(ctx context.Context, username, status string) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE users SET status = ? WHERE username = ? COLLATE NOCASE", status, username)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
+	defer tx.Rollback()
+	var id int
+	var role, current string
+	err = tx.QueryRowContext(ctx, "SELECT id, role, status FROM users WHERE username = ? COLLATE NOCASE", username).Scan(&id, &role, &current)
+	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrUserNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if role == service.RoleAdmin && current == service.StatusActive && status == service.StatusSuspended {
+		var activeAdmins int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role = ? AND status = ?", service.RoleAdmin, service.StatusActive).Scan(&activeAdmins); err != nil {
+			return fmt.Errorf("count active administrators: %w", err)
+		}
+		if activeAdmins <= 1 {
+			return service.ErrLastAdmin
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET status = ? WHERE id = ?", status, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func isUniqueConstraint(err error) bool {

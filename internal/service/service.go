@@ -41,7 +41,6 @@ var (
 
 type AccountStore interface {
 	CreateInvite(ctx context.Context, code string, expiresAt time.Time) error
-	GetInvite(ctx context.Context, code string) (Invite, error)
 	CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error
 	BootstrapAdmin(ctx context.Context, username string, pubKey []byte) error
 	GetUserByUsername(ctx context.Context, username string) (User, error)

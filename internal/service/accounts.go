@@ -44,19 +44,8 @@ func (s *AccountService) RegisterUser(ctx context.Context, username string, pubK
 	if len(pubKey) == 0 {
 		return ErrUsernameInvalid
 	}
-	invite, err := s.users.GetInvite(ctx, inviteCode)
-	if err != nil {
-		return err
-	}
-	if !invite.RevokedAt.IsZero() {
-		return ErrInviteRevoked
-	}
-	if time.Now().After(invite.ExpiresAt) {
-		return ErrInviteExpired
-	}
-	if invite.RedeemedBy != "" {
-		return ErrInviteUsed
-	}
+	// Invite validity is enforced by the store in the same transaction as the
+	// insert.
 	return s.users.CreateUser(ctx, username, pubKey, inviteCode, RoleMember)
 }
 
@@ -67,15 +56,7 @@ func (s *AccountService) BootstrapAdmin(ctx context.Context, username string, pu
 	if len(pubKey) == 0 {
 		return ErrUsernameInvalid
 	}
-	users, err := s.users.ListUsers(ctx)
-	if err != nil {
-		return err
-	}
-	for _, user := range users {
-		if user.HasCapability(CapabilityAdmin) {
-			return ErrAdminExists
-		}
-	}
+	// The store rejects the call with ErrAdminExists if any admin exists.
 	return s.users.BootstrapAdmin(ctx, username, pubKey)
 }
 
@@ -93,24 +74,6 @@ func (s *AccountService) SetUserStatus(ctx context.Context, username, status str
 	if err := ValidateUserStatus(status); err != nil {
 		return err
 	}
-	target, err := s.users.GetUserByUsername(ctx, username)
-	if err != nil {
-		return err
-	}
-	if target.HasCapability(CapabilityAdmin) && status == StatusSuspended {
-		users, err := s.users.ListUsers(ctx)
-		if err != nil {
-			return err
-		}
-		activeAdmins := 0
-		for _, user := range users {
-			if user.HasCapability(CapabilityAdmin) && user.Status == StatusActive {
-				activeAdmins++
-			}
-		}
-		if activeAdmins <= 1 {
-			return ErrLastAdmin
-		}
-	}
+	// The store enforces the last-active-admin rule atomically.
 	return s.users.SetUserStatus(ctx, username, status)
 }
