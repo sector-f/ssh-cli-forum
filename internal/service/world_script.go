@@ -484,9 +484,11 @@ func (discardEmitter) Log(string)          {}
 // objectEmitter publishes a script's output into its room. Everything passes
 // through sanitizeWorldLine and a per-minute ceiling.
 //
-// Script output cannot impersonate a member: spoken lines carry the object's
-// name in square brackets (which usernames cannot contain), and emotes and
-// private lines are prefixed with the object's name.
+// Script output cannot impersonate a member. Every script-originated line is
+// either "[name]: ..." (spoken lines, where the brackets cannot occur in a
+// username) or begins with a fixed "* " marker (emotes and private lines). The
+// object's name is member-chosen and may contain ':', so it must never be the
+// first thing on a line.
 type objectEmitter struct {
 	rt     *WorldScriptRuntime
 	roomID int
@@ -548,7 +550,7 @@ func (e *objectEmitter) Emote(text string) {
 func (e *objectEmitter) Tell(actor, text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Tell(e.roomID, actor, WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
-			Body: e.name + " whispers to you: " + text, Timestamp: time.Now(), fromScript: true})
+			Body: "* " + e.name + " whispers to you: " + text, Timestamp: time.Now(), fromScript: true})
 	}
 }
 

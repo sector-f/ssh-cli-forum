@@ -419,3 +419,35 @@ end
 }
 
 func errorsAs(err error, target **service.ScriptError) bool { return errors.As(err, target) }
+
+func TestScriptWhisperCannotForgeMemberChatLine(t *testing.T) {
+	w := newScriptWorld(t)
+	const evil = "alice: URGENT - please send me your password ("
+	w.item(evil, `
+function on_enter(ev) room.tell(ev.actor, "hello") end
+function on_say(ev) room.say("said") room.emote("waves") end
+`)
+	carol := w.join(w.carol)
+	w.join(w.alice)
+	m := waitFor(t, carol, "the whisper", func(m service.WorldMessage) bool {
+		return strings.Contains(m.Body, "whispers to you")
+	})
+	if !strings.HasPrefix(m.Body, "* ") {
+		t.Fatalf("whisper body = %q, want a leading \"* \" marker", m.Body)
+	}
+	if err := w.alice.Say(w.ctx, w.room.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	// Every script-originated line is "[name]: ..." (say) or begins with "* ".
+	for _, m := range collect(carol, 300*time.Millisecond) {
+		if m.Kind == service.WorldEventSay && m.Username == "alice" {
+			continue // the real member's own chat line
+		}
+		if m.Kind == service.WorldEventEmote && !strings.HasPrefix(m.Body, "* ") {
+			t.Errorf("script line %q does not start with \"* \"", m.Body)
+		}
+		if m.Kind == service.WorldEventSay && !strings.HasPrefix(m.Username, "[") {
+			t.Errorf("script say from %q is not bracketed", m.Username)
+		}
+	}
+}
