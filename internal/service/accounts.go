@@ -90,8 +90,8 @@ func (s *AccountService) CreateInvite(ctx context.Context, code string, expiresA
 }
 
 func (s *AccountService) SetUserStatus(ctx context.Context, username, status string) error {
-	if status != StatusActive && status != StatusSuspended {
-		return ErrInvalidStatus
+	if err := ValidateUserStatus(status); err != nil {
+		return err
 	}
 	target, err := s.users.GetUserByUsername(ctx, username)
 	if err != nil {
