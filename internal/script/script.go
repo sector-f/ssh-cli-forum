@@ -1,0 +1,420 @@
+// Package script runs a single world object's Lua behavior in a sandbox.
+//
+// The package is deliberately independent of the rest of the project: everything
+// it needs from the outside world is injected through the Store and Emitter
+// interfaces, which makes it testable in isolation. A Script is not safe for
+// concurrent use by multiple goroutines beyond the serialization it applies
+// itself; the world runtime drives each one from a single goroutine anyway.
+package script
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	lua "github.com/yuin/gopher-lua"
+)
+
+const (
+	// MaxValueBytes bounds the JSON size of one value stored with self:set.
+	MaxValueBytes = 16 * 1024
+	// MaxKeyLength bounds the length of a key passed to self:get/self:set.
+	MaxKeyLength = 64
+	// maxStringRep bounds the result of string.rep, which would otherwise let a
+	// script allocate gigabytes inside a single Go call that the timeout cannot
+	// interrupt.
+	maxStringRep = 64 * 1024
+	// maxJSONDepth bounds nesting of tables converted to JSON.
+	maxJSONDepth = 16
+
+	defaultTimeout  = 100 * time.Millisecond
+	defaultMaxEmits = 5
+)
+
+// Store is the per-object persistent key/value memory behind self:get/self:set.
+// Values are opaque JSON strings; the engine handles Lua<->JSON conversion.
+type Store interface {
+	Get(key string) (value string, ok bool, err error)
+	Set(key, value string) error
+}
+
+// Emitter is how a script affects the world. Implementations enforce their own
+// rate limits and route to the room; the engine only caps calls per handler.
+type Emitter interface {
+	Say(text string)         // attributed to the object
+	Emote(text string)       // shown verbatim, no name prefix
+	Tell(actor, text string) // private line to one present member
+	Occupants() []string     // names currently in the room
+	Log(text string)         // author-only debug log
+}
+
+// Event is one thing the script may react to.
+type Event struct {
+	Kind  string   // "enter" | "leave" | "say" | "examine" | "tick" | "verb"
+	Actor string   // member name (empty for tick)
+	Text  string   // say body
+	Verb  string   // verb name (Kind == "verb")
+	Args  []string // verb arguments
+	Now   int64    // unix seconds
+}
+
+// Options configures a Script.
+type Options struct {
+	Name     string        // self.name
+	Room     string        // self.room
+	Timeout  time.Duration // per-handler wall-clock budget (default 100ms)
+	MaxEmits int           // max say/emote/tell calls per handler invocation (default 5)
+}
+
+// Script is one compiled, sandboxed object script.
+type Script struct {
+	mu     sync.Mutex
+	L      *lua.LState
+	opts   Options
+	store  Store
+	emit   Emitter
+	rng    *rand.Rand
+	emits  int // emits used by the handler currently running
+	capped bool
+}
+
+// New compiles src in a fresh sandbox. A syntax error or a top-level runtime
+// error (the chunk's own body) is returned here, so the authoring flow can show
+// it. The chunk typically only defines functions and the `verbs`/`tick` globals.
+func New(src string, opts Options, store Store, emit Emitter) (*Script, error) {
+	if opts.Timeout <= 0 {
+		opts.Timeout = defaultTimeout
+	}
+	if opts.MaxEmits <= 0 {
+		opts.MaxEmits = defaultMaxEmits
+	}
+	s := &Script{
+		opts:  opts,
+		store: store,
+		emit:  emit,
+		rng:   rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+	s.L = newSandbox()
+	s.installAPI()
+
+	fn, err := s.L.Load(strings.NewReader(src), "script")
+	if err != nil {
+		s.L.Close()
+		return nil, err
+	}
+	if err := s.protectedCall(fn); err != nil {
+		s.L.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func newSandbox() *lua.LState {
+	L := lua.NewState(lua.Options{
+		SkipOpenLibs:        true,
+		CallStackSize:       128,
+		RegistrySize:        1024 * 8,
+		IncludeGoStackTrace: false,
+	})
+	for _, lib := range []struct {
+		name string
+		fn   lua.LGFunction
+	}{
+		{lua.BaseLibName, lua.OpenBase},
+		{lua.TabLibName, lua.OpenTable},
+		{lua.StringLibName, lua.OpenString},
+		{lua.MathLibName, lua.OpenMath},
+	} {
+		L.Push(L.NewFunction(lib.fn))
+		L.Push(lua.LString(lib.name))
+		L.Call(1, 0)
+	}
+	// os, io, debug, channel and coroutine are intentionally never opened.
+	for _, name := range []string{
+		"dofile", "loadfile", "load", "loadstring", "require",
+		"collectgarbage", "print", "dostring", "module", "newproxy",
+		"_G",
+	} {
+		L.SetGlobal(name, lua.LNil)
+	}
+	if str, ok := L.GetGlobal("string").(*lua.LTable); ok {
+		str.RawSetString("dump", lua.LNil)
+		rep := str.RawGetString("rep")
+		str.RawSetString("rep", L.NewFunction(func(L *lua.LState) int {
+			s, n := L.CheckString(1), L.CheckInt(2)
+			if n > 0 && len(s) > 0 && len(s) > maxStringRep/n {
+				L.RaiseError("string.rep result too large")
+			}
+			L.Push(rep)
+			L.Push(lua.LString(s))
+			L.Push(lua.LNumber(n))
+			L.Call(2, 1)
+			return 1
+		}))
+	}
+	return L
+}
+
+// installAPI exposes self, room and log, and per-state math.random.
+func (s *Script) installAPI() {
+	L := s.L
+
+	self := L.NewTable()
+	self.RawSetString("name", lua.LString(s.opts.Name))
+	self.RawSetString("room", lua.LString(s.opts.Room))
+	self.RawSetString("get", L.NewFunction(s.apiGet))
+	self.RawSetString("set", L.NewFunction(s.apiSet))
+	L.SetGlobal("self", self)
+
+	room := L.NewTable()
+	room.RawSetString("say", L.NewFunction(func(L *lua.LState) int {
+		if text, ok := s.emitText(L, 1); ok {
+			s.emit.Say(text)
+		}
+		return 0
+	}))
+	room.RawSetString("emote", L.NewFunction(func(L *lua.LState) int {
+		if text, ok := s.emitText(L, 1); ok {
+			s.emit.Emote(text)
+		}
+		return 0
+	}))
+	room.RawSetString("tell", L.NewFunction(func(L *lua.LState) int {
+		// Accept both room.tell(actor, text) and room:tell(actor, text).
+		first := skipSelf(L)
+		actor := L.CheckString(first)
+		if text, ok := s.emitText(L, first+1); ok {
+			s.emit.Tell(actor, text)
+		}
+		return 0
+	}))
+	room.RawSetString("occupants", L.NewFunction(func(L *lua.LState) int {
+		t := L.NewTable()
+		for _, name := range s.emit.Occupants() {
+			t.Append(lua.LString(name))
+		}
+		L.Push(t)
+		return 1
+	}))
+	L.SetGlobal("room", room)
+
+	L.SetGlobal("log", L.NewFunction(func(L *lua.LState) int {
+		s.emit.Log(truncate(L.CheckString(skipSelf(L)), 500))
+		return 0
+	}))
+
+	// math.random/randomseed use the process-global generator in gopher-lua, which
+	// one script could reseed for everyone. Give each script its own.
+	if m, ok := L.GetGlobal("math").(*lua.LTable); ok {
+		m.RawSetString("random", L.NewFunction(s.mathRandom))
+		m.RawSetString("randomseed", L.NewFunction(func(L *lua.LState) int {
+			s.rng.Seed(L.CheckInt64(1))
+			return 0
+		}))
+	}
+}
+
+// skipSelf returns the index of the first real argument, allowing a function to
+// be called either as f(x) or as obj:f(x).
+func skipSelf(L *lua.LState) int {
+	if L.GetTop() >= 1 {
+		if _, ok := L.Get(1).(*lua.LTable); ok {
+			return 2
+		}
+	}
+	return 1
+}
+
+func (s *Script) emitText(L *lua.LState, idx int) (string, bool) {
+	if idx == 1 {
+		idx = skipSelf(L)
+	}
+	text := L.CheckString(idx)
+	if s.emits >= s.opts.MaxEmits {
+		if !s.capped {
+			s.capped = true
+			s.emit.Log(fmt.Sprintf("emit limit of %d per event reached; further output dropped", s.opts.MaxEmits))
+		}
+		return "", false
+	}
+	s.emits++
+	return text, true
+}
+
+func (s *Script) mathRandom(L *lua.LState) int {
+	switch L.GetTop() {
+	case 0:
+		L.Push(lua.LNumber(s.rng.Float64()))
+	case 1:
+		n := L.CheckInt(1)
+		if n < 1 {
+			L.ArgError(1, "interval is empty")
+		}
+		L.Push(lua.LNumber(s.rng.Intn(n) + 1))
+	default:
+		lo, hi := L.CheckInt(1), L.CheckInt(2)+1
+		if hi <= lo {
+			L.ArgError(2, "interval is empty")
+		}
+		L.Push(lua.LNumber(s.rng.Intn(hi-lo) + lo))
+	}
+	return 1
+}
+
+func (s *Script) memoryKey(L *lua.LState, idx int) string {
+	key := L.CheckString(idx)
+	if key == "" || len(key) > MaxKeyLength {
+		L.ArgError(idx, fmt.Sprintf("key must be 1-%d bytes", MaxKeyLength))
+	}
+	return key
+}
+
+func (s *Script) apiGet(L *lua.LState) int {
+	key := s.memoryKey(L, 2)
+	raw, ok, err := s.store.Get(key)
+	if err != nil {
+		L.RaiseError("self:get failed: %v", err)
+	}
+	if !ok {
+		L.Push(lua.LNil)
+		return 1
+	}
+	v, err := jsonToLua(L, raw)
+	if err != nil {
+		L.RaiseError("self:get: stored value for %q is unreadable: %v", key, err)
+	}
+	L.Push(v)
+	return 1
+}
+
+func (s *Script) apiSet(L *lua.LState) int {
+	key := s.memoryKey(L, 2)
+	raw, err := luaToJSON(L.Get(3))
+	if err != nil {
+		L.RaiseError("self:set: %v", err)
+	}
+	if len(raw) > MaxValueBytes {
+		L.RaiseError("self:set: value for %q exceeds %d bytes", key, MaxValueBytes)
+	}
+	if err := s.store.Set(key, raw); err != nil {
+		L.RaiseError("self:set failed: %v", err)
+	}
+	return 0
+}
+
+// protectedCall runs fn under the handler time budget and returns Lua errors
+// (including timeouts) as Go errors.
+func (s *Script) protectedCall(fn lua.LValue, args ...lua.LValue) error {
+	ctx, cancel := context.WithTimeout(context.Background(), s.opts.Timeout)
+	defer cancel()
+	s.L.SetContext(ctx)
+	defer s.L.RemoveContext()
+	s.emits, s.capped = 0, false
+
+	err := s.L.CallByParam(lua.P{Fn: fn, NRet: 0, Protect: true}, args...)
+	if err != nil {
+		var apiErr *lua.ApiError
+		if errors.As(err, &apiErr) && apiErr.Object != nil {
+			return errors.New(apiErr.Object.String())
+		}
+		return err
+	}
+	return nil
+}
+
+func eventTable(L *lua.LState, ev Event) *lua.LTable {
+	t := L.NewTable()
+	t.RawSetString("kind", lua.LString(ev.Kind))
+	t.RawSetString("actor", lua.LString(ev.Actor))
+	t.RawSetString("text", lua.LString(ev.Text))
+	t.RawSetString("verb", lua.LString(ev.Verb))
+	t.RawSetString("now", lua.LNumber(ev.Now))
+	args := L.NewTable()
+	for _, a := range ev.Args {
+		args.Append(lua.LString(a))
+	}
+	t.RawSetString("args", args)
+	return t
+}
+
+// Dispatch runs the handler for ev, if the script defines one. A missing handler
+// is a no-op (nil). Handler errors, timeouts and panics are returned, never
+// propagated.
+func (s *Script) Dispatch(ev Event) (err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("script panic: %v", r)
+		}
+	}()
+
+	var handler lua.LValue
+	switch ev.Kind {
+	case "verb":
+		verbs, ok := s.L.GetGlobal("verbs").(*lua.LTable)
+		if !ok {
+			return nil
+		}
+		handler = verbs.RawGetString(ev.Verb)
+	case "enter", "leave", "say", "examine", "tick":
+		handler = s.L.GetGlobal("on_" + ev.Kind)
+	default:
+		return nil
+	}
+	if _, ok := handler.(*lua.LFunction); !ok {
+		return nil
+	}
+	return s.protectedCall(handler, eventTable(s.L, ev))
+}
+
+// TickSeconds reports the script's declared tick interval (the `tick` global),
+// or 0 if it does not tick.
+func (s *Script) TickSeconds() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.L.GetGlobal("tick").(lua.LNumber)
+	if !ok || n < 1 || n > 1<<30 {
+		return 0
+	}
+	return int(n)
+}
+
+// Verbs returns the sorted names in the script's `verbs` table. Only entries
+// whose value is a function are advertised, matching what Dispatch can run.
+func (s *Script) Verbs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	verbs, ok := s.L.GetGlobal("verbs").(*lua.LTable)
+	if !ok {
+		return nil
+	}
+	var names []string
+	verbs.ForEach(func(k, v lua.LValue) {
+		name, isString := k.(lua.LString)
+		if _, isFunc := v.(*lua.LFunction); isString && isFunc {
+			names = append(names, string(name))
+		}
+	})
+	sort.Strings(names)
+	return names
+}
+
+// Close releases the Lua state.
+func (s *Script) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.L.Close()
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
