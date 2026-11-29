@@ -97,14 +97,14 @@ func (s *AccountService) SetUserStatus(ctx context.Context, username, status str
 	if err != nil {
 		return err
 	}
-	if (target.Role == RoleAdmin) && status == StatusSuspended {
+	if target.HasCapability(CapabilityAdmin) && status == StatusSuspended {
 		users, err := s.users.ListUsers(ctx)
 		if err != nil {
 			return err
 		}
 		activeAdmins := 0
 		for _, user := range users {
-			if (user.Role == RoleAdmin) && user.Status != StatusSuspended {
+			if user.HasCapability(CapabilityAdmin) && user.Status == StatusActive {
 				activeAdmins++
 			}
 		}
