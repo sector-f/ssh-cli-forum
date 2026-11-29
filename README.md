@@ -170,6 +170,34 @@ This creates the `lounge` door in the Workshop and a reciprocal `workshop` door 
 
 Every member can create rooms and place items in any room. A room's owner can change its description with `describe` and create doors from it. The member who placed an item can remove it with `remove-item`; the room owner and administrators can remove any item in that room.
 
+### Scripting
+
+Items and rooms can run a small Lua script. Scripts run on the server, only while someone is in the room, and react to people entering, leaving, and speaking, to a timer, and to custom verbs. Each object has its own persistent memory.
+
+```text
+program parrot
+| tick = 30
+| function on_say(ev) self:set("heard", ev.text) end
+| function on_tick(ev)
+|   local heard = self:get("heard")
+|   if heard then room.say(heard) end
+| end
+| .
+```
+
+End the script with a single `.` on its own line (`..` types a literal `.`), or `/cancel` to abort. A script with a syntax error is not saved.
+
+| Command | Description |
+| --- | --- |
+| `program <item>` / `program-room` | Write or replace a script. The item's creator or the room owner (or an administrator) may do this; only the owner or an administrator may program the room itself. |
+| `unprogram <item>` / `unprogram-room` | Disable a script but keep its source. |
+| `show-script <item>` / `show-room-script` | Print the script source (authors only). |
+| `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (authors only; cleared on restart). |
+| `verbs <item>` | List the custom verbs an item supports. |
+| `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
+
+Script API: globals `self` (`name`, `room`, `self:get(key)`, `self:set(key, value)` for JSON-able values), `room` (`room.say(text)`, `room.emote(text)`, `room.tell(member, text)`, `room.occupants()`), and `log(text)`. Define handlers `on_enter`, `on_leave`, `on_say`, `on_tick` (each receives an event table with `kind`, `actor`, `text`, `now`), set `tick = <seconds>` (minimum 10), and declare verbs as `verbs = { sign = function(ev) ... end }` (`ev.args` holds the arguments). Scripts are sandboxed (no `os`, `io`, `require`, or `load`), limited to 100ms per handler, a few lines of output per event and 30 per minute, and 64 memory keys. Script output is labelled with the object's name (`[parrot]: ...`) and scripts never hear other scripts.
+
 ## Administrator commands
 
 Administrator accounts have additional commands in the SSH interface:

@@ -79,6 +79,230 @@ func roomCommands() []command {
 			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeCurrentRoomDirectory("items"))},
 			Handler:     commandCall(func(m *sessionModel, args []string) { m.removeWorldItem(args) }),
 		},
+		{
+			Name: "verbs", Group: "World",
+			Description: "List the custom verbs an item supports.",
+			Arguments:   []commandArgument{argument("item", "Item to inspect.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.listItemVerbs(args) }),
+		},
+		{
+			Name: "use", Group: "World",
+			Description: "Invoke a verb on an item, e.g. `use guestbook sign hello`.",
+			Arguments: []commandArgument{
+				argument("item", "Item to use.").completedBy(completeCurrentRoomDirectory("items")),
+				argument("verb", "Verb to invoke."),
+				optionalVariadicArgument("args", "Arguments for the verb."),
+			},
+			Handler: commandCall(func(m *sessionModel, args []string) { m.useItem(args) }),
+		},
+		{
+			Name: "program", Group: "World",
+			Description: "Write or replace an item's Lua script (item creator or room owner).",
+			Arguments:   []commandArgument{argument("item", "Item to program.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTarget{slug: args[0]}) }),
+		},
+		{
+			Name: "program-room", Group: "World",
+			Description: "Write or replace the current room's Lua script (room owner).",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.startScript(scriptTarget{room: true}) }),
+		},
+		{
+			Name: "unprogram", Group: "World",
+			Description: "Disable an item's script, keeping its source.",
+			Arguments:   []commandArgument{argument("item", "Item to disable.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.disableScript(scriptTarget{slug: args[0]}) }),
+		},
+		{
+			Name: "unprogram-room", Group: "World",
+			Description: "Disable the current room's script, keeping its source.",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.disableScript(scriptTarget{room: true}) }),
+		},
+		{
+			Name: "show-script", Group: "World",
+			Description: "Show an item's script source.",
+			Arguments:   []commandArgument{argument("item", "Item to inspect.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.showScript(scriptTarget{slug: args[0]}) }),
+		},
+		{
+			Name: "show-room-script", Group: "World",
+			Description: "Show the current room's script source.",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.showScript(scriptTarget{room: true}) }),
+		},
+		{
+			Name: "script-log", Group: "World",
+			Description: "Show an item script's recent log and error lines.",
+			Arguments:   []commandArgument{argument("item", "Item to inspect.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.showScriptLog(scriptTarget{slug: args[0]}) }),
+		},
+		{
+			Name: "room-script-log", Group: "World",
+			Description: "Show the current room script's recent log and error lines.",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.showScriptLog(scriptTarget{room: true}) }),
+		},
+	}
+}
+
+// scriptTarget names the object a scripting command acts on: the current room
+// itself, or one of its items.
+type scriptTarget struct {
+	room   bool
+	roomID int
+	slug   string
+}
+
+func (t scriptTarget) label() string {
+	if t.room {
+		return "the room"
+	}
+	return t.slug
+}
+
+func (m *sessionModel) listItemVerbs(args []string) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	verbs, err := m.world.ItemVerbs(m.ctx, room.id, args[0])
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	if len(verbs) == 0 {
+		m.addOutput("This item has no verbs.")
+		return
+	}
+	m.addOutput("Verbs: " + strings.Join(verbs, ", "))
+}
+
+func (m *sessionModel) useItem(args []string) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	// Any output comes back asynchronously as world events.
+	if err := m.world.UseItem(m.ctx, room.id, args[0], args[1], args[2:]); err != nil {
+		m.fail(err)
+	}
+}
+
+func (m *sessionModel) startScript(target scriptTarget) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	// Check permission now so a member who cannot save a script is not made to
+	// type one first.
+	var err error
+	if target.room {
+		_, _, err = m.world.RoomScript(m.ctx, room.id)
+	} else {
+		_, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	target.roomID = room.id
+	m.draftScript = target
+	m.compose = composeScript
+	m.draftLines = nil
+	m.addOutput("Programming " + target.label() + ". Enter Lua; finish with a single '.' on its own line (use '..' for a literal '.'), or /cancel to abort.")
+	m.input.Prompt = m.currentPrompt()
+}
+
+// saveScript stores the composed script. Compile errors are reported and the
+// draft is discarded; run the command again to retry.
+func (m *sessionModel) saveScript(source string) {
+	target := m.draftScript
+	var err error
+	if target.room {
+		err = m.world.SetRoomScript(m.ctx, target.roomID, source, true)
+	} else {
+		err = m.world.SetItemScript(m.ctx, target.roomID, target.slug, source, true)
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput("Script saved and enabled for " + target.label() + ".")
+}
+
+func (m *sessionModel) disableScript(target scriptTarget) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	var source string
+	var err error
+	if target.room {
+		source, _, err = m.world.RoomScript(m.ctx, room.id)
+		if err == nil {
+			err = m.world.SetRoomScript(m.ctx, room.id, source, false)
+		}
+	} else {
+		source, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
+		if err == nil {
+			err = m.world.SetItemScript(m.ctx, room.id, target.slug, source, false)
+		}
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput("Script disabled for " + target.label() + ".")
+}
+
+func (m *sessionModel) showScript(target scriptTarget) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	var source string
+	var enabled bool
+	var err error
+	if target.room {
+		source, enabled, err = m.world.RoomScript(m.ctx, room.id)
+	} else {
+		source, enabled, err = m.world.ItemScript(m.ctx, room.id, target.slug)
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	if source == "" {
+		m.addOutput("There is no script for " + target.label() + ".")
+		return
+	}
+	state := "enabled"
+	if !enabled {
+		state = "disabled"
+	}
+	m.addOutput("Script for " + target.label() + " (" + state + "):")
+	m.addOutput(source)
+}
+
+func (m *sessionModel) showScriptLog(target scriptTarget) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	var lines []string
+	var err error
+	if target.room {
+		lines, err = m.world.RoomScriptLog(m.ctx, room.id)
+	} else {
+		lines, err = m.world.ItemScriptLog(m.ctx, room.id, target.slug)
+	}
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	if len(lines) == 0 {
+		m.addOutput("The script log is empty.")
+		return
+	}
+	for _, line := range lines {
+		m.addOutput(line)
 	}
 }
 
@@ -221,6 +445,9 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput(strings.Repeat("-", len([]rune(item.Name))))
 	m.addOutput(item.Description)
 	m.addOutput("Placed by " + item.Creator + ".")
+	if item.ScriptEnabled {
+		m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'.")
+	}
 }
 
 func (m *sessionModel) removeWorldItem(args []string) {

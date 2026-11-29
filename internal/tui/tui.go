@@ -22,6 +22,7 @@ const (
 	composeNewTitle
 	composeNewBody
 	composeReplyBody
+	composeScript
 )
 
 type sessionModel struct {
@@ -45,6 +46,7 @@ type sessionModel struct {
 	draftTitle    string
 	draftLines    []string
 	draftThreadID int
+	draftScript   scriptTarget
 
 	worldRoomID     int
 	worldEvents     <-chan service.WorldMessage
@@ -276,7 +278,7 @@ func (m *sessionModel) currentPrompt() string {
 	switch m.compose {
 	case composeNewTitle:
 		return "Topic title: "
-	case composeNewBody, composeReplyBody:
+	case composeNewBody, composeReplyBody, composeScript:
 		return "| "
 	default:
 		return m.prompt()
@@ -650,7 +652,7 @@ func (m *sessionModel) handleComposition(line string) {
 		m.draftTitle = strings.TrimSpace(line)
 		m.compose = composeNewBody
 		m.addOutput("Topic body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	case composeNewBody, composeReplyBody:
+	case composeNewBody, composeReplyBody, composeScript:
 		if line == "." {
 			m.finishComposition()
 			return
@@ -690,6 +692,8 @@ func (m *sessionModel) finishComposition() {
 		}
 		m.location = target
 		m.showCurrent()
+	case composeScript:
+		m.saveScript(body)
 	case composeReplyBody:
 		err := m.boards.CreateComment(m.ctx, m.draftThreadID, m.user.ID, body)
 		if err != nil {
@@ -705,6 +709,7 @@ func (m *sessionModel) finishComposition() {
 func (m *sessionModel) resetComposition() {
 	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
 	m.draftThreadID = 0
+	m.draftScript = scriptTarget{}
 	m.input.Prompt = m.currentPrompt()
 }
 
