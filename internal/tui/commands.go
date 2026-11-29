@@ -15,27 +15,13 @@ const (
 	permissionAdmin
 )
 
-type completionSource uint8
-
-const (
-	completionNone completionSource = iota
-	completionLocations
-	completionBoardSlugs
-	completionUsernames
-	completionInviteCodes
-	completionTopicIDs
-	completionRoomSlugs
-	completionDoorSlugs
-	completionItemSlugs
-)
-
 type commandArgument struct {
 	Name        string
 	Description string
 	Optional    bool
 	Variadic    bool
 	Candidates  []string
-	Completion  completionSource
+	Completer   completionProvider
 }
 
 type commandHandler func(*sessionModel, []string) (bool, tea.Cmd)
@@ -89,17 +75,17 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
-			Arguments: []commandArgument{{Name: "path", Description: "Location to list.", Optional: true, Completion: completionLocations}},
+			Arguments: []commandArgument{{Name: "path", Description: "Location to list.", Optional: true, Completer: completeFilesystemPaths}},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.listLocation(args) }),
 		},
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
-			Arguments: []commandArgument{{Name: "path", Description: "Destination; use .. for the parent location.", Completion: completionLocations}},
+			Arguments: []commandArgument{{Name: "path", Description: "Destination; use .. for the parent location.", Completer: completeFilesystemPaths}},
 			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
-			Arguments: []commandArgument{{Name: "path", Description: "Location to display; defaults to the current location.", Optional: true, Completion: completionLocations}},
+			Arguments: []commandArgument{{Name: "path", Description: "Location to display; defaults to the current location.", Optional: true, Completer: completeFilesystemPaths}},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
 		},
 		{
@@ -118,7 +104,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "delete-topic", Group: "Posting", Description: "Delete a topic you authored by ID.",
-			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete.", Completion: completionTopicIDs}},
+			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete.", Completer: completeRecentTopicIDs}},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
@@ -127,7 +113,7 @@ func commandRegistry() []command {
 			Subcommands: []command{
 				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalArgument("description", "Board description.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
-				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{{Name: "slug", Description: "Board slug.", Completion: completionBoardSlugs}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
+				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{{Name: "slug", Description: "Board slug.", Completer: completeDirectory("/boards")}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
 			},
 		},
 		{
@@ -136,7 +122,7 @@ func commandRegistry() []command {
 			Subcommands: []command{
 				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
 				{Name: "list", Description: "List invitation codes and their status.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminInvites() })},
-				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{{Name: "code", Description: "Invitation code.", Completion: completionInviteCodes}}, Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
+				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{{Name: "code", Description: "Invitation code.", Completer: completeActiveInviteCodes}}, Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
 			},
 		},
 		{
@@ -148,8 +134,8 @@ func commandRegistry() []command {
 			Name: "user", Group: "Administration", Permission: permissionAdmin,
 			Description: "Manage member account status.",
 			Subcommands: []command{
-				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to suspend.", Completion: completionUsernames}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
-				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to activate.", Completion: completionUsernames}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
+				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to suspend.", Completer: completeDirectory("/users")}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
+				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to activate.", Completer: completeDirectory("/users")}}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
 			},
 		},
 		{
@@ -180,7 +166,7 @@ func threadCommands() []command {
 		},
 		{
 			Name: "delete-topic", Group: "Topic", Description: "Delete the current topic or another topic by ID.",
-			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete; defaults to the current topic.", Optional: true, Completion: completionTopicIDs}},
+			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete; defaults to the current topic.", Optional: true, Completer: completeRecentTopicIDs}},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{

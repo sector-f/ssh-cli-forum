@@ -1,39 +1,67 @@
 package tui
 
 import (
+	"errors"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
+type completionCandidate struct {
+	Value       string
+	IsDirectory bool
+}
+
+type completionProvider func(*sessionModel, string) ([]completionCandidate, error)
+
+type commandToken struct {
+	Value     string
+	Start     int
+	End       int
+	Quote     rune
+	OpenQuote bool
+}
+
+type completionContextInfo struct {
+	Before     []string
+	Prefix     string
+	TokenStart int
+	Quote      rune
+	OpenQuote  bool
+}
+
 func (m *sessionModel) completeInput() {
 	line := m.input.Value()
-	before, prefix, tokenStart, ok := completionContext(line, m.input.Cursor())
+	context, ok := completionContextAt(line, m.input.Cursor())
 	if !ok {
 		return
 	}
-
-	candidates := m.completionCandidates(before, prefix)
+	candidates := m.completionOptions(context.Before, context.Prefix)
 	if len(candidates) == 0 {
 		return
 	}
 
-	replacement := ""
+	var replacement string
 	addSpace := false
 	if len(candidates) == 1 {
-		replacement = candidates[0]
-		addSpace = !strings.HasSuffix(replacement, "/")
+		replacement, addSpace = renderCompletion(candidates[0], context.Quote, context.OpenQuote)
 	} else {
-		replacement = longestCommonPrefix(candidates)
-		if len([]rune(replacement)) <= len([]rune(prefix)) {
-			m.addOutput(strings.Join(candidates, "  "))
+		values := make([]string, 0, len(candidates))
+		for _, candidate := range candidates {
+			values = append(values, candidate.Value)
+		}
+		common := longestCommonPrefix(values)
+		if len([]rune(common)) <= len([]rune(context.Prefix)) {
+			m.addOutput(strings.Join(displayCompletionCandidates(candidates), "  "))
 			return
 		}
+		replacement = renderPartialCompletion(common, context.Quote, context.OpenQuote)
 	}
 
 	runes := []rune(line)
-	newLine := string(runes[:tokenStart]) + replacement
+	newLine := string(runes[:context.TokenStart]) + replacement
 	if addSpace {
 		newLine += " "
 	}
@@ -41,45 +69,144 @@ func (m *sessionModel) completeInput() {
 	m.input.SetCursor(len([]rune(newLine)))
 }
 
-// completionContext returns complete arguments before the token at the cursor,
-// the current token prefix, and its rune offset in the original input.
 func completionContext(line string, cursor int) ([]string, string, int, bool) {
-	runes := []rune(line)
-	if cursor < 0 || cursor != len(runes) {
+	context, ok := completionContextAt(line, cursor)
+	if !ok {
 		return nil, "", 0, false
 	}
-
-	start := cursor
-	for start > 0 && !unicode.IsSpace(runes[start-1]) {
-		start--
-	}
-	prefix := string(runes[start:cursor])
-	before := strings.Fields(string(runes[:start]))
-	return before, prefix, start, true
+	return context.Before, context.Prefix, context.TokenStart, true
 }
 
-func (m *sessionModel) completionCandidates(before []string, prefix string) []string {
+func completionContextAt(line string, cursor int) (completionContextInfo, bool) {
+	runes := []rune(line)
+	if cursor < 0 || cursor != len(runes) {
+		return completionContextInfo{}, false
+	}
+	tokens, err := tokenizeCommand(line, true)
+	if err != nil {
+		return completionContextInfo{}, false
+	}
+
+	trailingSpace := cursor == 0 || unicode.IsSpace(runes[cursor-1])
+	// Whitespace inside an unfinished quoted argument belongs to that argument.
+	if len(tokens) > 0 && tokens[len(tokens)-1].OpenQuote {
+		trailingSpace = false
+	}
+	if trailingSpace {
+		return completionContextInfo{Before: tokenValues(tokens), TokenStart: cursor}, true
+	}
+	if len(tokens) == 0 {
+		return completionContextInfo{TokenStart: cursor}, true
+	}
+	current := tokens[len(tokens)-1]
+	return completionContextInfo{
+		Before: tokenValues(tokens[:len(tokens)-1]), Prefix: current.Value,
+		TokenStart: current.Start, Quote: current.Quote, OpenQuote: current.OpenQuote,
+	}, true
+}
+
+// tokenizeCommand is the common parser for command execution and completion.
+// Incomplete quotes are accepted only while completing an input line.
+func tokenizeCommand(line string, allowIncomplete bool) ([]commandToken, error) {
+	runes := []rune(line)
+	tokens := make([]commandToken, 0, 4)
+	var current strings.Builder
+	var quote, tokenQuote rune
+	var tokenStart int
+	var tokenStarted, escaped bool
+
+	startToken := func(index int) {
+		if !tokenStarted {
+			tokenStarted, tokenStart = true, index
+		}
+	}
+	flush := func(end int) {
+		if !tokenStarted {
+			return
+		}
+		tokens = append(tokens, commandToken{
+			Value: current.String(), Start: tokenStart, End: end,
+			Quote: tokenQuote, OpenQuote: quote != 0,
+		})
+		current.Reset()
+		quote, tokenQuote = 0, 0
+		tokenStarted, escaped = false, false
+	}
+
+	for i, r := range runes {
+		if escaped {
+			current.WriteRune(r)
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			switch r {
+			case '\\':
+				escaped = true
+			case quote:
+				quote = 0
+			default:
+				current.WriteRune(r)
+			}
+			continue
+		}
+		if unicode.IsSpace(r) {
+			flush(i)
+			continue
+		}
+		startToken(i)
+		switch r {
+		case '\'', '"':
+			if tokenQuote == 0 {
+				tokenQuote = r
+			}
+			quote = r
+		default:
+			current.WriteRune(r)
+		}
+	}
+	if escaped {
+		current.WriteRune('\\')
+	}
+	if quote != 0 && !allowIncomplete {
+		return nil, errors.New("unterminated quoted argument")
+	}
+	flush(len(runes))
+	return tokens, nil
+}
+
+func tokenValues(tokens []commandToken) []string {
+	values := make([]string, len(tokens))
+	for i, token := range tokens {
+		values[i] = token.Value
+	}
+	return values
+}
+
+func (m *sessionModel) completionOptions(before []string, prefix string) []completionCandidate {
 	if len(before) == 0 {
-		return matchingCandidates(commandNamesForContext(m), prefix)
+		options := make([]completionCandidate, 0)
+		for _, name := range commandNamesForContext(m) {
+			options = append(options, completionCandidate{Value: name})
+		}
+		return matchingCompletionCandidates(options, prefix)
 	}
 
 	cmd, ok := m.lookupAvailableCommand(before[0])
 	if !ok || !m.hasPermission(cmd.Permission) {
 		return nil
 	}
-
 	precedingArgs := before[1:]
 	if len(cmd.Subcommands) > 0 {
 		if len(precedingArgs) == 0 {
-			var names []string
+			var options []completionCandidate
 			for _, subcommand := range cmd.Subcommands {
 				if m.hasPermission(effectivePermission(cmd, subcommand)) {
-					names = append(names, subcommand.Name)
+					options = append(options, completionCandidate{Value: subcommand.Name})
 				}
 			}
-			return matchingCandidates(names, prefix)
+			return matchingCompletionCandidates(options, prefix)
 		}
-
 		subcommand, found := lookupSubcommand(cmd, precedingArgs[0])
 		if !found || !m.hasPermission(effectivePermission(cmd, subcommand)) {
 			return nil
@@ -88,119 +215,265 @@ func (m *sessionModel) completionCandidates(before []string, prefix string) []st
 		precedingArgs = precedingArgs[1:]
 	}
 
-	argumentIndex := len(precedingArgs)
-	if argumentIndex >= len(cmd.Arguments) {
+	arg, ok := commandArgumentAt(cmd, len(precedingArgs))
+	if !ok {
 		return nil
 	}
-
-	arg := cmd.Arguments[argumentIndex]
-	candidates := append([]string(nil), arg.Candidates...)
-	switch arg.Completion {
-	case completionLocations:
-		candidates = append(candidates, m.locationCandidates(prefix)...)
-	case completionBoardSlugs:
-		candidates = append(candidates, m.boardSlugs()...)
-	case completionUsernames:
-		candidates = append(candidates, m.usernames()...)
-	case completionInviteCodes:
-		candidates = append(candidates, m.inviteCodes()...)
-	case completionTopicIDs:
-		candidates = append(candidates, m.topicIDs()...)
-	case completionRoomSlugs:
-		candidates = append(candidates, m.roomSlugs()...)
-	case completionDoorSlugs:
-		candidates = append(candidates, m.doorSlugs()...)
-	case completionItemSlugs:
-		candidates = append(candidates, m.itemSlugs()...)
+	options := make([]completionCandidate, 0, len(arg.Candidates))
+	for _, candidate := range arg.Candidates {
+		options = append(options, completionCandidate{Value: candidate})
 	}
-	return matchingCandidates(candidates, prefix)
+	if arg.Completer != nil {
+		provided, err := arg.Completer(m, prefix)
+		if err != nil {
+			return nil
+		}
+		options = append(options, provided...)
+	}
+	return matchingCompletionCandidates(options, prefix)
 }
 
-func (m *sessionModel) locationCandidates(prefix string) []string {
-	if strings.HasPrefix(prefix, "/") {
-		return m.filesystem().Paths()
+func (m *sessionModel) completionCandidates(before []string, prefix string) []string {
+	options := m.completionOptions(before, prefix)
+	values := make([]string, len(options))
+	for i, option := range options {
+		values[i] = option.Value
+		if option.IsDirectory {
+			values[i] += "/"
+		}
 	}
+	return values
+}
 
-	entries, err := m.filesystem().Children(m.currentLocation())
-	if err != nil {
-		return nil
+func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
+	if position < 0 {
+		return commandArgument{}, false
 	}
-	candidates := []string{".."}
+	index := 0
+	for _, arg := range cmd.Arguments {
+		if arg.Variadic {
+			return arg, position >= index
+		}
+		if position == index {
+			return arg, true
+		}
+		index++
+	}
+	return commandArgument{}, false
+}
+
+func completeFilesystemPaths(m *sessionModel, prefix string) ([]completionCandidate, error) {
+	if m == nil {
+		return nil, nil
+	}
+	fs := m.filesystem()
+	parent := m.currentLocation()
+	directoryPart := ""
+	if slash := strings.LastIndex(prefix, "/"); slash >= 0 {
+		directoryPart = prefix[:slash+1]
+	}
+	if directoryPart != "" {
+		if path.IsAbs(directoryPart) {
+			parent = fs.Root()
+		}
+		resolved, err := fs.Resolve(parent, directoryPart)
+		if err != nil {
+			return nil, err
+		}
+		parent = resolved
+	}
+	options := make([]completionCandidate, 0)
+	if directoryPart == "" {
+		options = append(options, completionCandidate{Value: ".."})
+	}
+	entries, err := fs.Children(parent)
+	if err != nil {
+		// A non-directory current location still permits moving to its parent.
+		if directoryPart == "" && !isDirectory(parent.object) {
+			return options, nil
+		}
+		return nil, err
+	}
 	for _, entry := range entries {
-		name := entry.name
-		if isDirectory(entry.object) {
-			name += "/"
+		options = append(options, completionCandidate{
+			Value: directoryPart + entry.name, IsDirectory: isDirectory(entry.object),
+		})
+	}
+	return options, nil
+}
+
+func completeDirectory(directoryPath string) completionProvider {
+	return func(m *sessionModel, _ string) ([]completionCandidate, error) {
+		if m == nil {
+			return nil, nil
 		}
-		candidates = append(candidates, name)
-	}
-	return candidates
-}
-
-func (m *sessionModel) boardSlugs() []string {
-	boards, err := m.boards.ListBoards(m.ctx)
-	if err != nil {
-		return nil
-	}
-	result := make([]string, 0, len(boards))
-	for _, board := range boards {
-		result = append(result, board.Slug)
-	}
-	return result
-}
-
-func (m *sessionModel) usernames() []string {
-	users, err := m.users.ListUsers(m.ctx)
-	if err != nil {
-		return nil
-	}
-	result := make([]string, 0, len(users))
-	for _, user := range users {
-		result = append(result, user.Username)
-	}
-	return result
-}
-
-func (m *sessionModel) inviteCodes() []string {
-	invites, err := m.users.ListInvites(m.ctx)
-	if err != nil {
-		return nil
-	}
-	result := make([]string, 0, len(invites))
-	for _, invite := range invites {
-		if invite.RedeemedBy == "" && invite.RevokedAt.IsZero() {
-			result = append(result, invite.Code)
+		fs := m.filesystem()
+		parent, err := fs.Resolve(fs.Root(), directoryPath)
+		if err != nil {
+			return nil, err
 		}
+		entries, err := fs.Children(parent)
+		if err != nil {
+			return nil, err
+		}
+		options := make([]completionCandidate, 0, len(entries))
+		for _, entry := range entries {
+			// A navigable directory can still be a scalar command argument.
+			options = append(options, completionCandidate{Value: entry.name})
+		}
+		return options, nil
 	}
-	return result
 }
 
-func (m *sessionModel) topicIDs() []string {
+func completeCurrentRoomDirectory(directoryName string) completionProvider {
+	return func(m *sessionModel, prefix string) ([]completionCandidate, error) {
+		if m == nil {
+			return nil, nil
+		}
+		room, ok := m.currentWorldRoom()
+		if !ok {
+			return nil, nil
+		}
+		return completeDirectory("/world/rooms/"+room.Slug+"/"+directoryName)(m, prefix)
+	}
+}
+
+func completeRecentTopicIDs(m *sessionModel, _ string) ([]completionCandidate, error) {
+	if m == nil || m.boards == nil {
+		return nil, nil
+	}
 	topics, err := m.boards.RecentThreads(m.ctx, recentTopicLimit)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	result := make([]string, 0, len(topics))
+	options := make([]completionCandidate, 0, len(topics))
 	for _, topic := range topics {
-		result = append(result, strconv.Itoa(topic.ID))
+		options = append(options, completionCandidate{Value: strconv.Itoa(topic.ID)})
 	}
-	return result
+	return options, nil
 }
 
-func matchingCandidates(candidates []string, prefix string) []string {
-	matches := make([]string, 0, len(candidates))
+func completeActiveInviteCodes(m *sessionModel, _ string) ([]completionCandidate, error) {
+	if m == nil || m.users == nil {
+		return nil, nil
+	}
+	invites, err := m.users.ListInvites(m.ctx)
+	if err != nil {
+		return nil, err
+	}
+	options := make([]completionCandidate, 0, len(invites))
+	for _, invite := range invites {
+		if invite.RedeemedBy == "" && invite.RevokedAt.IsZero() {
+			options = append(options, completionCandidate{Value: invite.Code})
+		}
+	}
+	return options, nil
+}
+
+func matchingCompletionCandidates(candidates []completionCandidate, prefix string) []completionCandidate {
+	matches := make([]completionCandidate, 0, len(candidates))
 	seen := make(map[string]struct{}, len(candidates))
 	prefix = strings.ToLower(prefix)
 	for _, candidate := range candidates {
-		if _, ok := seen[candidate]; ok {
+		if candidate.Value == "" {
 			continue
 		}
-		seen[candidate] = struct{}{}
-		if strings.HasPrefix(strings.ToLower(candidate), prefix) {
+		if _, ok := seen[candidate.Value]; ok {
+			continue
+		}
+		seen[candidate.Value] = struct{}{}
+		if strings.HasPrefix(strings.ToLower(candidate.Value), prefix) {
 			matches = append(matches, candidate)
 		}
 	}
-	sort.Strings(matches)
+	sort.Slice(matches, func(i, j int) bool { return matches[i].Value < matches[j].Value })
 	return matches
+}
+
+func displayCompletionCandidates(candidates []completionCandidate) []string {
+	values := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		values[i] = candidate.Value
+		if candidate.IsDirectory {
+			values[i] += "/"
+		}
+	}
+	return values
+}
+
+func renderCompletion(candidate completionCandidate, quote rune, openQuote bool) (string, bool) {
+	value := candidate.Value
+	if candidate.IsDirectory {
+		value += "/"
+	}
+	if quote != 0 {
+		escaped := escapeCompletionValue(value, quote)
+		if openQuote {
+			if candidate.IsDirectory {
+				return string(quote) + escaped, false
+			}
+			return string(quote) + escaped + string(quote), true
+		}
+		if candidate.IsDirectory {
+			return string(quote) + escaped + string(quote), false
+		}
+		return string(quote) + escaped + string(quote), true
+	}
+	if needsCompletionQuotes(candidate.Value) {
+		escaped := escapeCompletionValue(value, '"')
+		if candidate.IsDirectory {
+			return "\"" + escaped, false
+		}
+		return "\"" + escaped + "\"", true
+	}
+	return value, !candidate.IsDirectory
+}
+
+func renderPartialCompletion(value string, quote rune, openQuote bool) string {
+	if quote != 0 {
+		result := string(quote) + escapeCompletionValue(value, quote)
+		if !openQuote {
+			result += string(quote)
+		}
+		return result
+	}
+	if needsCompletionQuotes(value) {
+		return "\"" + escapeCompletionValue(value, '"')
+	}
+	return value
+}
+
+func needsCompletionQuotes(value string) bool {
+	for _, r := range value {
+		if unicode.IsSpace(r) || r == '"' || r == '\'' {
+			return true
+		}
+	}
+	return false
+}
+
+func escapeCompletionValue(value string, quote rune) string {
+	var result strings.Builder
+	for _, r := range value {
+		if r == '\\' || r == quote {
+			result.WriteRune('\\')
+		}
+		result.WriteRune(r)
+	}
+	return result.String()
+}
+
+func matchingCandidates(candidates []string, prefix string) []string {
+	options := make([]completionCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		options = append(options, completionCandidate{Value: candidate})
+	}
+	matches := matchingCompletionCandidates(options, prefix)
+	values := make([]string, len(matches))
+	for i, match := range matches {
+		values[i] = match.Value
+	}
+	return values
 }
 
 func longestCommonPrefix(values []string) string {

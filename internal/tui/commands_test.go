@@ -96,7 +96,7 @@ func TestContextualDeleteTopicShadowsGlobalCommand(t *testing.T) {
 	if !ok || requiredArguments(threadCommand) != 0 {
 		t.Fatalf("topic-local delete-topic should default to the current topic: %+v, %t", threadCommand, ok)
 	}
-	if threadCommand.Arguments[0].Completion != completionTopicIDs {
+	if threadCommand.Arguments[0].Completer == nil {
 		t.Fatal("topic-local delete-topic should offer topic ID completion")
 	}
 }

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -1030,49 +1029,13 @@ func relativeTime(t time.Time) string {
 }
 
 func splitCommand(line string) ([]string, error) {
-	var result []string
-	var current strings.Builder
-	var quote rune
-	escaped := false
-	flush := func() {
-		if current.Len() > 0 {
-			result = append(result, current.String())
-			current.Reset()
-		}
+	tokens, err := tokenizeCommand(line, false)
+	if err != nil {
+		return nil, err
 	}
-	for _, r := range line {
-		if escaped {
-			current.WriteRune(r)
-			escaped = false
-			continue
-		}
-		if r == '\\' && quote != 0 {
-			escaped = true
-			continue
-		}
-		if quote != 0 {
-			if r == quote {
-				quote = 0
-			} else {
-				current.WriteRune(r)
-			}
-			continue
-		}
-		switch r {
-		case '\'', '"':
-			quote = r
-		case ' ', '\t':
-			flush()
-		default:
-			current.WriteRune(r)
-		}
+	args := make([]string, len(tokens))
+	for i, token := range tokens {
+		args[i] = token.Value
 	}
-	if escaped {
-		current.WriteRune('\\')
-	}
-	if quote != 0 {
-		return nil, errors.New("unterminated quoted argument")
-	}
-	flush()
-	return result, nil
+	return args, nil
 }
