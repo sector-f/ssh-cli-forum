@@ -10,30 +10,55 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// A filesystem object describes a forum resource. It has no knowledge of the
-// path at which it is exposed; paths belong to pathNode instead.
+// filesystemObject is anything exposed in the virtual filesystem — a directory,
+// a displayable resource, or both. An object never knows the path at which it is
+// exposed; paths live in pathNode, so the same object can appear at several
+// locations. A new resource type implements filesystemObject plus whichever of
+// the optional directory / displayable / inheritedCommandProvider interfaces
+// below describe what it can do.
 type filesystemObject interface {
+	// Commands returns the commands that become available while this object is
+	// the current location, such as "new" inside a board. Return nil when the
+	// object adds no location-specific commands.
 	Commands() []command
 }
 
-// Directories provide lookup and enumeration independently of their location
-// in the filesystem tree.
+// directory is a filesystemObject that contains named children. Lookup and
+// ReadDir must agree: every name ReadDir lists must resolve through Lookup, and
+// nothing else should. A directory with a fixed set of children declares them
+// once and implements both methods via staticLookup (see rootDirectory); a
+// data-driven directory backs both with the relevant service query.
 type directory interface {
 	filesystemObject
+	// Lookup resolves one child by its exact name and returns the object exposed
+	// under it, or an error (such as "no such entry") when there is none. It runs
+	// once per path component while navigating, so it should fetch just the named
+	// child rather than enumerating every child.
 	Lookup(virtualFilesystem, string) (filesystemObject, error)
+	// ReadDir returns every child, in display order, as one filesystemEntry each.
+	// It backs "ls" and path completion.
 	ReadDir(virtualFilesystem) ([]filesystemEntry, error)
 }
 
-// Displayable resources provide their own content independently of whether
-// they can also contain child resources.
+// displayable is a filesystemObject that "show" can render. A directory may also
+// be displayable — a board both lists its topics and shows its description — so
+// the two interfaces are independent.
 type displayable interface {
 	filesystemObject
+	// Display returns the content "show" prints for this object. Reload mutable
+	// data from the service when it may have changed rather than trusting a
+	// snapshot captured when the object was created, so "show" never reports
+	// stale state. An empty string means there is nothing to show.
 	Display(virtualFilesystem) (string, error)
 }
 
-// inheritedCommandProvider lets an object make selected commands available
-// throughout its subtree without changing the commands owned by each child.
+// inheritedCommandProvider is an optional interface for a directory whose
+// commands should stay available throughout its subtree, not only while it is
+// the current location — for example the world "room" commands remain usable
+// inside a room's items/ and doors/ directories.
 type inheritedCommandProvider interface {
+	// InheritedCommands returns the commands propagated to every descendant
+	// location. It does not affect the commands each child owns via Commands.
 	InheritedCommands() []command
 }
 
@@ -150,44 +175,52 @@ type virtualFilesystem struct {
 	root  *pathNode
 }
 
+// staticLookup resolves name against a fixed set of children. A static directory
+// declares its children once, returns them from ReadDir, and resolves names with
+// this, so its listing and its navigation can never fall out of sync.
+func staticLookup(children []filesystemEntry, name string) (filesystemObject, error) {
+	for _, child := range children {
+		if child.name == name {
+			return child.object, nil
+		}
+	}
+	return nil, fmt.Errorf("no such entry: %s", name)
+}
+
 type rootDirectory struct{}
 
 func (rootDirectory) Commands() []command { return nil }
 
-func (rootDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	switch name {
-	case "boards":
-		return boardsDirectory{}, nil
-	case "users":
-		return usersDirectory{}, nil
-	case "world":
-		return worldDirectory{}, nil
-	default:
-		return nil, fmt.Errorf("no such entry: %s", name)
-	}
-}
-
-func (rootDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+func (rootDirectory) children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
 		{name: "world", object: worldDirectory{}},
-	}, nil
+	}
+}
+
+func (d rootDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
+	return staticLookup(d.children(), name)
+}
+
+func (d rootDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+	return d.children(), nil
 }
 
 type worldDirectory struct{}
 
 func (worldDirectory) Commands() []command { return worldCommands() }
 
-func (worldDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	if name != "rooms" {
-		return nil, fmt.Errorf("no such entry: %s", name)
-	}
-	return roomsDirectory{}, nil
+func (worldDirectory) children() []filesystemEntry {
+	return []filesystemEntry{{name: "rooms", object: roomsDirectory{}}}
 }
 
-func (worldDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
-	return []filesystemEntry{{name: "rooms", object: roomsDirectory{}}}, nil
+func (d worldDirectory) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
+	return staticLookup(d.children(), name)
+}
+
+func (d worldDirectory) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+	return d.children(), nil
 }
 
 func (d worldDirectory) Display(fs virtualFilesystem) (string, error) {
@@ -255,22 +288,19 @@ func (roomObject) Commands() []command { return roomCommands() }
 
 func (roomObject) InheritedCommands() []command { return roomCommands() }
 
-func (r roomObject) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
-	switch name {
-	case "items":
-		return itemsDirectory{room: r.room}, nil
-	case "doors":
-		return doorsDirectory{room: r.room}, nil
-	default:
-		return nil, fmt.Errorf("no such entry: %s", name)
-	}
-}
-
-func (r roomObject) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+func (r roomObject) children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "doors", object: doorsDirectory{room: r.room}},
 		{name: "items", object: itemsDirectory{room: r.room}},
-	}, nil
+	}
+}
+
+func (r roomObject) Lookup(_ virtualFilesystem, name string) (filesystemObject, error) {
+	return staticLookup(r.children(), name)
+}
+
+func (r roomObject) ReadDir(_ virtualFilesystem) ([]filesystemEntry, error) {
+	return r.children(), nil
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
