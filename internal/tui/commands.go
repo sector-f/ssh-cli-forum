@@ -350,12 +350,3 @@ func commandUsage(cmd command, prefix string) string {
 	return name
 }
 
-func requiredArguments(cmd command) int {
-	required := 0
-	for _, arg := range cmd.Arguments {
-		if !arg.Optional && !arg.Variadic {
-			required++
-		}
-	}
-	return required
-}
