@@ -201,7 +201,7 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 		if len(precedingArgs) == 0 {
 			var options []completionCandidate
 			for _, subcommand := range cmd.Subcommands {
-				if m.hasPermission(effectivePermission(cmd, subcommand)) {
+				if m.hasCommandCapabilities(cmd, subcommand) {
 					options = append(options, completionCandidate{Value: subcommand.Name})
 				}
 			}
