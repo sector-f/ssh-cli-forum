@@ -623,7 +623,12 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		m.fail(service.ErrPermissionDenied)
 		return false, nil
 	}
-	if len(cmdArgs) < requiredArguments(cmd) {
+	if cmd.Args == nil {
+		m.addOutput("Command is not available.")
+		return false, nil
+	}
+	if err := cmd.Args(cmd, cmdArgs); err != nil {
+		m.addOutput("Error: " + err.Error())
 		m.addOutput("Usage: " + commandUsage(cmd, prefix))
 		return false, nil
 	}
@@ -635,11 +640,6 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 }
 
 func (m *sessionModel) help(args []string) {
-	if len(args) > 2 {
-		m.addOutput("Usage: help [command [subcommand]]")
-		return
-	}
-
 	if len(args) == 0 {
 		contextCommands := m.contextSpecificCommands()
 		globalCommands := withoutShadowedCommands(commandRegistry(), contextCommands)
@@ -770,11 +770,6 @@ func (m *sessionModel) writeCommandHelp(cmd command, prefix string) {
 }
 
 func (m *sessionModel) listLocation(args []string) {
-	if len(args) > 1 {
-		m.addOutput("Usage: ls [path]")
-		return
-	}
-
 	target := m.currentLocation()
 	if len(args) == 1 {
 		resolved, err := m.filesystem().Resolve(m.currentLocation(), args[0])
@@ -838,11 +833,6 @@ func (m *sessionModel) showCurrent() {
 }
 
 func (m *sessionModel) showLocation(args []string) {
-	if len(args) > 1 {
-		m.addOutput("Usage: show [path]")
-		return
-	}
-
 	target := m.currentLocation()
 	if len(args) == 1 {
 		resolved, err := m.filesystem().Resolve(m.currentLocation(), args[0])
@@ -871,10 +861,6 @@ func (m *sessionModel) showLocation(args []string) {
 }
 
 func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
-	if len(args) != 1 {
-		m.addOutput("Usage: cd <path>")
-		return nil
-	}
 	target, err := m.filesystem().Resolve(m.currentLocation(), args[0])
 	if err != nil {
 		m.fail(err)
@@ -1018,10 +1004,6 @@ func (m *sessionModel) deleteOwnTopic(args []string) {
 }
 
 func (m *sessionModel) deleteOwnReply(args []string) {
-	if len(args) != 1 {
-		m.addOutput("Usage: delete-reply <reply-id>")
-		return
-	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
 		m.addOutput("Invalid reply ID.")
