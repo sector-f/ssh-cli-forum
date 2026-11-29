@@ -333,7 +333,7 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 		if !ok {
 			return nil, nil
 		}
-		return completeDirectory("/world/rooms/"+room.Slug+"/"+directoryName)(m, prefix)
+		return completeDirectory("/world/rooms/"+room.slug+"/"+directoryName)(m, prefix)
 	}
 }
 

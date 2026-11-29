@@ -146,9 +146,8 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	root := rootNode()
 	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
 	rooms := &pathNode{name: "rooms", object: roomsDirectory{}, parent: world}
-	roomData := service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop"}
-	room := &pathNode{name: "workshop", object: roomObject{room: roomData}, parent: rooms}
-	items := &pathNode{name: "items", object: itemsDirectory{room: roomData}, parent: room}
+	room := &pathNode{name: "workshop", object: roomObject{id: 1, slug: "workshop"}, parent: rooms}
+	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
 
 	board := boardNode(service.Board{ID: 1, Slug: "general"})
 	topic := topicNode(service.Board{ID: 1, Slug: "general"}, 12)
@@ -470,7 +469,7 @@ func boardsListNode() *pathNode {
 
 func boardNode(board service.Board) *pathNode {
 	boards := boardsListNode()
-	return &pathNode{name: board.Slug, object: boardObject{board: board}, parent: boards}
+	return &pathNode{name: board.Slug, object: boardObject{id: board.ID}, parent: boards}
 }
 
 func topicNode(board service.Board, id int) *pathNode {

@@ -589,7 +589,7 @@ func (m *sessionModel) startNewTopic() {
 		m.addOutput("'new' is only available inside a board.")
 		return
 	}
-	board, err := m.boards.GetBoardByID(m.ctx, currentBoard.board.ID)
+	board, err := m.boards.GetBoardByID(m.ctx, currentBoard.id)
 	if err != nil {
 		m.fail(err)
 		return
@@ -658,7 +658,7 @@ func (m *sessionModel) finishComposition() {
 			m.fail(fmt.Errorf("new is only available inside a board"))
 			break
 		}
-		threadID, err := m.boards.CreateThreadWithBody(m.ctx, m.draftTitle, body, board.board.ID, m.user.ID)
+		threadID, err := m.boards.CreateThreadWithBody(m.ctx, m.draftTitle, body, board.id, m.user.ID)
 		if err != nil {
 			m.fail(err)
 			break

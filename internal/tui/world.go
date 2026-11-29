@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func worldCommands() []command {
@@ -100,13 +99,13 @@ func (m *sessionModel) createWorldRoom(args []string) {
 	m.addOutput(fmt.Sprintf("Created room: /world/rooms/%s", room.Slug))
 }
 
-func (m *sessionModel) currentWorldRoom() (service.WorldRoom, bool) {
+func (m *sessionModel) currentWorldRoom() (roomObject, bool) {
 	for node := m.currentLocation(); node != nil; node = node.Parent() {
 		if room, ok := node.object.(roomObject); ok {
-			return room.room, true
+			return room, true
 		}
 	}
-	return service.WorldRoom{}, false
+	return roomObject{}, false
 }
 
 func (m *sessionModel) lookWorldRoom() {
@@ -115,7 +114,7 @@ func (m *sessionModel) lookWorldRoom() {
 		m.addOutput("You are not in a room.")
 		return
 	}
-	content, err := (roomObject{room: room}).Display(m.filesystem())
+	content, err := room.Display(m.filesystem())
 	if err != nil {
 		m.fail(err)
 		return
@@ -133,7 +132,7 @@ func (m *sessionModel) sayInWorldRoom(args []string) {
 		m.addOutput("The world is unavailable.")
 		return
 	}
-	if err := m.world.Say(m.ctx, room.ID, strings.Join(args, " ")); err != nil {
+	if err := m.world.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 	}
 }
@@ -148,7 +147,7 @@ func (m *sessionModel) goThroughDoor(args []string) tea.Cmd {
 		m.addOutput("The world is unavailable.")
 		return nil
 	}
-	door, err := m.world.GetDoorBySlug(m.ctx, room.ID, args[0])
+	door, err := m.world.GetDoorBySlug(m.ctx, room.id, args[0])
 	if err != nil {
 		m.fail(err)
 		return nil
@@ -177,7 +176,7 @@ func (m *sessionModel) createWorldDoor(args []string) {
 	if len(args) == 3 {
 		returnName = args[2]
 	}
-	if err := m.world.CreateDoor(m.ctx, room.ID, args[0], args[1], returnName); err != nil {
+	if err := m.world.CreateDoor(m.ctx, room.id, args[0], args[1], returnName); err != nil {
 		m.fail(err)
 		return
 	}
@@ -194,7 +193,7 @@ func (m *sessionModel) placeWorldItem(args []string) {
 		m.addOutput("The world is unavailable.")
 		return
 	}
-	if err := m.world.CreateItem(m.ctx, room.ID, args[0], strings.Join(args[1:], " ")); err != nil {
+	if err := m.world.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
 		m.fail(err)
 		return
 	}
@@ -211,7 +210,7 @@ func (m *sessionModel) describeWorldRoom(args []string) {
 		m.addOutput("The world is unavailable.")
 		return
 	}
-	if err := m.world.SetRoomDescription(m.ctx, room.ID, strings.Join(args, " ")); err != nil {
+	if err := m.world.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 		return
 	}
@@ -228,7 +227,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 		m.addOutput("The world is unavailable.")
 		return
 	}
-	item, err := m.world.GetItemBySlug(m.ctx, room.ID, args[0])
+	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[0])
 	if err != nil {
 		m.fail(err)
 		return
@@ -249,7 +248,7 @@ func (m *sessionModel) removeWorldItem(args []string) {
 		m.addOutput("The world is unavailable.")
 		return
 	}
-	if err := m.world.DeleteItem(m.ctx, room.ID, args[0]); err != nil {
+	if err := m.world.DeleteItem(m.ctx, room.id, args[0]); err != nil {
 		m.fail(err)
 		return
 	}
@@ -260,7 +259,7 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	room, ok := m.currentWorldRoom()
 	roomID := 0
 	if ok {
-		roomID = room.ID
+		roomID = room.id
 	}
 	if roomID == m.worldRoomID {
 		return nil
