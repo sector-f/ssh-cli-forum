@@ -690,3 +690,153 @@ func TestTimeoutIsDistinguishable(t *testing.T) {
 		t.Fatalf("plain error = %v", err)
 	}
 }
+
+// TestStringFormatTotalOutputIsBounded: one string.format call is an
+// uninterruptible Go call, so its total output must be refused up front. The
+// sizes here are deliberately small (18 MB); the real attack scales the same
+// shape to gigabytes.
+func TestStringFormatTotalOutputIsBounded(t *testing.T) {
+	s, _, err := newWith(t, `
+		function on_tick()
+			local big = ("x"):rep(60000)
+			local t = {}
+			for i = 1, 300 do t[i] = big end
+			local out = string.format(("%s"):rep(300), unpack(t))
+			big_result = out
+		end
+	`, Options{Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	err = dispatchWithin(t, s)
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		t.Fatal("a 300-conversion format of 60 KB strings was allowed")
+	}
+	if errors.Is(err, ErrMemoryBudget) {
+		t.Fatalf("call was only caught by the allocation watchdog after it ran: %v", err)
+	}
+	if !strings.Contains(err.Error(), "conversions") {
+		t.Errorf("error = %v, want one about the conversion count", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 4<<20 {
+		t.Fatalf("handler allocated %d MB; the format call should have been refused up front", allocated>>20)
+	}
+}
+
+func TestStringFormatLimits(t *testing.T) {
+	says, err := runTick(t, `
+		local big = ("x"):rep(64 * 1024)
+		local over = big .. "x"
+		local lazy = setmetatable({}, {__tostring = function() return "huge" end})
+		local function try(...) local ok, e = pcall(string.format, ...); return (tostring(ok) .. ":" .. tostring(e)):sub(1, 80) end
+		function on_tick()
+			room.say(try(("%d"):rep(32), unpack({1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32})))
+			room.say(try(("%d"):rep(33), unpack({1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33})))
+			room.say(try(("%%"):rep(1000)):sub(1, 5))
+			room.say(try("%s", big):sub(1, 5))
+			room.say(try("%s", over))
+			room.say(try("%s", {}))
+			room.say(try("%s", lazy))
+			room.say(try("%s", room.say))
+			room.say(try("%d|%s|%s|%s", 7, "s", true, nil))
+			room.say(try(over))
+			room.say(try("%s", 1, {}))
+		end
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(says[0], "true:") {
+		t.Errorf("32 conversions = %q", says[0])
+	}
+	if !strings.HasPrefix(says[1], "false:") || !strings.Contains(says[1], "32 conversions") {
+		t.Errorf("33 conversions = %q", says[1])
+	}
+	if says[2] != "true:" {
+		t.Errorf("1000 literal percents = %q", says[2])
+	}
+	if says[3] != "true:" {
+		t.Errorf("64 KB string argument = %q", says[3])
+	}
+	for i, want := range map[int]string{4: "longer than", 5: "must be a string, number or boolean",
+		6: "must be a string, number or boolean", 7: "must be a string, number or boolean",
+		9: "format string longer", 10: "must be a string, number or boolean"} {
+		if !strings.HasPrefix(says[i], "false:") || !strings.Contains(says[i], want) {
+			t.Errorf("says[%d] = %q, want an error containing %q", i, says[i], want)
+		}
+	}
+	if says[8] != "true:7|s|true|nil" {
+		t.Errorf("mixed plain arguments = %q", says[8])
+	}
+}
+
+func TestStringFormatStillFormats(t *testing.T) {
+	says, err := runTick(t, `
+		function on_tick()
+			room.say(string.format("%d", 42))
+			room.say(string.format("%5.2f", 3.14159))
+			room.say(string.format("%s", "hi"))
+			room.say(string.format("%-10s|", "left"))
+			room.say(string.format("%x", 255))
+			room.say(string.format("%q", "q"))
+			room.say(string.format("100%%"))
+			room.say(("%s: %d"):format("a", 3))
+			room.say(string.format("%s", tostring(setmetatable({}, {__tostring = function() return "custom" end}))))
+		end
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"42", " 3.14", "hi", "left      |", "ff", `"q"`, "100%", "a: 3", "custom"}
+	if !reflect.DeepEqual(says, want) {
+		t.Fatalf("says = %q, want %q", says, want)
+	}
+}
+
+// TestBuiltinsWithManyValuesAreBounded audits the other builtins whose single
+// Go call scales with the number of values on the stack: the registry is fixed
+// at 8192 slots, so unpack, string.byte and friends overflow with a Lua error
+// long before they can produce anything large.
+func TestBuiltinsWithManyValuesAreBounded(t *testing.T) {
+	s, rec, err := newWith(t, `
+		local function try(f, ...) local ok = pcall(f, ...); return ok end
+		function on_tick()
+			local t = {}
+			for i = 1, 100000 do t[i] = 65 end
+			local big = ("x"):rep(60000)
+			local ok = {}
+			ok[#ok+1] = try(function() return string.char(unpack(t)) end)
+			ok[#ok+1] = try(function() return select("#", unpack(t)) end)
+			ok[#ok+1] = try(function() return string.byte(big, 1, -1) end)
+			ok[#ok+1] = try(function() return select(2, string.byte(big, 1, -1)) end)
+			ok[#ok+1] = try(function() return table.concat({unpack(t)}) end)
+			ok[#ok+1] = try(function() return unpack(t, 1, 1e9) end)
+			ok[#ok+1] = try(function() return string.format(("%d"):rep(10), unpack(t)) end)
+			for i, v in ipairs(ok) do room.say(i .. "=" .. tostring(v)) end
+		end
+	`, Options{Timeout: 2 * time.Second, MaxEmits: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	err = dispatchWithin(t, s)
+	if len(rec.says) != 7 {
+		t.Fatalf("says = %q", rec.says)
+	}
+	for _, say := range rec.says {
+		if !strings.HasSuffix(say, "=false") {
+			t.Errorf("%s: call with a huge number of values succeeded", say)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32<<20 {
+		t.Fatalf("handler allocated %d MB", allocated>>20)
+	}
+}

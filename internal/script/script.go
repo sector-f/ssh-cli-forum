@@ -27,7 +27,8 @@ const (
 	// MaxKeyLength bounds the length of a key passed to self:get/self:set.
 	MaxKeyLength = 64
 	// maxStringRep bounds the result of string.rep, string.replace and
-	// table.concat, which would otherwise let a script allocate gigabytes inside
+	// table.concat, and each string argument (and the format itself) of
+	// string.format, which would otherwise let a script allocate gigabytes inside
 	// a single Go call that the timeout cannot interrupt.
 	maxStringRep = 64 * 1024
 	// maxJSONDepth bounds nesting of tables converted to JSON.
@@ -161,6 +162,12 @@ func New(src string, opts Options, store Store, emit Emitter) (*Script, error) {
 // be made exponential inside a single Go call that the handler timeout cannot
 // interrupt; string.dump; the base functions that load code or print.
 // string.find is replaced by a literal search and string.replace is added.
+//
+// string.rep, string.format and table.concat are wrapped so their output size is
+// checked before the (uninterruptible) Go call runs; string.format additionally
+// accepts only string, number, boolean and nil arguments. The builtins that
+// spread over many values (unpack, string.byte, string.char, select) are
+// bounded by the Lua registry, which is fixed at 8192 slots.
 var (
 	allowedGlobals = []string{
 		"_GOPHER_LUA_VERSION", "_VERSION", "assert", "error", "getfenv", "getmetatable", "ipairs",
@@ -253,17 +260,35 @@ func boundStringRep(L *lua.LState) {
 	}
 }
 
-// maxFormatWidth bounds the width and precision of a string.format conversion.
-// Go's fmt would otherwise happily pad a value to gigabytes in a single call.
-const maxFormatWidth = 99
+// Limits on one string.format call. Together they bound its output to about
+// maxFormatConversions * maxStringRep (2 MB) plus the format string itself:
+// string.format is a single Go call that neither the timeout nor the allocation
+// watchdog can interrupt, so its worst case must be small before it starts.
+const (
+	// maxFormatWidth bounds the width and precision of one conversion. Go's fmt
+	// would otherwise happily pad a value to gigabytes.
+	maxFormatWidth = 99
+	// maxFormatConversions bounds the number of conversions (other than %%).
+	maxFormatConversions = 32
+)
 
 func boundFormat(L *lua.LState) {
 	f := L.CheckString(1)
+	if len(f) > maxStringRep {
+		L.RaiseError("string.format: format string longer than %d bytes", maxStringRep)
+	}
+	conversions := 0
 	for i := 0; i < len(f); i++ {
 		if f[i] != '%' {
 			continue
 		}
 		i++
+		if i < len(f) && f[i] == '%' {
+			continue // a literal percent sign, not a conversion
+		}
+		if conversions++; conversions > maxFormatConversions {
+			L.RaiseError("string.format: more than %d conversions in a format", maxFormatConversions)
+		}
 		run, digits := 0, false
 		for ; i < len(f); i++ {
 			c := f[i]
@@ -282,9 +307,22 @@ func boundFormat(L *lua.LState) {
 				L.RaiseError("string.format: '%c' is not supported in a format", c)
 			}
 			digits = false
-			if c == '%' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
 				break // end of this conversion
 			}
+		}
+	}
+	// Only plain values may be formatted. A table would be rendered by Go from
+	// inside this call, and a string argument sets the size of the output.
+	for i, top := 2, L.GetTop(); i <= top; i++ {
+		switch v := L.Get(i).(type) {
+		case lua.LString:
+			if len(v) > maxStringRep {
+				L.RaiseError("string.format: argument %d is longer than %d bytes", i, maxStringRep)
+			}
+		case lua.LNumber, lua.LBool, *lua.LNilType:
+		default:
+			L.RaiseError("string.format: argument %d must be a string, number or boolean", i)
 		}
 	}
 }
