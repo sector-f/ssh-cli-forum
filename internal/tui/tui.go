@@ -33,6 +33,7 @@ type sessionModel struct {
 	users   service.UserSession
 	boards  service.BoardService
 	chat    service.ChatService
+	world   service.WorldAccess
 	user    service.User
 
 	location       *pathNode
@@ -56,14 +57,29 @@ type sessionModel struct {
 	chatEvents     <-chan service.ChatMessage
 	chatCancel     func()
 	chatGeneration uint64
-	chatStatus     string
-	windowWidth    int
+	chatStatus      string
+	worldRoomID     int
+	worldEvents     <-chan service.WorldMessage
+	worldCancel     func()
+	worldGeneration uint64
+	windowWidth     int
 	windowHeight   int
 }
 
 var _ tea.Model = (*sessionModel)(nil)
 
 func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, chatServices ...service.ChatService) (*tea.Program, error) {
+	return NewProgramWithWorld(sess, userService, boardService, firstChatService(chatServices), nil)
+}
+
+func firstChatService(chatServices []service.ChatService) service.ChatService {
+	if len(chatServices) == 0 {
+		return nil
+	}
+	return chatServices[0]
+}
+
+func NewProgramWithWorld(sess ssh.Session, userService service.UserService, boardService service.BoardService, chatService service.ChatService, worldService *service.WorldService) (*tea.Program, error) {
 	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
@@ -84,17 +100,17 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	chatViewport := viewport.New(80, 20)
 	chatViewport.MouseWheelEnabled = true
 
-	var chatService service.ChatService
-	if len(chatServices) > 0 {
-		chatService = chatServices[0]
-	}
 	appSession := service.NewSession(user.ID, userService, boardService, chatService)
 	if chatService != nil {
 		chatService = appSession
 	}
+	var worldAccess service.WorldAccess
+	if worldService != nil {
+		worldAccess = worldService.NewSession(user.ID)
+	}
 	filesystemRoot := &pathNode{object: rootDirectory{}}
 	m := &sessionModel{
-		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, chat: chatService, user: user,
+		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, chat: chatService, world: worldAccess, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input, chatInput: chatInput, chatViewport: chatViewport,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
@@ -111,8 +127,12 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 }
 
 func Handler(userService service.UserService, boardService service.BoardService, chatServices ...service.ChatService) bubbletea.ProgramHandler {
+	return HandlerWithWorld(userService, boardService, firstChatService(chatServices), nil)
+}
+
+func HandlerWithWorld(userService service.UserService, boardService service.BoardService, chatService service.ChatService, worldService *service.WorldService) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, userService, boardService, chatServices...)
+		program, err := NewProgramWithWorld(sess, userService, boardService, chatService, worldService)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil
@@ -134,6 +154,19 @@ type chatHistoryMsg struct {
 	messages   []service.ChatMessage
 	trigger    service.ChatMessage
 	err        error
+}
+
+type worldEventMsg struct {
+	generation uint64
+	message    service.WorldMessage
+	ok         bool
+}
+
+func waitForWorldMessage(generation uint64, events <-chan service.WorldMessage) tea.Cmd {
+	return func() tea.Msg {
+		message, ok := <-events
+		return worldEventMsg{generation: generation, message: message, ok: ok}
+	}
 }
 
 func waitForChatMessage(generation uint64, events <-chan service.ChatMessage) tea.Cmd {
@@ -187,6 +220,18 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshChatViewport(wasAtBottom)
 		return m, nil
 
+	case worldEventMsg:
+		if msg.generation != m.worldGeneration {
+			return m, nil
+		}
+		if !msg.ok {
+			m.worldEvents = nil
+			m.worldCancel = nil
+			return m, nil
+		}
+		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
+		return m, waitForWorldMessage(m.worldGeneration, m.worldEvents)
+
 	case tea.MouseMsg:
 		if m.chatActive {
 			var cmd tea.Cmd
@@ -203,6 +248,10 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.compose != composeNone {
 				m.cancelComposition()
 				return m, nil
+			}
+			if m.worldCancel != nil {
+				m.worldCancel()
+				m.worldCancel = nil
 			}
 			return m, tea.Quit
 		case "up":
@@ -779,17 +828,18 @@ func (m *sessionModel) showLocation(args []string) {
 	m.addOutput(content)
 }
 
-func (m *sessionModel) changeDirectory(args []string) {
+func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
 	if len(args) != 1 {
 		m.addOutput("Usage: cd <path>")
-		return
+		return nil
 	}
 	target, err := m.filesystem().Resolve(m.currentLocation(), args[0])
 	if err != nil {
 		m.fail(err)
-		return
+		return nil
 	}
 	m.location = target
+	return m.syncWorldPresence()
 }
 
 func (m *sessionModel) startNewTopic() {

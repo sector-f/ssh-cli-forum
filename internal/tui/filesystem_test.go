@@ -172,6 +172,51 @@ func TestFilesystemDoesNotExposeRecentAsAnAlternateTopicPath(t *testing.T) {
 	}
 }
 
+func TestRoomDisplayRefreshesCachedRoomDescription(t *testing.T) {
+	world := &testWorldAccess{room: service.WorldRoom{
+		ID: 1, Slug: "workshop", Name: "Workshop",
+		Description: "The updated description.", Owner: "alice",
+	}}
+	model := &sessionModel{ctx: context.Background(), world: world}
+	fs := virtualFilesystem{model: model}
+	stale := roomObject{room: service.WorldRoom{
+		ID: 1, Slug: "workshop", Name: "Workshop",
+		Description: "The old description.", Owner: "alice",
+	}}
+
+	content, err := stale.Display(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(content, "The updated description.") {
+		t.Fatalf("room display did not refresh the description: %s", content)
+	}
+	if strings.Contains(content, "The old description.") {
+		t.Fatalf("room display retained stale description: %s", content)
+	}
+}
+
+type testWorldAccess struct {
+	service.WorldAccess
+	room service.WorldRoom
+}
+
+func (w *testWorldAccess) GetRoomBySlug(context.Context, string) (service.WorldRoom, error) {
+	return w.room, nil
+}
+
+func (w *testWorldAccess) ListItems(context.Context, int) ([]service.WorldItem, error) {
+	return nil, nil
+}
+
+func (w *testWorldAccess) ListDoors(context.Context, int) ([]service.WorldDoor, error) {
+	return nil, nil
+}
+
+func (w *testWorldAccess) Occupants(context.Context, int) ([]service.WorldOccupant, error) {
+	return nil, nil
+}
+
 type testDirectoryObject struct {
 	children map[string]filesystemObject
 }

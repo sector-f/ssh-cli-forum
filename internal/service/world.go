@@ -1,0 +1,503 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+)
+
+var (
+	ErrRoomNotFound            = errors.New("room not found")
+	ErrRoomExists              = errors.New("a room with that name already exists")
+	ErrRoomNameInvalid         = errors.New("room name is invalid")
+	ErrRoomDescriptionTooLong  = errors.New("room description is too long")
+	ErrDoorNotFound            = errors.New("door not found")
+	ErrDoorExists              = errors.New("a door with that name already exists")
+	ErrDoorNameInvalid         = errors.New("door name is invalid")
+	ErrDoorTargetInvalid       = errors.New("a door must lead to a different room")
+	ErrItemNotFound            = errors.New("item not found")
+	ErrItemExists              = errors.New("an item with that name already exists")
+	ErrItemNameInvalid         = errors.New("item name is invalid")
+	ErrItemDescriptionEmpty    = errors.New("item description cannot be empty")
+	ErrItemDescriptionTooLong  = errors.New("item description is too long")
+	ErrRoomMessageEmpty        = errors.New("message cannot be empty")
+	ErrRoomMessageTooLong      = errors.New("message is too long")
+	ErrRoomMessageInvalid      = errors.New("message must be a single line")
+)
+
+const (
+	WorldNameMaxLength        = 80
+	WorldDescriptionMaxLength = 2000
+	WorldMessageMaxLength     = 1000
+	worldEventBuffer          = 128
+)
+
+var nextWorldSessionID atomic.Uint64
+
+type WorldRoom struct {
+	ID          int
+	Slug        string
+	Name        string
+	Description string
+	OwnerID     int
+	Owner       string
+	CreatedAt   time.Time
+}
+
+type WorldDoor struct {
+	ID             int
+	RoomID         int
+	TargetRoomID   int
+	Slug           string
+	Name           string
+	TargetRoomSlug string
+	TargetRoomName string
+}
+
+type WorldItem struct {
+	ID          int
+	RoomID      int
+	Slug        string
+	Name        string
+	Description string
+	CreatorID   int
+	Creator     string
+	CreatedAt   time.Time
+}
+
+type WorldStore interface {
+	CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error
+	ListWorldRooms(ctx context.Context) ([]WorldRoom, error)
+	GetWorldRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
+	GetWorldRoomByID(ctx context.Context, id int) (WorldRoom, error)
+	UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error
+	CreateWorldDoorPair(ctx context.Context, roomID, targetRoomID int, name, slug, returnName, returnSlug string, createdBy int) error
+	ListWorldDoors(ctx context.Context, roomID int) ([]WorldDoor, error)
+	GetWorldDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error)
+	CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error
+	ListWorldItems(ctx context.Context, roomID int) ([]WorldItem, error)
+	GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
+	DeleteWorldItem(ctx context.Context, roomID int, slug string) error
+}
+
+// WorldAccess is the authenticated interface used by a terminal session.
+type WorldAccess interface {
+	ListRooms(ctx context.Context) ([]WorldRoom, error)
+	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
+	CreateRoom(ctx context.Context, name, description string) (WorldRoom, error)
+	SetRoomDescription(ctx context.Context, roomID int, description string) error
+	CreateDoor(ctx context.Context, roomID int, name, targetSlug, returnName string) error
+	ListDoors(ctx context.Context, roomID int) ([]WorldDoor, error)
+	GetDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error)
+	CreateItem(ctx context.Context, roomID int, name, description string) error
+	ListItems(ctx context.Context, roomID int) ([]WorldItem, error)
+	GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
+	DeleteItem(ctx context.Context, roomID int, slug string) error
+	JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error)
+	Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error)
+	Say(ctx context.Context, roomID int, body string) error
+}
+
+// WorldService composes persistent world storage with live, process-local presence.
+type WorldService struct {
+	store WorldStore
+	users UserService
+	hub   *WorldHub
+}
+
+func NewWorldService(store WorldStore, users UserService) *WorldService {
+	return &WorldService{store: store, users: users, hub: NewWorldHub()}
+}
+
+func (s *WorldService) NewSession(actorID int) *WorldSession {
+	return &WorldSession{
+		store: s.store, users: s.users, hub: s.hub,
+		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
+	}
+}
+
+type WorldSession struct {
+	store     WorldStore
+	users     UserService
+	hub       *WorldHub
+	actorID   int
+	sessionID uint64
+}
+
+func (s *WorldSession) actor(ctx context.Context) (User, error) {
+	if s == nil || s.users == nil || s.store == nil || s.hub == nil || s.actorID <= 0 {
+		return User{}, ErrPermissionDenied
+	}
+	user, err := s.users.GetUserByID(ctx, s.actorID)
+	if err != nil {
+		return User{}, fmt.Errorf("load acting user: %w", err)
+	}
+	if user.Status != StatusActive {
+		return User{}, ErrUserSuspended
+	}
+	return user, nil
+}
+
+func (s *WorldSession) ListRooms(ctx context.Context) ([]WorldRoom, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	return s.store.ListWorldRooms(ctx)
+}
+
+func (s *WorldSession) GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return WorldRoom{}, err
+	}
+	return s.store.GetWorldRoomBySlug(ctx, Slugify(slug))
+}
+
+func (s *WorldSession) CreateRoom(ctx context.Context, name, description string) (WorldRoom, error) {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return WorldRoom{}, err
+	}
+	name = strings.TrimSpace(name)
+	description = strings.TrimSpace(description)
+	slug := Slugify(name)
+	if name == "" || slug == "" || len([]rune(name)) > WorldNameMaxLength {
+		return WorldRoom{}, ErrRoomNameInvalid
+	}
+	if len([]rune(description)) > WorldDescriptionMaxLength {
+		return WorldRoom{}, ErrRoomDescriptionTooLong
+	}
+	if err := s.store.CreateWorldRoom(ctx, slug, name, description, user.ID); err != nil {
+		return WorldRoom{}, err
+	}
+	return s.store.GetWorldRoomBySlug(ctx, slug)
+}
+
+func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, description string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if room.OwnerID != user.ID && user.Role != RoleAdmin {
+		return ErrPermissionDenied
+	}
+	description = strings.TrimSpace(description)
+	if len([]rune(description)) > WorldDescriptionMaxLength {
+		return ErrRoomDescriptionTooLong
+	}
+	return s.store.UpdateWorldRoomDescription(ctx, roomID, description)
+}
+
+func (s *WorldSession) roomByID(ctx context.Context, roomID int) (WorldRoom, error) {
+	return s.store.GetWorldRoomByID(ctx, roomID)
+}
+
+func (s *WorldSession) CreateDoor(ctx context.Context, roomID int, name, targetSlug, returnName string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if room.OwnerID != user.ID && user.Role != RoleAdmin {
+		return ErrPermissionDenied
+	}
+	target, err := s.store.GetWorldRoomBySlug(ctx, Slugify(targetSlug))
+	if err != nil {
+		return err
+	}
+	if room.ID == target.ID {
+		return ErrDoorTargetInvalid
+	}
+
+	name = strings.TrimSpace(name)
+	if strings.TrimSpace(returnName) == "" {
+		returnName = room.Name
+	}
+	returnName = strings.TrimSpace(returnName)
+	slug, reverseSlug := Slugify(name), Slugify(returnName)
+	if name == "" || returnName == "" || slug == "" || reverseSlug == "" ||
+		len([]rune(name)) > WorldNameMaxLength || len([]rune(returnName)) > WorldNameMaxLength {
+		return ErrDoorNameInvalid
+	}
+	return s.store.CreateWorldDoorPair(ctx, room.ID, target.ID, name, slug, returnName, reverseSlug, user.ID)
+}
+
+func (s *WorldSession) ListDoors(ctx context.Context, roomID int) ([]WorldDoor, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return nil, err
+	}
+	return s.store.ListWorldDoors(ctx, roomID)
+}
+
+func (s *WorldSession) GetDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return WorldDoor{}, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return WorldDoor{}, err
+	}
+	return s.store.GetWorldDoorBySlug(ctx, roomID, Slugify(slug))
+}
+
+func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, description string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return err
+	}
+	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
+	slug := Slugify(name)
+	if name == "" || slug == "" || len([]rune(name)) > WorldNameMaxLength {
+		return ErrItemNameInvalid
+	}
+	if description == "" {
+		return ErrItemDescriptionEmpty
+	}
+	if len([]rune(description)) > WorldDescriptionMaxLength {
+		return ErrItemDescriptionTooLong
+	}
+	return s.store.CreateWorldItem(ctx, roomID, user.ID, name, slug, description)
+}
+
+func (s *WorldSession) ListItems(ctx context.Context, roomID int) ([]WorldItem, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return nil, err
+	}
+	return s.store.ListWorldItems(ctx, roomID)
+}
+
+func (s *WorldSession) GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return WorldItem{}, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return WorldItem{}, err
+	}
+	return s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+}
+
+func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	if err != nil {
+		return err
+	}
+	if item.CreatorID != user.ID && room.OwnerID != user.ID && user.Role != RoleAdmin {
+		return ErrPermissionDenied
+	}
+	return s.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
+}
+
+func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error) {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return WorldSubscription{}, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return WorldSubscription{}, err
+	}
+	return s.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
+}
+
+func (s *WorldSession) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return nil, err
+	}
+	return s.hub.Occupants(roomID), nil
+}
+
+func (s *WorldSession) Say(ctx context.Context, roomID int, body string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.hub.HasSession(roomID, s.sessionID) {
+		return ErrPermissionDenied
+	}
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ErrRoomMessageEmpty
+	}
+	if len([]rune(body)) > WorldMessageMaxLength {
+		return ErrRoomMessageTooLong
+	}
+	for _, r := range body {
+		if unicode.IsControl(r) {
+			return ErrRoomMessageInvalid
+		}
+	}
+	s.hub.Publish(WorldMessage{RoomID: roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
+	return nil
+}
+
+type WorldOccupant struct {
+	UserID   int
+	Username string
+}
+
+type WorldMessage struct {
+	RoomID    int
+	UserID    int
+	Username  string
+	Body      string
+	Timestamp time.Time
+}
+
+type WorldSubscription struct {
+	Occupants []WorldOccupant
+	Events    <-chan WorldMessage
+	Cancel    func()
+}
+
+type worldSubscriber struct {
+	sessionID uint64
+	user      WorldOccupant
+	events    chan WorldMessage
+}
+
+// WorldHub maintains live room occupancy. Room state itself remains in storage.
+type WorldHub struct {
+	mu     sync.RWMutex
+	nextID uint64
+	rooms  map[int]map[uint64]worldSubscriber
+}
+
+func NewWorldHub() *WorldHub {
+	return &WorldHub{rooms: make(map[int]map[uint64]worldSubscriber)}
+}
+
+func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userID int, username string) WorldSubscription {
+	events := make(chan WorldMessage, worldEventBuffer)
+	h.mu.Lock()
+	h.nextID++
+	subID := h.nextID
+	if h.rooms[roomID] == nil {
+		h.rooms[roomID] = make(map[uint64]worldSubscriber)
+	}
+	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events}
+	occupants := h.occupantsLocked(roomID)
+	h.mu.Unlock()
+
+	done := make(chan struct{})
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			h.mu.Lock()
+			if subscribers := h.rooms[roomID]; subscribers != nil {
+				if subscriber, ok := subscribers[subID]; ok {
+					delete(subscribers, subID)
+					close(subscriber.events)
+				}
+				if len(subscribers) == 0 {
+					delete(h.rooms, roomID)
+				}
+			}
+			h.mu.Unlock()
+			close(done)
+		})
+	}
+	if ctx != nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+				cancel()
+			case <-done:
+			}
+		}()
+	}
+	return WorldSubscription{Occupants: occupants, Events: events, Cancel: cancel}
+}
+
+func (h *WorldHub) occupantsLocked(roomID int) []WorldOccupant {
+	byUser := make(map[int]WorldOccupant)
+	for _, subscriber := range h.rooms[roomID] {
+		byUser[subscriber.user.UserID] = subscriber.user
+	}
+	occupants := make([]WorldOccupant, 0, len(byUser))
+	for _, occupant := range byUser {
+		occupants = append(occupants, occupant)
+	}
+	sort.Slice(occupants, func(i, j int) bool {
+		return strings.ToLower(occupants[i].Username) < strings.ToLower(occupants[j].Username)
+	})
+	return occupants
+}
+
+func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.occupantsLocked(roomID)
+}
+
+func (h *WorldHub) HasUser(roomID, userID int) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, subscriber := range h.rooms[roomID] {
+		if subscriber.user.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, subscriber := range h.rooms[roomID] {
+		if subscriber.sessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *WorldHub) Publish(message WorldMessage) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, subscriber := range h.rooms[message.RoomID] {
+		select {
+		case subscriber.events <- message:
+		default:
+			select {
+			case <-subscriber.events:
+			default:
+			}
+			select {
+			case subscriber.events <- message:
+			default:
+			}
+		}
+	}
+}
+
+var _ WorldAccess = (*WorldSession)(nil)

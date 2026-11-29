@@ -24,6 +24,9 @@ const (
 	completionUsernames
 	completionInviteCodes
 	completionTopicIDs
+	completionRoomSlugs
+	completionDoorSlugs
+	completionItemSlugs
 )
 
 type commandArgument struct {
@@ -70,7 +73,7 @@ func commandCallNoArgs(fn func(*sessionModel)) commandHandler {
 	}
 }
 
-var commandGroupOrder = []string{"General", "Navigation", "Posting", "Board", "Topic", "Administration"}
+var commandGroupOrder = []string{"General", "Navigation", "Posting", "Board", "Topic", "World", "Administration"}
 
 func commandRegistry() []command {
 	return []command{
@@ -92,7 +95,7 @@ func commandRegistry() []command {
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
 			Arguments: []commandArgument{{Name: "path", Description: "Destination; use .. for the parent location.", Completion: completionLocations}},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.changeDirectory(args) }),
+			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
@@ -233,12 +236,20 @@ func commandPermissionName(permission commandPermission) string {
 
 func (m *sessionModel) contextCommands() []command {
 	commands := commandRegistry()
-	local := m.currentLocation().object.Commands()
+	var ancestors []*pathNode
+	for node := m.currentLocation().Parent(); node != nil; node = node.Parent() {
+		ancestors = append(ancestors, node)
+	}
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		if provider, ok := ancestors[i].object.(inheritedCommandProvider); ok {
+			commands = mergeScopedCommands(commands, provider.InheritedCommands())
+		}
+	}
+	return mergeScopedCommands(commands, m.currentLocation().object.Commands())
+}
 
-	// Location-local commands shadow same-named global commands. The topic
-	// form of delete-topic defaults to the current topic; the global form
-	// requires an explicit topic ID.
-	for _, scoped := range local {
+func mergeScopedCommands(commands, scopedCommands []command) []command {
+	for _, scoped := range scopedCommands {
 		replaced := false
 		for i := range commands {
 			if strings.EqualFold(commands[i].Name, scoped.Name) {
