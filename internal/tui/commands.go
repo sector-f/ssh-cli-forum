@@ -8,13 +8,6 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-type commandPermission uint8
-
-const (
-	permissionMember commandPermission = iota
-	permissionAdmin
-)
-
 type commandArgument struct {
 	Name        string
 	Description string
@@ -31,8 +24,8 @@ type command struct {
 	Aliases     []string
 	Description string
 	Group       string
-	Permission  commandPermission
-	Arguments   []commandArgument
+	Capabilities []service.Capability
+	Arguments    []commandArgument
 	Args        commandArgsValidator
 	Subcommands []command
 	Handler     commandHandler
@@ -123,7 +116,7 @@ func commandRegistry() []command {
 			Handler: commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
-			Name: "board", Group: "Administration", Permission: permissionAdmin,
+			Name: "board", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage forum boards.",
 			Subcommands: []command{
 				{Name: "list", Description: "List boards.", Args: NoArgs(), Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
@@ -132,7 +125,7 @@ func commandRegistry() []command {
 			},
 		},
 		{
-			Name: "invite", Group: "Administration", Permission: permissionAdmin,
+			Name: "invite", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage member invitations.",
 			Subcommands: []command{
 				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Args: MaximumNArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
@@ -141,13 +134,13 @@ func commandRegistry() []command {
 			},
 		},
 		{
-			Name: "users", Group: "Administration", Permission: permissionAdmin,
+			Name: "users", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "List registered members.",
 			Args: NoArgs(),
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
 		},
 		{
-			Name: "user", Group: "Administration", Permission: permissionAdmin,
+			Name: "user", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage member account status.",
 			Subcommands: []command{
 				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{{Name: "username", Description: "Member to suspend.", Completer: completeDirectory("/users")}}, Args: ExactArgs(1), Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
@@ -208,37 +201,64 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 	return command{}, false
 }
 
-func (m *sessionModel) hasPermission(permission commandPermission) bool {
-	// Keep command visibility and help in sync with administrative changes
-	// made while this SSH session is connected. Authorization itself is
-	// independently enforced by service.Session on every mutation.
+func (m *sessionModel) hasCommandCapabilities(commands ...command) bool {
+	// Refresh authorization state so role changes and account suspension take
+	// effect during an existing SSH session. A failed refresh revokes access.
 	if m.users != nil {
-		if current, err := m.users.GetUserByID(m.ctx, m.user.ID); err == nil {
-			m.user = current
+		current, err := m.users.GetUserByID(m.ctx, m.user.ID)
+		if err != nil {
+			m.user = service.User{}
+			return false
+		}
+		m.user = current
+		if err := service.ValidateAccountAccess(current.Role, current.Status); err != nil {
+			return false
 		}
 	}
-	switch permission {
-	case permissionAdmin:
-		return m.isAdmin()
-	default:
-		return true
+
+	// Every command requires a recognized member account. Admins inherit the
+	// member capability; unknown roles do not receive a default permission.
+	if !m.user.HasCapability(service.CapabilityMember) {
+		return false
 	}
+	for _, cmd := range commands {
+		for _, capability := range cmd.Capabilities {
+			if !m.user.HasCapability(capability) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
-func effectivePermission(parent, child command) commandPermission {
-	if child.Permission > parent.Permission {
-		return child.Permission
+func combineCommandCapabilities(commands ...command) []service.Capability {
+	var capabilities []service.Capability
+	seen := make(map[service.Capability]struct{})
+	for _, cmd := range commands {
+		for _, capability := range cmd.Capabilities {
+			if _, ok := seen[capability]; ok {
+				continue
+			}
+			seen[capability] = struct{}{}
+			capabilities = append(capabilities, capability)
+		}
 	}
-	return parent.Permission
+	return capabilities
 }
 
-func commandPermissionName(permission commandPermission) string {
-	switch permission {
-	case permissionAdmin:
-		return "administrator"
-	default:
-		return "member"
+func commandCapabilityNames(capabilities []service.Capability) []string {
+	names := make([]string, 0, len(capabilities))
+	for _, capability := range capabilities {
+		switch capability {
+		case service.CapabilityMember:
+			names = append(names, "member")
+		case service.CapabilityAdmin:
+			names = append(names, "administrator")
+		default:
+			names = append(names, string(capability))
+		}
 	}
+	return names
 }
 
 // contextSpecificCommands returns commands supplied by the current location
@@ -282,7 +302,7 @@ func (m *sessionModel) availableCommands() []command {
 	commands := m.contextCommands()
 	visible := make([]command, 0, len(commands))
 	for _, candidate := range commands {
-		if m.hasPermission(candidate.Permission) {
+		if m.hasCommandCapabilities(candidate) {
 			visible = append(visible, candidate)
 		}
 	}
