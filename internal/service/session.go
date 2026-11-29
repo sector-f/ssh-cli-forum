@@ -37,8 +37,8 @@ func (s *Session) actor(ctx context.Context) (User, error) {
 	if err != nil {
 		return User{}, fmt.Errorf("load acting user: %w", err)
 	}
-	if user.Status == StatusSuspended {
-		return User{}, ErrUserSuspended
+	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
+		return User{}, err
 	}
 	return user, nil
 }
@@ -48,7 +48,7 @@ func (s *Session) requireAdmin(ctx context.Context) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	if user.Role != RoleAdmin {
+	if !user.HasCapability(CapabilityAdmin) {
 		return User{}, ErrPermissionDenied
 	}
 	return user, nil

@@ -92,26 +92,46 @@ func scanUser(row *sql.Row) (service.User, error) {
 	return u, nil
 }
 
-func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey []byte) (bool, error) {
+// AuthenticateUser verifies the supplied public key and returns the persisted account.
+// Whether the account may establish a session is an application-layer decision.
+func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey []byte) (service.User, bool, error) {
 	if len(givenKey) == 0 {
-		return false, nil
+		return service.User{}, false, nil
 	}
 	var keyBytes []byte
-	var status string
-	err := s.db.QueryRowContext(ctx, "SELECT pubkey, status FROM users WHERE username = ? COLLATE NOCASE", username).Scan(&keyBytes, &status)
+	var user service.User
+	var created, last sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT pubkey, id, username, display_name, role, status, created_at, last_seen_at
+		FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(
+		&keyBytes, &user.ID, &user.Username, &user.DisplayName, &user.Role, &user.Status, &created, &last,
+	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return service.User{}, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("load account for authentication: %w", err)
+		return service.User{}, false, fmt.Errorf("load account for authentication: %w", err)
 	}
-	if status == service.StatusSuspended || !bytes.Equal(keyBytes, givenKey) {
-		return false, nil
+	if !bytes.Equal(keyBytes, givenKey) {
+		return service.User{}, false, nil
 	}
-	if _, err := s.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE username = ? COLLATE NOCASE", nowText(), username); err != nil {
-		return false, fmt.Errorf("update last-seen timestamp: %w", err)
+	user.CreatedAt, user.LastSeenAt = parseTime(created.String), parseTime(last.String)
+	return user, true, nil
+}
+
+// UpdateLastSeen records activity after the application has accepted the account.
+func (s *Store) UpdateLastSeen(ctx context.Context, userID int) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE id = ?", nowText(), userID)
+	if err != nil {
+		return fmt.Errorf("update last-seen timestamp: %w", err)
 	}
-	return true, nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check updated account activity: %w", err)
+	}
+	if n == 0 {
+		return service.ErrUserNotFound
+	}
+	return nil
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]service.User, error) {

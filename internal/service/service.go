@@ -29,6 +29,7 @@ var (
 	ErrAdminExists        = errors.New("an administrator account already exists")
 	ErrLastAdmin          = errors.New("cannot remove the last administrator")
 	ErrInvalidStatus      = errors.New("status must be active or suspended")
+	ErrInvalidRole        = errors.New("role must be member or admin")
 	ErrInvalidBoardSlug   = errors.New("invalid board slug")
 	ErrEmptyBoardName     = errors.New("board name cannot be empty")
 	ErrInvalidBoardStatus = errors.New("board status must be active, read_only, or archived")
@@ -48,12 +49,19 @@ type AccountStore interface {
 	SetUserStatus(ctx context.Context, username, status string) error
 }
 
+// UserAuthenticator verifies stored credentials and records successful logins.
+// Account-access policy is applied by the caller using the returned account.
+type UserAuthenticator interface {
+	AuthenticateUser(ctx context.Context, username string, givenKey []byte) (User, bool, error)
+	UpdateLastSeen(ctx context.Context, userID int) error
+}
+
 type UserService interface {
 	AccountStore
 	ListInvites(ctx context.Context) ([]Invite, error)
 	RevokeInvite(ctx context.Context, code string) error
 	GetUserByID(ctx context.Context, id int) (User, error)
-	AuthenticateUser(ctx context.Context, username string, givenKey []byte) (bool, error)
+	UserAuthenticator
 }
 type BoardAdminStore interface {
 	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error

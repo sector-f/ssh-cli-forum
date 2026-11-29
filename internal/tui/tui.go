@@ -83,8 +83,8 @@ func NewProgramWithWorld(sess ssh.Session, userService service.UserService, boar
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
 	}
-	if user.Status == service.StatusSuspended {
-		return nil, service.ErrUserSuspended
+	if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
+		return nil, err
 	}
 	input := textinput.New()
 	input.Prompt = user.Username + "@community:/> "
@@ -597,10 +597,10 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 
 	cmdArgs := args[1:]
 	prefix := ""
-	requiredPermission := cmd.Permission
+	requiredCommands := []command{cmd}
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
-			if !m.hasPermission(requiredPermission) {
+			if !m.hasCommandCapabilities(cmd) {
 				m.fail(service.ErrPermissionDenied)
 				return false, nil
 			}
@@ -613,13 +613,13 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 			m.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
 			return false, nil
 		}
-		requiredPermission = effectivePermission(cmd, subcommand)
+		requiredCommands = append(requiredCommands, subcommand)
 		prefix = cmd.Name
 		cmd = subcommand
 		cmdArgs = cmdArgs[1:]
 	}
 
-	if !m.hasPermission(requiredPermission) {
+	if !m.hasCommandCapabilities(requiredCommands...) {
 		m.fail(service.ErrPermissionDenied)
 		return false, nil
 	}
@@ -661,11 +661,11 @@ func (m *sessionModel) help(args []string) {
 			m.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
 			return
 		}
-		if !m.hasPermission(effectivePermission(cmd, subcommand)) {
+		if !m.hasCommandCapabilities(cmd, subcommand) {
 			m.fail(service.ErrPermissionDenied)
 			return
 		}
-		subcommand.Permission = effectivePermission(cmd, subcommand)
+		subcommand.Capabilities = combineCommandCapabilities(cmd, subcommand)
 		m.writeCommandHelp(subcommand, cmd.Name)
 		return
 	}
@@ -673,12 +673,12 @@ func (m *sessionModel) help(args []string) {
 	if len(cmd.Subcommands) > 0 {
 		m.addOutput(cmd.Name + " — " + cmd.Description)
 		m.addOutput("Usage: " + cmd.Name + " <subcommand>")
-		if cmd.Permission != permissionMember {
-			m.addOutput("Permission: " + commandPermissionName(cmd.Permission))
+		if len(cmd.Capabilities) > 0 {
+			m.addOutput("Permission: " + strings.Join(commandCapabilityNames(cmd.Capabilities), ", "))
 		}
 		m.addOutput("Subcommands:")
 		for _, subcommand := range cmd.Subcommands {
-			if !m.hasPermission(effectivePermission(cmd, subcommand)) {
+			if !m.hasCommandCapabilities(cmd, subcommand) {
 				continue
 			}
 			m.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
@@ -730,12 +730,12 @@ func (m *sessionModel) writeCommandGroups(commands []command) {
 	for _, group := range groupCommands(commands) {
 		var entries []string
 		for _, cmd := range group.commands {
-			if !m.hasPermission(cmd.Permission) {
+			if !m.hasCommandCapabilities(cmd) {
 				continue
 			}
 			if len(cmd.Subcommands) > 0 {
 				for _, subcommand := range cmd.Subcommands {
-					if !m.hasPermission(effectivePermission(cmd, subcommand)) {
+					if !m.hasCommandCapabilities(cmd, subcommand) {
 						continue
 					}
 					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
@@ -761,8 +761,8 @@ func (m *sessionModel) writeCommandHelp(cmd command, prefix string) {
 	if len(cmd.Aliases) > 0 {
 		m.addOutput("Aliases: " + strings.Join(cmd.Aliases, ", "))
 	}
-	if cmd.Permission != permissionMember {
-		m.addOutput("Permission: " + commandPermissionName(cmd.Permission))
+	if len(cmd.Capabilities) > 0 {
+		m.addOutput("Permission: " + strings.Join(commandCapabilityNames(cmd.Capabilities), ", "))
 	}
 	for _, arg := range cmd.Arguments {
 		m.addOutput(fmt.Sprintf("  %s: %s", arg.Name, arg.Description))
@@ -1016,7 +1016,7 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 	m.addOutput("Reply deleted.")
 }
 
-func (m *sessionModel) isAdmin() bool { return m.user.Role == service.RoleAdmin }
+func (m *sessionModel) isAdmin() bool { return m.user.HasCapability(service.CapabilityAdmin) }
 
 func (m *sessionModel) targetID(args []string) (int, error) {
 	if len(args) == 0 {

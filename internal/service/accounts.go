@@ -72,7 +72,7 @@ func (s *AccountService) BootstrapAdmin(ctx context.Context, username string, pu
 		return err
 	}
 	for _, user := range users {
-		if user.Role == RoleAdmin {
+		if user.HasCapability(CapabilityAdmin) {
 			return ErrAdminExists
 		}
 	}
@@ -90,21 +90,21 @@ func (s *AccountService) CreateInvite(ctx context.Context, code string, expiresA
 }
 
 func (s *AccountService) SetUserStatus(ctx context.Context, username, status string) error {
-	if status != StatusActive && status != StatusSuspended {
-		return ErrInvalidStatus
+	if err := ValidateUserStatus(status); err != nil {
+		return err
 	}
 	target, err := s.users.GetUserByUsername(ctx, username)
 	if err != nil {
 		return err
 	}
-	if (target.Role == RoleAdmin) && status == StatusSuspended {
+	if target.HasCapability(CapabilityAdmin) && status == StatusSuspended {
 		users, err := s.users.ListUsers(ctx)
 		if err != nil {
 			return err
 		}
 		activeAdmins := 0
 		for _, user := range users {
-			if (user.Role == RoleAdmin) && user.Status != StatusSuspended {
+			if user.HasCapability(CapabilityAdmin) && user.Status == StatusActive {
 				activeAdmins++
 			}
 		}

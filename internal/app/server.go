@@ -82,7 +82,7 @@ func Run(cfg Config) error {
 	return nil
 }
 
-func authHandler(logger *zap.Logger, users service.UserService) ssh.PublicKeyHandler {
+func authHandler(logger *zap.Logger, users service.UserAuthenticator) ssh.PublicKeyHandler {
 	return func(ctx ssh.Context, key ssh.PublicKey) bool {
 		username := ctx.User()
 		logger.With(
@@ -94,12 +94,22 @@ func authHandler(logger *zap.Logger, users service.UserService) ssh.PublicKeyHan
 		if username == service.SignupUsername {
 			return true
 		}
-		authenticated, err := users.AuthenticateUser(ctx, username, key.Marshal())
+		user, authenticated, err := users.AuthenticateUser(ctx, username, key.Marshal())
 		if err != nil {
 			logger.Error("Failed to authenticate user", zap.Error(err))
 			return false
 		}
-		return authenticated
+		if !authenticated {
+			return false
+		}
+		if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
+			return false
+		}
+		if err := users.UpdateLastSeen(ctx, user.ID); err != nil {
+			logger.Error("Failed to update last-seen timestamp", zap.Error(err))
+			return false
+		}
+		return true
 	}
 }
 
