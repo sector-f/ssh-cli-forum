@@ -144,7 +144,22 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// would become a second output line with no "name:" prefix and let one
 		// member forge another's line. This is not redundant with addOutput's own
 		// cleaning; do not remove it.
-		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
+		switch msg.message.Kind {
+		case service.WorldEventEnter, service.WorldEventLeave:
+			// A member's own arrival/departure is already implied by navigation,
+			// so do not echo it back to them.
+			if msg.message.UserID != m.user.ID {
+				verb := "enters"
+				if msg.message.Kind == service.WorldEventLeave {
+					verb = "leaves"
+				}
+				m.addOutput("* " + cleanTerminalText(msg.message.Username) + " " + verb + ".")
+			}
+		case service.WorldEventEmote:
+			m.addOutput(cleanTerminalText(msg.message.Body))
+		default: // WorldEventSay
+			m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
+		}
 		return m, waitForWorldMessage(m.worldGeneration, m.worldEvents)
 
 	case tea.KeyMsg:

@@ -262,7 +262,12 @@ func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, descrip
 	if len([]rune(description)) > WorldDescriptionMaxLength {
 		return ErrItemDescriptionTooLong
 	}
-	return s.store.CreateWorldItem(ctx, roomID, user.ID, name, slug, description)
+	if err := s.store.CreateWorldItem(ctx, roomID, user.ID, name, slug, description); err != nil {
+		return err
+	}
+	s.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: roomID, UserID: user.ID, Username: user.Username,
+		Body: user.Username + " places " + name + " here.", Timestamp: time.Now()})
+	return nil
 }
 
 func (s *WorldSession) ListItems(ctx context.Context, roomID int) ([]WorldItem, error) {
@@ -303,7 +308,12 @@ func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) 
 			return err
 		}
 	}
-	return s.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
+	if err := s.store.DeleteWorldItem(ctx, roomID, Slugify(slug)); err != nil {
+		return err
+	}
+	s.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: roomID, UserID: user.ID, Username: user.Username,
+		Body: user.Username + " removes " + item.Name + ".", Timestamp: time.Now()})
+	return nil
 }
 
 func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error) {
@@ -356,7 +366,19 @@ type WorldOccupant struct {
 	Username string
 }
 
+// WorldEventKind tags what a WorldMessage represents. The zero value is
+// WorldEventSay, so existing construction keeps meaning "someone spoke".
+type WorldEventKind string
+
+const (
+	WorldEventSay   WorldEventKind = ""      // "<name>: <body>"
+	WorldEventEnter WorldEventKind = "enter" // someone entered the room
+	WorldEventLeave WorldEventKind = "leave" // someone left the room
+	WorldEventEmote WorldEventKind = "emote" // a system/flavor line; Body is shown verbatim
+)
+
 type WorldMessage struct {
+	Kind      WorldEventKind
 	RoomID    int
 	UserID    int
 	Username  string
@@ -395,25 +417,35 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 	if h.rooms[roomID] == nil {
 		h.rooms[roomID] = make(map[uint64]worldSubscriber)
 	}
+	alreadyPresent := h.userPresentLocked(roomID, userID)
 	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events}
 	occupants := h.occupantsLocked(roomID)
 	h.mu.Unlock()
+
+	if !alreadyPresent {
+		h.Publish(WorldMessage{Kind: WorldEventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+	}
 
 	done := make(chan struct{})
 	var once sync.Once
 	cancel := func() {
 		once.Do(func() {
 			h.mu.Lock()
+			stillPresent := false
 			if subscribers := h.rooms[roomID]; subscribers != nil {
 				if subscriber, ok := subscribers[subID]; ok {
 					delete(subscribers, subID)
 					close(subscriber.events)
 				}
+				stillPresent = h.userPresentLocked(roomID, userID)
 				if len(subscribers) == 0 {
 					delete(h.rooms, roomID)
 				}
 			}
 			h.mu.Unlock()
+			if !stillPresent {
+				h.Publish(WorldMessage{Kind: WorldEventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+			}
 			close(done)
 		})
 	}
@@ -427,6 +459,15 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 		}()
 	}
 	return WorldSubscription{Occupants: occupants, Events: events, Cancel: cancel}
+}
+
+func (h *WorldHub) userPresentLocked(roomID, userID int) bool {
+	for _, subscriber := range h.rooms[roomID] {
+		if subscriber.user.UserID == userID {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *WorldHub) occupantsLocked(roomID int) []WorldOccupant {

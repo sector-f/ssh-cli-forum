@@ -20,6 +20,10 @@ func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 		t.Fatalf("Occupants() = %+v, want alice and bob", occupants)
 	}
 
+	// Drain the enter events produced by joining.
+	drainWorldEvents(alice.Events)
+	drainWorldEvents(bob.Events)
+
 	message := WorldMessage{RoomID: 7, UserID: 1, Username: "alice", Body: "hello"}
 	hub.Publish(message)
 	for name, subscription := range map[string]WorldSubscription{"alice": alice, "bob": bob} {
@@ -57,5 +61,51 @@ func TestWorldHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 	first.Cancel()
 	if !hub.HasUser(7, 1) {
 		t.Fatal("user should remain present while another session is joined")
+	}
+}
+
+func drainWorldEvents(events <-chan WorldMessage) []WorldMessage {
+	var got []WorldMessage
+	for {
+		select {
+		case message, ok := <-events:
+			if !ok {
+				return got
+			}
+			got = append(got, message)
+		default:
+			return got
+		}
+	}
+}
+
+func TestWorldHubAnnouncesEnterAndLeaveOncePerUser(t *testing.T) {
+	hub := NewWorldHub()
+	alice := hub.Join(context.Background(), 7, 301, 1, "alice")
+	defer alice.Cancel()
+	drainWorldEvents(alice.Events)
+
+	bob := hub.Join(context.Background(), 7, 302, 2, "bob")
+	events := drainWorldEvents(alice.Events)
+	if len(events) != 1 || events[0].Kind != WorldEventEnter || events[0].Username != "bob" {
+		t.Fatalf("alice saw %+v, want one enter event for bob", events)
+	}
+
+	// A second connection for bob must not announce again.
+	bob2 := hub.Join(context.Background(), 7, 303, 2, "bob")
+	if events := drainWorldEvents(alice.Events); len(events) != 0 {
+		t.Fatalf("second connection announced %+v, want nothing", events)
+	}
+
+	// Closing one of bob's two connections is not a leave.
+	bob.Cancel()
+	if events := drainWorldEvents(alice.Events); len(events) != 0 {
+		t.Fatalf("partial disconnect announced %+v, want nothing", events)
+	}
+
+	bob2.Cancel()
+	events = drainWorldEvents(alice.Events)
+	if len(events) != 1 || events[0].Kind != WorldEventLeave || events[0].Username != "bob" {
+		t.Fatalf("alice saw %+v, want one leave event for bob", events)
 	}
 }

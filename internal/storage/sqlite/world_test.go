@@ -63,6 +63,8 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer alicePresence.Cancel()
+	// Joining announces alice's own arrival; discard it before checking speech.
+	<-alicePresence.Events
 	otherAliceSession := world.NewSession(1)
 	if err := otherAliceSession.Say(ctx, workshop.ID, "ghost message"); err != service.ErrPermissionDenied {
 		t.Fatalf("unjoined session Say() error = %v, want permission denied", err)
