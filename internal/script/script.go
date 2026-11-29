@@ -25,9 +25,9 @@ const (
 	MaxValueBytes = 16 * 1024
 	// MaxKeyLength bounds the length of a key passed to self:get/self:set.
 	MaxKeyLength = 64
-	// maxStringRep bounds the result of string.rep, which would otherwise let a
-	// script allocate gigabytes inside a single Go call that the timeout cannot
-	// interrupt.
+	// maxStringRep bounds the result of string.rep, string.replace and
+	// table.concat, which would otherwise let a script allocate gigabytes inside
+	// a single Go call that the timeout cannot interrupt.
 	maxStringRep = 64 * 1024
 	// maxJSONDepth bounds nesting of tables converted to JSON.
 	maxJSONDepth = 16
@@ -114,6 +114,46 @@ func New(src string, opts Options, store Store, emit Emitter) (*Script, error) {
 	return s, nil
 }
 
+// Names a script may see. Everything else the gopher-lua libraries define is
+// removed, so a library upgrade can never widen the sandbox silently (see
+// TestSandboxExposesOnlyAllowlistedFunctions).
+//
+// Deliberately absent: string.match/gmatch/gsub/gfind, whose Lua patterns can
+// be made exponential inside a single Go call that the handler timeout cannot
+// interrupt; string.dump; the base functions that load code or print.
+// string.find is replaced by a literal search and string.replace is added.
+var (
+	allowedGlobals = []string{
+		"_GOPHER_LUA_VERSION", "_VERSION", "assert", "error", "getfenv", "getmetatable", "ipairs",
+		"math", "next", "pairs", "pcall", "rawequal", "rawget", "rawset", "select", "setfenv",
+		"setmetatable", "string", "table", "tonumber", "tostring", "type", "unpack", "xpcall",
+	}
+	allowedString = []string{"__index", "byte", "char", "find", "format", "len", "lower", "rep", "replace", "reverse", "sub", "upper"}
+	allowedTable  = []string{"concat", "getn", "insert", "maxn", "remove", "sort"}
+	allowedMath   = []string{
+		"abs", "acos", "asin", "atan", "atan2", "ceil", "cos", "cosh", "deg", "exp", "floor", "fmod",
+		"frexp", "huge", "ldexp", "log", "log10", "max", "min", "mod", "modf", "pi", "pow", "rad", "random",
+		"randomseed", "sin", "sinh", "sqrt", "tan", "tanh",
+	}
+)
+
+// restrict removes every key of t that is not in allowed.
+func restrict(t *lua.LTable, allowed []string) {
+	keep := make(map[string]bool, len(allowed))
+	for _, k := range allowed {
+		keep[k] = true
+	}
+	var drop []lua.LValue
+	t.ForEach(func(k, _ lua.LValue) {
+		if ks, ok := k.(lua.LString); !ok || !keep[string(ks)] {
+			drop = append(drop, k)
+		}
+	})
+	for _, k := range drop {
+		t.RawSet(k, lua.LNil)
+	}
+}
+
 func newSandbox() *lua.LState {
 	L := lua.NewState(lua.Options{
 		SkipOpenLibs:        true,
@@ -135,29 +175,152 @@ func newSandbox() *lua.LState {
 		L.Call(1, 0)
 	}
 	// os, io, debug, channel and coroutine are intentionally never opened.
-	for _, name := range []string{
-		"dofile", "loadfile", "load", "loadstring", "require",
-		"collectgarbage", "print", "dostring", "module", "newproxy",
-		"_G",
-	} {
-		L.SetGlobal(name, lua.LNil)
-	}
+	restrict(L.G.Global, allowedGlobals)
 	if str, ok := L.GetGlobal("string").(*lua.LTable); ok {
-		str.RawSetString("dump", lua.LNil)
-		rep := str.RawGetString("rep")
-		str.RawSetString("rep", L.NewFunction(func(L *lua.LState) int {
-			s, n := L.CheckString(1), L.CheckInt(2)
-			if n > 0 && len(s) > 0 && len(s) > maxStringRep/n {
-				L.RaiseError("string.rep result too large")
-			}
-			L.Push(rep)
-			L.Push(lua.LString(s))
-			L.Push(lua.LNumber(n))
-			L.Call(2, 1)
-			return 1
-		}))
+		wrapBounded(L, str, "rep", boundStringRep)
+		wrapBounded(L, str, "format", boundFormat)
+		str.RawSetString("find", L.NewFunction(strFindLiteral))
+		str.RawSetString("replace", L.NewFunction(strReplaceLiteral))
+		restrict(str, allowedString)
+	}
+	if tab, ok := L.GetGlobal("table").(*lua.LTable); ok {
+		wrapBounded(L, tab, "concat", boundTableConcat)
+		restrict(tab, allowedTable)
+	}
+	if m, ok := L.GetGlobal("math").(*lua.LTable); ok {
+		restrict(m, allowedMath)
 	}
 	return L
+}
+
+// wrapBounded replaces lib[name] with a function that first runs check on the
+// call's arguments (raising a Lua error if the call would be too expensive) and
+// then forwards to the original Go implementation with the same stack.
+func wrapBounded(L *lua.LState, lib *lua.LTable, name string, check func(L *lua.LState)) {
+	orig, ok := lib.RawGetString(name).(*lua.LFunction)
+	if !ok || !orig.IsG {
+		return
+	}
+	lib.RawSetString(name, L.NewFunction(func(L *lua.LState) int {
+		check(L)
+		return orig.GFunction(L)
+	}))
+}
+
+func boundStringRep(L *lua.LState) {
+	s, n := L.CheckString(1), L.CheckInt(2)
+	if n > 0 && len(s) > 0 && len(s) > maxStringRep/n {
+		L.RaiseError("string.rep result too large")
+	}
+}
+
+// maxFormatWidth bounds the width and precision of a string.format conversion.
+// Go's fmt would otherwise happily pad a value to gigabytes in a single call.
+const maxFormatWidth = 99
+
+func boundFormat(L *lua.LState) {
+	f := L.CheckString(1)
+	for i := 0; i < len(f); i++ {
+		if f[i] != '%' {
+			continue
+		}
+		i++
+		run, digits := 0, false
+		for ; i < len(f); i++ {
+			c := f[i]
+			switch {
+			case c >= '0' && c <= '9':
+				if !digits {
+					run, digits = 0, true
+				}
+				if run = run*10 + int(c-'0'); run > maxFormatWidth {
+					L.RaiseError("string.format: width or precision above %d", maxFormatWidth)
+				}
+				continue
+			case c == '*' || c == '[':
+				// '*' takes the width from an argument and '[n]' selects one:
+				// both bypass the literal check above.
+				L.RaiseError("string.format: '%c' is not supported in a format", c)
+			}
+			digits = false
+			if c == '%' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+				break // end of this conversion
+			}
+		}
+	}
+}
+
+func boundTableConcat(L *lua.LState) {
+	tbl := L.CheckTable(1)
+	sep := L.OptString(2, "")
+	n := tbl.Len()
+	i, j := L.OptInt(3, 1), L.OptInt(4, n)
+	if i < 1 {
+		i = 1
+	}
+	if j > n {
+		j = n
+	}
+	if i > j {
+		return
+	}
+	total := (j - i) * len(sep)
+	for k := i; k <= j; k++ {
+		switch v := tbl.RawGetInt(k).(type) {
+		case lua.LString:
+			total += len(v)
+		case lua.LNumber:
+			total += 32
+		}
+		if total > maxStringRep {
+			L.RaiseError("table.concat result too large")
+		}
+	}
+}
+
+// strFindLiteral is string.find without patterns:
+// string.find(s, needle [, init [, plain]]) -> start, end | nil. The plain
+// argument is accepted for compatibility and ignored: the search is always
+// literal.
+func strFindLiteral(L *lua.LState) int {
+	s, needle := L.CheckString(1), L.CheckString(2)
+	init := L.OptInt(3, 1)
+	switch {
+	case init < 0:
+		if init += len(s) + 1; init < 1 {
+			init = 1
+		}
+	case init == 0:
+		init = 1
+	}
+	if init > len(s)+1 {
+		L.Push(lua.LNil)
+		return 1
+	}
+	idx := strings.Index(s[init-1:], needle)
+	if idx < 0 {
+		L.Push(lua.LNil)
+		return 1
+	}
+	start := init + idx
+	L.Push(lua.LNumber(start))
+	L.Push(lua.LNumber(start + len(needle) - 1))
+	return 2
+}
+
+// strReplaceLiteral is string.replace(s, old, new): replace every literal
+// occurrence of old. The result size is checked before it is built.
+func strReplaceLiteral(L *lua.LState) int {
+	s, old, repl := L.CheckString(1), L.CheckString(2), L.CheckString(3)
+	if old == "" {
+		L.ArgError(2, "must not be empty")
+	}
+	size := len(s) + strings.Count(s, old)*(len(repl)-len(old))
+	if size > maxStringRep {
+		L.RaiseError("string.replace result too large")
+	}
+	L.Push(lua.LString(strings.ReplaceAll(s, old, repl)))
+	return 1
 }
 
 // installAPI exposes self, room and log, and per-state math.random.

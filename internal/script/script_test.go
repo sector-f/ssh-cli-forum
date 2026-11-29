@@ -2,10 +2,13 @@ package script
 
 import (
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	lua "github.com/yuin/gopher-lua"
 )
 
 type memStore struct {
@@ -281,5 +284,225 @@ func TestRandomIsPerScript(t *testing.T) {
 	}
 	if len(rec.says) != 2 || rec.says[0] != rec.says[1] {
 		t.Fatalf("seeded sequence not reproducible: %q", rec.says)
+	}
+}
+
+// runTick compiles src, runs its on_tick once and returns what it said. Unlike
+// mustNew it allows plenty of output per handler.
+func runTick(t *testing.T, src string) ([]string, error) {
+	t.Helper()
+	rec := &recorder{}
+	s, err := New(src, Options{Name: "t", Timeout: 2 * time.Second, MaxEmits: 100}, newMemStore(), rec)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	err = dispatchWithin(t, s)
+	s.Close() // only reached when the handler returned
+	return rec.says, err
+}
+
+// dispatchWithin runs one tick handler and fails the test if it does not return
+// within a couple of seconds, so a wedged builtin fails fast instead of hanging.
+func dispatchWithin(t *testing.T, s *Script) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.Dispatch(Event{Kind: "tick"}) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler was not stopped: a Go builtin ran past the handler budget")
+		return nil
+	}
+}
+
+// newUnclosed is mustNew without the cleanup that closes the script: Close waits
+// for a running handler, so a wedged one would hang the whole test binary
+// instead of failing fast.
+func newUnclosed(t *testing.T, src string) *Script {
+	t.Helper()
+	s, err := New(src, Options{Name: "t", Timeout: 50 * time.Millisecond}, newMemStore(), &recorder{})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	return s
+}
+
+func TestBacktrackingPatternsCannotWedgeTheRuntime(t *testing.T) {
+	s := newUnclosed(t, `
+		function on_tick()
+			if ("a"):rep(5000):find(".-.-.-.-.-.-b") ~= nil then error("matched") end
+		end
+	`)
+	if err := dispatchWithin(t, s); err != nil {
+		t.Fatalf("literal find of a pattern-looking needle = %v, want nil", err)
+	}
+
+	s = newUnclosed(t, `
+		function on_tick() local r = ("x"):rep(6000):gsub("x", ("y"):rep(6000)) end
+	`)
+	if err := dispatchWithin(t, s); err == nil {
+		t.Fatalf("gsub script error = %v, want an error (gsub is nil)", err)
+	}
+}
+
+func TestStringFindIsLiteral(t *testing.T) {
+	says, err := runTick(t, `
+		function on_tick()
+			local function show(...) room.say(table.concat({...}, ",")) end
+			show(("a.b-c"):find("."))
+			show(("a.b-c"):find("b-c"))
+			show(("a.b-c"):find("%a") or "nil")
+			show(string.find("hello", "l", 4))
+			show(string.find("hello", "l", -2))
+			show(string.find("hello", "l", 10) or "nil")
+			show(string.find("hello", "", 3))
+			show(string.find("hello", "", 6))
+			show(string.find("hello", "", 7) or "nil")
+			show(string.find("hello", "z") or "nil")
+			show(string.find("a.b", ".", 1, false))
+			show(string.find("hello", "h", -100))
+		end
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This is the first match of each needle, taken literally.
+	want := []string{"2,2", "3,5", "nil", "4,4", "4,4", "nil", "3,2", "6,5", "nil", "nil", "2,2", "1,1"}
+	if !reflect.DeepEqual(says, want) {
+		t.Fatalf("find results = %q, want %q", says, want)
+	}
+}
+
+func TestStringReplace(t *testing.T) {
+	says, err := runTick(t, `
+		function on_tick()
+			room.say(("a.b.c"):replace(".", "-"))
+			room.say(string.replace("aaa", "a", "bb"))
+			room.say(string.replace("abc", "x", "y"))
+			room.say(string.replace("abc", "b", ""))
+			room.say(tostring(pcall(string.replace, "abc", "", "x")))
+			local ok, msg = pcall(string.replace, "abc", "", "x")
+			room.say(msg)
+			local ok, msg = pcall(string.replace, ("x"):rep(60000), "x", "yy")
+			room.say(msg)
+		end
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(says) != 7 {
+		t.Fatalf("says = %q", says)
+	}
+	for i, want := range []string{"a-b-c", "bbbbbb", "abc", "ac", "false"} {
+		if says[i] != want {
+			t.Errorf("says[%d] = %q, want %q", i, says[i], want)
+		}
+	}
+	if !strings.Contains(says[5], "must not be empty") {
+		t.Errorf("empty old error = %q", says[5])
+	}
+	if !strings.Contains(says[6], "string.replace result too large") {
+		t.Errorf("oversize error = %q", says[6])
+	}
+}
+
+func TestStringFormatWidthIsBounded(t *testing.T) {
+	says, err := runTick(t, `
+		function on_tick()
+			for _, f in ipairs({"%1000000000d", "%.1000000000f", "%100s", "%5.100f", "%*d", "%[1]*d", "%-1000s", "%+0100d"}) do
+				local ok = pcall(string.format, f, 1)
+				room.say(f .. "=" .. tostring(ok))
+			end
+			room.say(string.format("%5d|%-5s|%05.1f|%%|%x|%q", 42, "ab", 3.14159, 255, "z"))
+			room.say(string.format("%99d", 1):len())
+		end
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"%1000000000d=false", "%.1000000000f=false", "%100s=false", "%5.100f=false",
+		"%*d=false", "%[1]*d=false", "%-1000s=false", "%+0100d=false"} {
+		if says[i] != want {
+			t.Errorf("says[%d] = %q, want %q", i, says[i], want)
+		}
+	}
+	if says[8] != "   42|ab   |003.1|%|ff|\"z\"" {
+		t.Errorf("ordinary format = %q", says[8])
+	}
+	if says[9] != "99" {
+		t.Errorf("width 99 length = %q", says[9])
+	}
+}
+
+func TestTableConcatIsBounded(t *testing.T) {
+	says, err := runTick(t, `
+		function on_tick()
+			local big = ("x"):rep(30000)
+			local ok, msg = pcall(table.concat, {big, big, big}, "-")
+			room.say(tostring(ok) .. ":" .. tostring(msg))
+			room.say(table.concat({1, "a", 2.5}, ","))
+			room.say(table.concat({"a", "b", "c"}, "-", 2, 3))
+			room.say(table.concat({}, ","))
+			local ok2 = pcall(table.concat, {big, big}, ("y"):rep(10000))
+			room.say(tostring(ok2))
+		end
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(says) != 5 || !strings.HasPrefix(says[0], "false:") || !strings.Contains(says[0], "table.concat result too large") {
+		t.Fatalf("oversize concat = %q", says)
+	}
+	if says[1] != "1,a,2.5" || says[2] != "b-c" || says[3] != "" || says[4] != "false" {
+		t.Fatalf("concat results = %q", says)
+	}
+}
+
+// expectedKeys is the complete set of names a script can see. A gopher-lua
+// upgrade or an edit to newSandbox must not widen it silently: every entry
+// here has been reviewed for single-call cost and escape potential.
+var expectedKeys = map[string][]string{
+	"_G": {"_GOPHER_LUA_VERSION", "_VERSION", "assert", "error", "getfenv", "getmetatable", "ipairs",
+		"log", "math", "next", "pairs", "pcall", "rawequal", "rawget", "rawset", "room", "select",
+		"self", "setfenv", "setmetatable", "string", "table", "tonumber", "tostring", "type", "unpack", "xpcall"},
+	"string": {"__index", "byte", "char", "find", "format", "len", "lower", "rep", "replace", "reverse", "sub", "upper"},
+	"table":  {"concat", "getn", "insert", "maxn", "remove", "sort"},
+	"math": {"abs", "acos", "asin", "atan", "atan2", "ceil", "cos", "cosh", "deg", "exp", "floor", "fmod",
+		"frexp", "huge", "ldexp", "log", "log10", "max", "min", "mod", "modf", "pi", "pow", "rad", "random",
+		"randomseed", "sin", "sinh", "sqrt", "tan", "tanh"},
+}
+
+func TestSandboxExposesOnlyAllowlistedFunctions(t *testing.T) {
+	s, _, _ := mustNew(t, `x = 1`)
+	keys := func(tb *lua.LTable) []string {
+		var out []string
+		tb.ForEach(func(k, _ lua.LValue) { out = append(out, k.String()) })
+		sort.Strings(out)
+		return out
+	}
+	// "x" is the test script's own global.
+	got := keys(s.L.G.Global)
+	var filtered []string
+	for _, k := range got {
+		if k != "x" {
+			filtered = append(filtered, k)
+		}
+	}
+	if !reflect.DeepEqual(filtered, expectedKeys["_G"]) {
+		t.Errorf("global keys = %q\nwant %q", filtered, expectedKeys["_G"])
+	}
+	for _, lib := range []string{"string", "table", "math"} {
+		tb, ok := s.L.GetGlobal(lib).(*lua.LTable)
+		if !ok {
+			t.Fatalf("%s is not a table", lib)
+		}
+		if got := keys(tb); !reflect.DeepEqual(got, expectedKeys[lib]) {
+			t.Errorf("%s keys = %q\nwant %q", lib, got, expectedKeys[lib])
+		}
+	}
+	// string values dispatch methods through the string table.
+	if mt, ok := s.L.GetMetatable(lua.LString("")).(*lua.LTable); !ok || mt != s.L.GetGlobal("string") {
+		t.Errorf("string metatable is not the audited string table")
 	}
 }
