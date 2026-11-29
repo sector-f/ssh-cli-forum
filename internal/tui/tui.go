@@ -139,6 +139,11 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.worldCancel = nil
 			return m, nil
 		}
+		// Strip control characters from the event text BEFORE it reaches
+		// addOutput. addOutput splits on newlines, so a newline left in a message
+		// would become a second output line with no "name:" prefix and let one
+		// member forge another's line. This is not redundant with addOutput's own
+		// cleaning; do not remove it.
 		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
 		return m, waitForWorldMessage(m.worldGeneration, m.worldEvents)
 
