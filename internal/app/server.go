@@ -15,22 +15,33 @@ import (
 	"go.uber.org/zap"
 )
 
-const (
-	defaultAddress = "127.0.0.1:2222"
-	defaultDBPath  = "./forum.db"
-)
+type Config struct {
+	ListenAddress string
+	DatabasePath  string
+	HostKeyPath   string
+}
 
 // Run initializes the application and serves SSH sessions until the server
 // stops. Runtime construction stays here so the command entry point remains
 // small and storage implementations can be replaced without changing the TUI.
-func Run() error {
+func Run(cfg Config) error {
+	if cfg.ListenAddress == "" {
+		return fmt.Errorf("listen address cannot be empty")
+	}
+	if cfg.DatabasePath == "" {
+		return fmt.Errorf("database path cannot be empty")
+	}
+	if cfg.HostKeyPath == "" {
+		return fmt.Errorf("host key path cannot be empty")
+	}
+
 	logger, err := zap.NewDevelopment()
 	if err != nil {
 		return fmt.Errorf("create logger: %w", err)
 	}
 	defer logger.Sync()
 
-	store, err := sqlite.Open(defaultDBPath)
+	store, err := sqlite.Open(cfg.DatabasePath)
 	if err != nil {
 		return fmt.Errorf("open SQLite storage: %w", err)
 	}
@@ -48,7 +59,8 @@ func Run() error {
 	accounts := service.NewAccountService(store)
 
 	server, err := wish.NewServer(
-		wish.WithAddress(defaultAddress),
+		wish.WithAddress(cfg.ListenAddress),
+		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, store)),
 		wish.WithMiddleware(
 			bubbletea.MiddlewareWithProgramHandler(tui.Handler(store, store, chat), termenv.Ascii),
@@ -61,7 +73,7 @@ func Run() error {
 		return fmt.Errorf("create SSH server: %w", err)
 	}
 
-	logger.Info("Starting server", zap.String("address", defaultAddress))
+	logger.Info("Starting server", zap.String("address", cfg.ListenAddress))
 	if err := server.ListenAndServe(); err != nil {
 		logger.Error("Failed to run server", zap.Error(err))
 		return fmt.Errorf("run SSH server: %w", err)
