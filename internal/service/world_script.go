@@ -1,0 +1,607 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/sector-f/ssh-cli-forum/internal/script"
+)
+
+// WorldScriptConfig tunes the script runtime. Zero fields take the defaults
+// documented on each; tests shrink the durations.
+type WorldScriptConfig struct {
+	Timeout           time.Duration // per-handler wall-clock budget (100ms)
+	MaxEmits          int           // say/emote/tell calls per handler (5)
+	MaxEmitsPerMinute int           // per-object ceiling (30)
+	MaxStateKeys      int           // distinct memory keys per object (64)
+	TickCheck         time.Duration // how often due ticks are looked for (1s)
+	TickUnit          time.Duration // the unit of a script's `tick = N` (1s)
+	MinTick           time.Duration // floor on any script's tick interval (10s)
+	LogLines          int           // author log lines kept per object (50)
+}
+
+func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
+	if c.Timeout <= 0 {
+		c.Timeout = 100 * time.Millisecond
+	}
+	if c.MaxEmits <= 0 {
+		c.MaxEmits = 5
+	}
+	if c.MaxEmitsPerMinute <= 0 {
+		c.MaxEmitsPerMinute = 30
+	}
+	if c.MaxStateKeys <= 0 {
+		c.MaxStateKeys = 64
+	}
+	if c.TickCheck <= 0 {
+		c.TickCheck = time.Second
+	}
+	if c.TickUnit <= 0 {
+		c.TickUnit = time.Second
+	}
+	if c.MinTick <= 0 {
+		c.MinTick = 10 * time.Second
+	}
+	if c.LogLines <= 0 {
+		c.LogLines = 50
+	}
+	return c
+}
+
+// ErrScriptRuntimeStopped is returned by runtime calls after Stop.
+var ErrScriptRuntimeStopped = errors.New("script runtime is not running")
+
+const (
+	scriptInboxSize   = 1024
+	maxVerbLength     = 40
+	maxVerbArgs       = 16
+	maxVerbArgLength  = 500
+	scriptLogLineSize = 500
+)
+
+type objectKey struct {
+	kind string // WorldOwnerRoom or WorldOwnerItem
+	id   int
+}
+
+// scriptObject is one running script bound to a room or item.
+type scriptObject struct {
+	key      objectKey
+	name     string
+	script   *script.Script
+	log      *scriptLog
+	nextTick time.Time
+}
+
+// WorldScriptRuntime owns every Lua state. A single goroutine (run) touches
+// them all: hub events, ticks and verb requests are funneled to it through the
+// inbox, so scripts never run concurrently and need no locking of their own.
+type WorldScriptRuntime struct {
+	store WorldStore
+	hub   *WorldHub
+	cfg   WorldScriptConfig
+
+	inbox chan func()
+	done  chan struct{} // closed when the run loop has exited
+	stop  context.CancelFunc
+	ctx   context.Context
+
+	startOnce sync.Once
+
+	// owned by the run loop goroutine:
+	rooms map[int][]*scriptObject
+
+	logMu sync.Mutex
+	logs  map[objectKey]*scriptLog
+}
+
+// NewWorldScriptRuntime creates a runtime and registers it as hub's observer.
+// Call Start to begin processing.
+func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfig) *WorldScriptRuntime {
+	rt := &WorldScriptRuntime{
+		store: store,
+		hub:   hub,
+		cfg:   cfg.withDefaults(),
+		inbox: make(chan func(), scriptInboxSize),
+		done:  make(chan struct{}),
+		rooms: make(map[int][]*scriptObject),
+		logs:  make(map[objectKey]*scriptLog),
+	}
+	rt.ctx, rt.stop = context.WithCancel(context.Background())
+	hub.SetObserver(rt)
+	return rt
+}
+
+// Start launches the run loop, which also ends when ctx is cancelled. It is
+// safe to call more than once.
+func (rt *WorldScriptRuntime) Start(ctx context.Context) {
+	rt.startOnce.Do(func() {
+		go rt.run()
+		go func() {
+			select {
+			case <-ctx.Done():
+				rt.stop()
+			case <-rt.done:
+			}
+		}()
+	})
+}
+
+// Stop halts the run loop, closes every script and waits for it to finish.
+func (rt *WorldScriptRuntime) Stop() {
+	rt.startOnce.Do(func() { close(rt.done) }) // never started: nothing to wait for
+	rt.stop()
+	<-rt.done
+}
+
+func (rt *WorldScriptRuntime) run() {
+	defer close(rt.done)
+	ticker := time.NewTicker(rt.cfg.TickCheck)
+	defer ticker.Stop()
+	defer func() {
+		for roomID := range rt.rooms {
+			rt.deactivate(roomID)
+		}
+	}()
+	for {
+		select {
+		case <-rt.ctx.Done():
+			return
+		case f := <-rt.inbox:
+			f()
+		case now := <-ticker.C:
+			rt.tick(now)
+		}
+	}
+}
+
+// --- WorldObserver: all methods only enqueue work -------------------------
+
+// enqueue queues f for the run loop. Lifecycle changes must not be lost, so they
+// wait for space; ordinary events are dropped when the loop is badly behind.
+func (rt *WorldScriptRuntime) enqueue(f func(), lossless bool) {
+	if lossless {
+		select {
+		case rt.inbox <- f:
+		case <-rt.done:
+		case <-rt.ctx.Done():
+		}
+		return
+	}
+	select {
+	case rt.inbox <- f:
+	default:
+	}
+}
+
+func (rt *WorldScriptRuntime) RoomActivated(roomID int) {
+	rt.enqueue(func() { rt.activate(roomID) }, true)
+}
+
+func (rt *WorldScriptRuntime) RoomIdled(roomID int) {
+	rt.enqueue(func() {
+		// An activation can race with this idle notice; only tear down a room
+		// that is still empty.
+		if len(rt.hub.Occupants(roomID)) == 0 {
+			rt.deactivate(roomID)
+		}
+	}, true)
+}
+
+func (rt *WorldScriptRuntime) Observe(msg WorldMessage) {
+	if msg.fromScript {
+		return
+	}
+	switch msg.Kind {
+	case WorldEventEnter, WorldEventLeave, WorldEventSay:
+		rt.enqueue(func() { rt.handleEvent(msg) }, false)
+	}
+}
+
+// call runs f on the run loop and returns its result.
+func (rt *WorldScriptRuntime) call(ctx context.Context, f func() error) error {
+	reply := make(chan error, 1)
+	select {
+	case rt.inbox <- func() { reply <- f() }:
+	case <-rt.done:
+		return ErrScriptRuntimeStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-reply:
+		return err
+	case <-rt.done:
+		return ErrScriptRuntimeStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// --- run-loop internals -----------------------------------------------------
+
+func (rt *WorldScriptRuntime) activate(roomID int) {
+	if _, ok := rt.rooms[roomID]; ok {
+		return
+	}
+	rt.rooms[roomID] = rt.loadRoom(roomID)
+}
+
+func (rt *WorldScriptRuntime) deactivate(roomID int) {
+	for _, obj := range rt.rooms[roomID] {
+		obj.script.Close()
+	}
+	delete(rt.rooms, roomID)
+}
+
+// reload rebuilds an already-active room, picking up changed scripts.
+func (rt *WorldScriptRuntime) reload(roomID int) {
+	if _, ok := rt.rooms[roomID]; !ok {
+		return
+	}
+	rt.deactivate(roomID)
+	rt.rooms[roomID] = rt.loadRoom(roomID)
+}
+
+// Reload asks the runtime to rebuild roomID's scripts if the room is active.
+func (rt *WorldScriptRuntime) Reload(roomID int) {
+	rt.enqueue(func() { rt.reload(roomID) }, true)
+}
+
+func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
+	var objects []*scriptObject
+	room, err := rt.store.GetWorldRoomByID(rt.ctx, roomID)
+	if err != nil {
+		return nil
+	}
+	if room.ScriptEnabled && room.Script != "" {
+		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerRoom, room.ID}, room.Name, room.Script); obj != nil {
+			objects = append(objects, obj)
+		}
+	}
+	items, err := rt.store.ListWorldItems(rt.ctx, roomID)
+	if err != nil {
+		return objects
+	}
+	for _, item := range items {
+		if !item.ScriptEnabled || item.Script == "" {
+			continue
+		}
+		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerItem, item.ID}, item.Name, item.Script); obj != nil {
+			objects = append(objects, obj)
+		}
+	}
+	return objects
+}
+
+func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectKey, name, source string) *scriptObject {
+	log := rt.logFor(key)
+	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log}
+	s, err := script.New(source, script.Options{
+		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
+	}, &objectStore{rt: rt, key: key}, emitter)
+	if err != nil {
+		log.add("script failed to load: " + err.Error())
+		return nil
+	}
+	obj := &scriptObject{key: key, name: name, script: s, log: log}
+	obj.schedule(rt, time.Now())
+	return obj
+}
+
+// schedule sets the object's next tick from its current `tick` declaration.
+func (o *scriptObject) schedule(rt *WorldScriptRuntime, now time.Time) {
+	every := time.Duration(o.script.TickSeconds()) * rt.cfg.TickUnit
+	if every <= 0 {
+		o.nextTick = time.Time{}
+		return
+	}
+	if every < rt.cfg.MinTick {
+		every = rt.cfg.MinTick
+	}
+	o.nextTick = now.Add(every)
+}
+
+func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error {
+	if ev.Now == 0 {
+		ev.Now = time.Now().Unix()
+	}
+	err := obj.script.Dispatch(ev)
+	if err != nil {
+		obj.log.add(fmt.Sprintf("%s handler failed: %v", ev.Kind, err))
+	}
+	return err
+}
+
+func (rt *WorldScriptRuntime) handleEvent(msg WorldMessage) {
+	objects := rt.rooms[msg.RoomID]
+	if len(objects) == 0 {
+		return
+	}
+	ev := script.Event{Actor: msg.Username, Now: msg.Timestamp.Unix()}
+	switch msg.Kind {
+	case WorldEventEnter:
+		ev.Kind = "enter"
+	case WorldEventLeave:
+		ev.Kind = "leave"
+	case WorldEventSay:
+		ev.Kind, ev.Text = "say", msg.Body
+	default:
+		return
+	}
+	for _, obj := range objects {
+		rt.dispatch(obj, ev)
+	}
+}
+
+func (rt *WorldScriptRuntime) tick(now time.Time) {
+	for _, objects := range rt.rooms {
+		for _, obj := range objects {
+			if obj.nextTick.IsZero() || now.Before(obj.nextTick) {
+				continue
+			}
+			rt.dispatch(obj, script.Event{Kind: "tick", Now: now.Unix()})
+			obj.schedule(rt, now)
+		}
+	}
+}
+
+func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObject {
+	for _, obj := range rt.rooms[roomID] {
+		if obj.key == key {
+			return obj
+		}
+	}
+	return nil
+}
+
+// --- verbs --------------------------------------------------------------------
+
+// ItemVerbs lists the verbs the item's script declares. It works whether or not
+// the room is currently active; an item without a usable script has no verbs.
+func (rt *WorldScriptRuntime) ItemVerbs(ctx context.Context, roomID int, item WorldItem) ([]string, error) {
+	var verbs []string
+	err := rt.call(ctx, func() error {
+		if obj := rt.findObject(roomID, objectKey{WorldOwnerItem, item.ID}); obj != nil {
+			verbs = obj.script.Verbs()
+			return nil
+		}
+		if _, active := rt.rooms[roomID]; active || !item.ScriptEnabled || item.Script == "" {
+			return nil
+		}
+		// Room is idle: compile in a throwaway, side-effect-free sandbox just to
+		// read the verb table.
+		s, err := script.New(item.Script, script.Options{Name: item.Name, Timeout: rt.cfg.Timeout},
+			readOnlyStore{rt: rt, key: objectKey{WorldOwnerItem, item.ID}}, discardEmitter{})
+		if err != nil {
+			return nil
+		}
+		defer s.Close()
+		verbs = s.Verbs()
+		return nil
+	})
+	return verbs, err
+}
+
+// UseItem runs verb on the item's live script on behalf of actor.
+func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, actor, verb string, args []string) error {
+	return rt.call(ctx, func() error {
+		obj := rt.findObject(roomID, objectKey{WorldOwnerItem, itemID})
+		if obj == nil {
+			return ErrItemNotScripted
+		}
+		known := false
+		for _, v := range obj.script.Verbs() {
+			if v == verb {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return ErrVerbUnknown
+		}
+		if err := rt.dispatch(obj, script.Event{Kind: "verb", Actor: actor, Verb: verb, Args: args}); err != nil {
+			return ErrScriptFailed
+		}
+		return nil
+	})
+}
+
+// CheckSource compiles source in a throwaway sandbox and reports any error, so
+// authors see mistakes before a script is saved.
+func (rt *WorldScriptRuntime) CheckSource(ctx context.Context, source string) error {
+	return rt.call(ctx, func() error {
+		s, err := script.New(source, script.Options{Name: "check", Timeout: rt.cfg.Timeout}, nopStore{}, discardEmitter{})
+		if err != nil {
+			return &ScriptError{Err: err}
+		}
+		s.Close()
+		return nil
+	})
+}
+
+// ScriptError wraps a compile or load failure in an author's script.
+type ScriptError struct{ Err error }
+
+func (e *ScriptError) Error() string { return "script error: " + e.Err.Error() }
+func (e *ScriptError) Unwrap() error { return e.Err }
+
+// --- per-object plumbing --------------------------------------------------------
+
+// objectStore backs self:get/self:set with world_object_state.
+type objectStore struct {
+	rt  *WorldScriptRuntime
+	key objectKey
+}
+
+func (s *objectStore) Get(key string) (string, bool, error) {
+	return s.rt.store.GetWorldObjectState(s.rt.ctx, s.key.kind, s.key.id, key)
+}
+
+func (s *objectStore) Set(key, value string) error {
+	ctx := s.rt.ctx
+	if _, exists, err := s.rt.store.GetWorldObjectState(ctx, s.key.kind, s.key.id, key); err != nil {
+		return err
+	} else if !exists {
+		n, err := s.rt.store.CountWorldObjectState(ctx, s.key.kind, s.key.id)
+		if err != nil {
+			return err
+		}
+		if n >= s.rt.cfg.MaxStateKeys {
+			return fmt.Errorf("memory is full (%d keys)", s.rt.cfg.MaxStateKeys)
+		}
+	}
+	return s.rt.store.SetWorldObjectState(ctx, s.key.kind, s.key.id, key, value)
+}
+
+// readOnlyStore lets a throwaway script read memory without changing it.
+type readOnlyStore struct {
+	rt  *WorldScriptRuntime
+	key objectKey
+}
+
+func (s readOnlyStore) Get(key string) (string, bool, error) {
+	return s.rt.store.GetWorldObjectState(s.rt.ctx, s.key.kind, s.key.id, key)
+}
+func (s readOnlyStore) Set(string, string) error { return nil }
+
+type nopStore struct{}
+
+func (nopStore) Get(string) (string, bool, error) { return "", false, nil }
+func (nopStore) Set(string, string) error         { return nil }
+
+type discardEmitter struct{}
+
+func (discardEmitter) Say(string)          {}
+func (discardEmitter) Emote(string)        {}
+func (discardEmitter) Tell(string, string) {}
+func (discardEmitter) Occupants() []string { return nil }
+func (discardEmitter) Log(string)          {}
+
+// objectEmitter publishes a script's output into its room. Everything passes
+// through sanitizeWorldLine and a per-minute ceiling.
+//
+// Script output cannot impersonate a member: spoken lines carry the object's
+// name in square brackets (which usernames cannot contain), and emotes and
+// private lines are prefixed with the object's name.
+type objectEmitter struct {
+	rt     *WorldScriptRuntime
+	roomID int
+	name   string
+	log    *scriptLog
+
+	recent  []time.Time
+	limited bool
+}
+
+func (e *objectEmitter) allow() bool {
+	now := time.Now()
+	cutoff := now.Add(-time.Minute)
+	kept := e.recent[:0]
+	for _, t := range e.recent {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	e.recent = kept
+	if len(e.recent) >= e.rt.cfg.MaxEmitsPerMinute {
+		if !e.limited {
+			e.limited = true
+			e.log.add(fmt.Sprintf("rate limit of %d lines per minute reached; output dropped", e.rt.cfg.MaxEmitsPerMinute))
+		}
+		return false
+	}
+	e.limited = false
+	e.recent = append(e.recent, now)
+	return true
+}
+
+func (e *objectEmitter) line(text string) (string, bool) {
+	text, err := sanitizeWorldLine(text)
+	if err != nil {
+		e.log.add("output rejected: " + err.Error())
+		return "", false
+	}
+	if !e.allow() {
+		return "", false
+	}
+	return text, true
+}
+
+func (e *objectEmitter) Say(text string) {
+	if text, ok := e.line(text); ok {
+		e.rt.hub.Publish(WorldMessage{Kind: WorldEventSay, RoomID: e.roomID, Username: "[" + e.name + "]",
+			Body: text, Timestamp: time.Now(), fromScript: true})
+	}
+}
+
+func (e *objectEmitter) Emote(text string) {
+	if text, ok := e.line(text); ok {
+		e.rt.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
+			Body: "* " + e.name + " " + text, Timestamp: time.Now(), fromScript: true})
+	}
+}
+
+func (e *objectEmitter) Tell(actor, text string) {
+	if text, ok := e.line(text); ok {
+		e.rt.hub.Tell(e.roomID, actor, WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
+			Body: e.name + " whispers to you: " + text, Timestamp: time.Now(), fromScript: true})
+	}
+}
+
+func (e *objectEmitter) Occupants() []string {
+	occupants := e.rt.hub.Occupants(e.roomID)
+	names := make([]string, len(occupants))
+	for i, o := range occupants {
+		names[i] = o.Username
+	}
+	return names
+}
+
+func (e *objectEmitter) Log(text string) { e.log.add(text) }
+
+// scriptLog is a small in-memory ring of an object's recent log lines and
+// errors, visible to its author. It resets when the server restarts.
+type scriptLog struct {
+	mu    sync.Mutex
+	max   int
+	lines []string
+}
+
+func (l *scriptLog) add(text string) {
+	if len(text) > scriptLogLineSize {
+		text = text[:scriptLogLineSize]
+	}
+	line := time.Now().Format("15:04:05") + " " + text
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, line)
+	if len(l.lines) > l.max {
+		l.lines = l.lines[len(l.lines)-l.max:]
+	}
+}
+
+func (l *scriptLog) snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.lines...)
+}
+
+func (rt *WorldScriptRuntime) logFor(key objectKey) *scriptLog {
+	rt.logMu.Lock()
+	defer rt.logMu.Unlock()
+	l := rt.logs[key]
+	if l == nil {
+		l = &scriptLog{max: rt.cfg.LogLines}
+		rt.logs[key] = l
+	}
+	return l
+}
+
+// ScriptLog returns the recent log lines for an object, oldest first.
+func (rt *WorldScriptRuntime) ScriptLog(kind string, id int) []string {
+	return rt.logFor(objectKey{kind, id}).snapshot()
+}

@@ -28,12 +28,18 @@ var (
 	ErrRoomMessageEmpty       = errors.New("message cannot be empty")
 	ErrRoomMessageTooLong     = errors.New("message is too long")
 	ErrRoomMessageInvalid     = errors.New("message must be a single line")
+	ErrScriptTooLong          = errors.New("script is too long")
+	ErrItemNotScripted        = errors.New("that item has no active script")
+	ErrVerbUnknown            = errors.New("that item does not support that verb")
+	ErrVerbInvalid            = errors.New("verb or arguments are invalid")
+	ErrScriptFailed           = errors.New("the script failed; its author can see details in the script log")
 )
 
 const (
 	WorldNameMaxLength        = 80
 	WorldDescriptionMaxLength = 2000
 	WorldMessageMaxLength     = 1000
+	WorldScriptMaxLength      = 16 * 1024
 	worldEventBuffer          = 128
 )
 
@@ -104,6 +110,15 @@ type WorldStore interface {
 
 // WorldAccess is the authenticated interface used by a terminal session.
 type WorldAccess interface {
+	SetItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error
+	SetRoomScript(ctx context.Context, roomID int, source string, enabled bool) error
+	ItemScript(ctx context.Context, roomID int, slug string) (source string, enabled bool, err error)
+	RoomScript(ctx context.Context, roomID int) (source string, enabled bool, err error)
+	ItemScriptLog(ctx context.Context, roomID int, slug string) ([]string, error)
+	RoomScriptLog(ctx context.Context, roomID int) ([]string, error)
+	ItemVerbs(ctx context.Context, roomID int, slug string) ([]string, error)
+	UseItem(ctx context.Context, roomID int, slug, verb string, args []string) error
+
 	ListRooms(ctx context.Context) ([]WorldRoom, error)
 	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
 	CreateRoom(ctx context.Context, name, description string) (WorldRoom, error)
@@ -122,18 +137,32 @@ type WorldAccess interface {
 
 // WorldService composes persistent world storage with live, process-local presence.
 type WorldService struct {
-	store WorldStore
-	users UserService
-	hub   *WorldHub
+	store   WorldStore
+	users   UserService
+	hub     *WorldHub
+	runtime *WorldScriptRuntime
 }
 
+// NewWorldService creates the world service and starts its script runtime. Call
+// Close to stop the runtime.
 func NewWorldService(store WorldStore, users UserService) *WorldService {
-	return &WorldService{store: store, users: users, hub: NewWorldHub()}
+	return NewWorldServiceWithConfig(store, users, WorldScriptConfig{})
 }
+
+// NewWorldServiceWithConfig is NewWorldService with explicit script limits.
+func NewWorldServiceWithConfig(store WorldStore, users UserService, cfg WorldScriptConfig) *WorldService {
+	hub := NewWorldHub()
+	rt := NewWorldScriptRuntime(store, hub, cfg)
+	rt.Start(context.Background())
+	return &WorldService{store: store, users: users, hub: hub, runtime: rt}
+}
+
+// Close stops the script runtime and discards all script state.
+func (s *WorldService) Close() { s.runtime.Stop() }
 
 func (s *WorldService) NewSession(actorID int) *WorldSession {
 	return &WorldSession{
-		store: s.store, users: s.users, hub: s.hub,
+		store: s.store, users: s.users, hub: s.hub, runtime: s.runtime,
 		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
 	}
 }
@@ -142,6 +171,7 @@ type WorldSession struct {
 	store     WorldStore
 	users     UserService
 	hub       *WorldHub
+	runtime   *WorldScriptRuntime
 	actorID   int
 	sessionID uint64
 }
@@ -154,14 +184,20 @@ func (s *WorldSession) ListRooms(ctx context.Context) ([]WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	return s.store.ListWorldRooms(ctx)
+	rooms, err := s.store.ListWorldRooms(ctx)
+	for i := range rooms {
+		rooms[i].Script = ""
+	}
+	return rooms, err
 }
 
 func (s *WorldSession) GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	return s.store.GetWorldRoomBySlug(ctx, Slugify(slug))
+	room, err := s.store.GetWorldRoomBySlug(ctx, Slugify(slug))
+	room.Script = "" // source is only available through RoomScript
+	return room, err
 }
 
 func (s *WorldSession) CreateRoom(ctx context.Context, name, description string) (WorldRoom, error) {
@@ -294,7 +330,11 @@ func (s *WorldSession) ListItems(ctx context.Context, roomID int) ([]WorldItem, 
 	if _, err := s.roomByID(ctx, roomID); err != nil {
 		return nil, err
 	}
-	return s.store.ListWorldItems(ctx, roomID)
+	items, err := s.store.ListWorldItems(ctx, roomID)
+	for i := range items {
+		items[i].Script = "" // source is only available through ItemScript
+	}
+	return items, err
 }
 
 func (s *WorldSession) GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error) {
@@ -304,7 +344,9 @@ func (s *WorldSession) GetItemBySlug(ctx context.Context, roomID int, slug strin
 	if _, err := s.roomByID(ctx, roomID); err != nil {
 		return WorldItem{}, err
 	}
-	return s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	item.Script = ""
+	return item, err
 }
 
 func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) error {
@@ -328,6 +370,7 @@ func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) 
 	if err := s.store.DeleteWorldItem(ctx, roomID, Slugify(slug)); err != nil {
 		return err
 	}
+	s.runtime.Reload(roomID)
 	s.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: roomID, UserID: user.ID, Username: user.Username,
 		Body: user.Username + " removes " + item.Name + ".", Timestamp: time.Now()})
 	return nil
@@ -362,20 +405,32 @@ func (s *WorldSession) Say(ctx context.Context, roomID int, body string) error {
 	if !s.hub.HasSession(roomID, s.sessionID) {
 		return ErrPermissionDenied
 	}
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return ErrRoomMessageEmpty
-	}
-	if len([]rune(body)) > WorldMessageMaxLength {
-		return ErrRoomMessageTooLong
-	}
-	for _, r := range body {
-		if unicode.IsControl(r) {
-			return ErrRoomMessageInvalid
-		}
+	body, err = sanitizeWorldLine(body)
+	if err != nil {
+		return err
 	}
 	s.hub.Publish(WorldMessage{RoomID: roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
 	return nil
+}
+
+// sanitizeWorldLine applies the single rule for any text that becomes a line in
+// a room, whether typed by a member or emitted by a script: trimmed, non-empty,
+// bounded, and free of control characters (so it cannot span lines or carry
+// terminal escapes).
+func sanitizeWorldLine(body string) (string, error) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return "", ErrRoomMessageEmpty
+	}
+	if len([]rune(body)) > WorldMessageMaxLength {
+		return "", ErrRoomMessageTooLong
+	}
+	for _, r := range body {
+		if unicode.IsControl(r) {
+			return "", ErrRoomMessageInvalid
+		}
+	}
+	return body, nil
 }
 
 type WorldOccupant struct {
@@ -401,6 +456,10 @@ type WorldMessage struct {
 	Username  string
 	Body      string
 	Timestamp time.Time
+
+	// fromScript marks output produced by a world script. The runtime never
+	// feeds these back to scripts, which prevents feedback loops.
+	fromScript bool
 }
 
 type WorldSubscription struct {
@@ -417,9 +476,32 @@ type worldSubscriber struct {
 
 // WorldHub maintains live room occupancy. Room state itself remains in storage.
 type WorldHub struct {
-	mu     sync.RWMutex
-	nextID uint64
-	rooms  map[int]map[uint64]worldSubscriber
+	mu       sync.RWMutex
+	nextID   uint64
+	rooms    map[int]map[uint64]worldSubscriber
+	observer WorldObserver
+}
+
+// WorldObserver is notified of room lifecycle and every published event. It is
+// called without the hub's lock held, but methods should still be quick: they
+// run on the goroutine that triggered the event.
+type WorldObserver interface {
+	RoomActivated(roomID int)
+	RoomIdled(roomID int)
+	Observe(msg WorldMessage)
+}
+
+// SetObserver installs (or, with nil, removes) the hub's observer.
+func (h *WorldHub) SetObserver(observer WorldObserver) {
+	h.mu.Lock()
+	h.observer = observer
+	h.mu.Unlock()
+}
+
+func (h *WorldHub) currentObserver() WorldObserver {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.observer
 }
 
 func NewWorldHub() *WorldHub {
@@ -431,14 +513,20 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 	h.mu.Lock()
 	h.nextID++
 	subID := h.nextID
+	activated := false
 	if h.rooms[roomID] == nil {
 		h.rooms[roomID] = make(map[uint64]worldSubscriber)
+		activated = true
 	}
 	alreadyPresent := h.userPresentLocked(roomID, userID)
 	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events}
 	occupants := h.occupantsLocked(roomID)
+	observer := h.observer
 	h.mu.Unlock()
 
+	if activated && observer != nil {
+		observer.RoomActivated(roomID)
+	}
 	if !alreadyPresent {
 		h.Publish(WorldMessage{Kind: WorldEventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
 	}
@@ -448,7 +536,7 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 	cancel := func() {
 		once.Do(func() {
 			h.mu.Lock()
-			stillPresent := false
+			stillPresent, idled := false, false
 			if subscribers := h.rooms[roomID]; subscribers != nil {
 				if subscriber, ok := subscribers[subID]; ok {
 					delete(subscribers, subID)
@@ -457,11 +545,16 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 				stillPresent = h.userPresentLocked(roomID, userID)
 				if len(subscribers) == 0 {
 					delete(h.rooms, roomID)
+					idled = true
 				}
 			}
+			observer := h.observer
 			h.mu.Unlock()
 			if !stillPresent {
 				h.Publish(WorldMessage{Kind: WorldEventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+			}
+			if idled && observer != nil {
+				observer.RoomIdled(roomID)
 			}
 			close(done)
 		})
@@ -530,23 +623,42 @@ func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {
 	return false
 }
 
-func (h *WorldHub) Publish(message WorldMessage) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for _, subscriber := range h.rooms[message.RoomID] {
+// deliver sends without ever blocking the publisher: if a subscriber's buffer is
+// full, its oldest event is discarded to make room.
+func deliver(events chan WorldMessage, message WorldMessage) {
+	select {
+	case events <- message:
+	default:
 		select {
-		case subscriber.events <- message:
+		case <-events:
 		default:
-			select {
-			case <-subscriber.events:
-			default:
-			}
-			select {
-			case subscriber.events <- message:
-			default:
-			}
+		}
+		select {
+		case events <- message:
+		default:
 		}
 	}
 }
 
-var _ WorldAccess = (*WorldSession)(nil)
+func (h *WorldHub) Publish(message WorldMessage) {
+	h.mu.RLock()
+	for _, subscriber := range h.rooms[message.RoomID] {
+		deliver(subscriber.events, message)
+	}
+	observer := h.observer
+	h.mu.RUnlock()
+	if observer != nil {
+		observer.Observe(message)
+	}
+}
+
+// Tell delivers message only to the named user's subscribers in the room.
+func (h *WorldHub) Tell(roomID int, username string, message WorldMessage) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, subscriber := range h.rooms[roomID] {
+		if subscriber.user.Username == username {
+			deliver(subscriber.events, message)
+		}
+	}
+}

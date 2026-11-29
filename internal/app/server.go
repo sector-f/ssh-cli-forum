@@ -56,6 +56,7 @@ func Run(cfg Config) error {
 	}()
 
 	world := service.NewWorldService(store, store)
+	defer world.Close()
 	accounts := service.NewAccountService(store)
 
 	server, err := wish.NewServer(
