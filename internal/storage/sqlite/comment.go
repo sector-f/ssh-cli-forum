@@ -35,9 +35,7 @@ func (s *Store) ListCommentsPage(ctx context.Context, threadID, page, pageSize i
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM comments WHERE thread_id = ? AND deleted_at IS NULL", threadID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.thread_id, c.author_id, c.body, c.posted_at,
-		u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at
-		FROM comments c JOIN users u ON u.id = c.author_id
+	rows, err := s.db.QueryContext(ctx, commentSelect+`
 		WHERE c.thread_id = ? AND c.deleted_at IS NULL
 		ORDER BY c.posted_at ASC, c.id ASC LIMIT ? OFFSET ?`, threadID, pageSize, (page-1)*pageSize)
 	if err != nil {
@@ -46,17 +44,10 @@ func (s *Store) ListCommentsPage(ctx context.Context, threadID, page, pageSize i
 	defer rows.Close()
 	var comments []service.Comment
 	for rows.Next() {
-		var c service.Comment
-		var authorID int
-		var posted, created, last sql.NullString
-		var display, role, status string
-		if err := rows.Scan(&c.ID, &c.ThreadID, &authorID, &c.Body, &posted,
-			&c.Author.Username, &display, &role, &status, &created, &last); err != nil {
+		c, err := scanComment(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		c.PostedAt = parseTime(posted.String)
-		c.Author.ID, c.Author.DisplayName, c.Author.Role, c.Author.Status = authorID, display, role, status
-		c.Author.CreatedAt, c.Author.LastSeenAt = parseTime(created.String), parseTime(last.String)
 		comments = append(comments, c)
 	}
 	return comments, total, rows.Err()
@@ -86,24 +77,24 @@ func (s *Store) DeleteComment(ctx context.Context, id int) error {
 }
 
 func (s *Store) GetCommentByID(ctx context.Context, id int) (service.Comment, error) {
+	return scanComment(s.db.QueryRowContext(ctx, commentSelect+" WHERE c.id = ? AND c.deleted_at IS NULL", id))
+}
+
+const commentSelect = `SELECT c.id, c.thread_id, c.author_id, c.body, c.posted_at,
+	u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at
+	FROM comments c JOIN users u ON u.id = c.author_id`
+
+func scanComment(row rowScanner) (service.Comment, error) {
 	var c service.Comment
-	var authorID int
 	var posted, created, last sql.NullString
-	var display, role, status string
-	err := s.db.QueryRowContext(ctx, `SELECT c.id, c.thread_id, c.author_id, c.body, c.posted_at,
-		u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at
-		FROM comments c JOIN users u ON u.id = c.author_id
-		WHERE c.id = ? AND c.deleted_at IS NULL`, id).Scan(
-		&c.ID, &c.ThreadID, &authorID, &c.Body, &posted,
-		&c.Author.Username, &display, &role, &status, &created, &last)
-	if errors.Is(err, sql.ErrNoRows) {
-		return service.Comment{}, service.ErrCommentNotFound
-	}
-	if err != nil {
+	if err := row.Scan(&c.ID, &c.ThreadID, &c.Author.ID, &c.Body, &posted,
+		&c.Author.Username, &c.Author.DisplayName, &c.Author.Role, &c.Author.Status, &created, &last); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return service.Comment{}, service.ErrCommentNotFound
+		}
 		return service.Comment{}, err
 	}
 	c.PostedAt = parseTime(posted.String)
-	c.Author.ID, c.Author.DisplayName, c.Author.Role, c.Author.Status = authorID, display, role, status
 	c.Author.CreatedAt, c.Author.LastSeenAt = parseTime(created.String), parseTime(last.String)
 	return c, nil
 }

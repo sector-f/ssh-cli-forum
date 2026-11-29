@@ -30,3 +30,6 @@ func nullableText(value sql.NullString) string {
 	}
 	return ""
 }
+
+// rowScanner is satisfied by both *sql.Row and *sql.Rows.
+type rowScanner interface{ Scan(...any) error }

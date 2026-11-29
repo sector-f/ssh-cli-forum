@@ -79,7 +79,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (service
 
 const userSelect = `SELECT id, username, display_name, role, status, created_at, last_seen_at FROM users`
 
-func scanUser(row *sql.Row) (service.User, error) {
+func scanUser(row rowScanner) (service.User, error) {
 	var u service.User
 	var created, last sql.NullString
 	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &created, &last); err != nil {
@@ -142,12 +142,10 @@ func (s *Store) ListUsers(ctx context.Context) ([]service.User, error) {
 	defer rows.Close()
 	var users []service.User
 	for rows.Next() {
-		var u service.User
-		var created, last sql.NullString
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &created, &last); err != nil {
+		u, err := scanUser(rows)
+		if err != nil {
 			return nil, err
 		}
-		u.CreatedAt, u.LastSeenAt = parseTime(created.String), parseTime(last.String)
 		users = append(users, u)
 	}
 	return users, rows.Err()
