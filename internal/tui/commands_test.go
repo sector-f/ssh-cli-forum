@@ -145,6 +145,10 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	root := rootNode()
 	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
+	rooms := &pathNode{name: "rooms", object: roomsDirectory{}, parent: world}
+	roomData := service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop"}
+	room := &pathNode{name: "workshop", object: roomObject{room: roomData}, parent: rooms}
+	items := &pathNode{name: "items", object: itemsDirectory{room: roomData}, parent: room}
 
 	board := boardNode(service.Board{ID: 1, Slug: "general"})
 	topic := topicNode(service.Board{ID: 1, Slug: "general"}, 12)
@@ -156,6 +160,8 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 		want     []string
 	}{
 		{name: "world location", location: world, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
+		{name: "room location", location: room, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
+		{name: "inherited room commands", location: items, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
 		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Posting"}},
 		{name: "topic location shadows global posting command", location: topic, role: service.RoleMember, want: []string{"Topic", "General", "Navigation"}},
 		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Posting", "Administration"}},
