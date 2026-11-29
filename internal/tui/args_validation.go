@@ -8,7 +8,12 @@ type commandArgsValidator func(command, []string) error
 
 // NoArgs accepts only commands with no positional arguments.
 func NoArgs() commandArgsValidator {
-	return ExactArgs(0)
+	return func(cmd command, args []string) error {
+		if len(args) == 0 {
+			return nil
+		}
+		return fmt.Errorf("%s accepts no arguments, received %d", cmd.Name, len(args))
+	}
 }
 
 // ExactArgs requires exactly n positional arguments.
