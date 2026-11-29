@@ -86,10 +86,10 @@ type BoardService interface {
 
 // UserSession is the application-facing account contract exposed to a terminal
 // session. Session implements it with actor authorization rather than exposing
-// the store directly.
+// the store directly, so it lists only the operations a session may perform —
+// not the full UserService persistence contract.
 type UserSession interface {
 	GetUserByID(ctx context.Context, id int) (User, error)
-	GetUserByUsername(ctx context.Context, username string) (User, error)
 	GetUserProfileByUsername(ctx context.Context, username string) (UserProfile, error)
 	ListUserProfiles(ctx context.Context) ([]UserProfile, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
@@ -99,8 +99,23 @@ type UserSession interface {
 	SetUserStatus(ctx context.Context, username, status string) error
 }
 
-// BoardSession is the application-facing forum contract. Session implements
-// its mutations with actor authorization rather than exposing the store.
+// BoardSession is the application-facing forum contract exposed to a terminal
+// session. Like UserSession, it enumerates only the operations a session may
+// perform rather than embedding the BoardService persistence contract, so a new
+// store method is never exposed to callers without a deliberate addition here.
+// Session implements the mutations with actor authorization.
 type BoardSession interface {
-	BoardService
+	ListBoards(ctx context.Context) ([]BoardListing, error)
+	GetBoardByID(ctx context.Context, id int) (Board, error)
+	GetBoardBySlug(ctx context.Context, slug string) (Board, error)
+	GetThreadByID(ctx context.Context, id int) (Thread, error)
+	ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]ThreadListing, int, error)
+	RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error)
+	ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]Comment, int, error)
+	CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error)
+	CreateComment(ctx context.Context, threadID, authorID int, body string) error
+	DeleteThread(ctx context.Context, id int) error
+	DeleteComment(ctx context.Context, id int) error
+	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error
+	SetBoardStatus(ctx context.Context, slug, status string) error
 }

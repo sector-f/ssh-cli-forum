@@ -28,7 +28,7 @@ type sessionModel struct {
 	session ssh.Session
 	ctx     context.Context
 	users   service.UserSession
-	boards  service.BoardService
+	boards  service.BoardSession
 	world   service.WorldAccess
 	user    service.User
 
@@ -720,8 +720,6 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 	}
 	m.addOutput("Reply deleted.")
 }
-
-func (m *sessionModel) isAdmin() bool { return m.user.HasCapability(service.CapabilityAdmin) }
 
 func (m *sessionModel) targetID(args []string) (int, error) {
 	if len(args) == 0 {
