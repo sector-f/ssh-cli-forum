@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -36,6 +37,8 @@ const (
 	WorldMessageMaxLength     = 1000
 	worldEventBuffer          = 128
 )
+
+var nextWorldSessionID atomic.Uint64
 
 type WorldRoom struct {
 	ID          int
@@ -113,14 +116,18 @@ func NewWorldService(store WorldStore, users UserService) *WorldService {
 }
 
 func (s *WorldService) NewSession(actorID int) *WorldSession {
-	return &WorldSession{store: s.store, users: s.users, hub: s.hub, actorID: actorID}
+	return &WorldSession{
+		store: s.store, users: s.users, hub: s.hub,
+		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
+	}
 }
 
 type WorldSession struct {
-	store   WorldStore
-	users   UserService
-	hub     *WorldHub
-	actorID int
+	store     WorldStore
+	users     UserService
+	hub       *WorldHub
+	actorID   int
+	sessionID uint64
 }
 
 func (s *WorldSession) actor(ctx context.Context) (User, error) {
@@ -316,7 +323,7 @@ func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscript
 	if _, err := s.roomByID(ctx, roomID); err != nil {
 		return WorldSubscription{}, err
 	}
-	return s.hub.Join(ctx, roomID, user.ID, user.Username), nil
+	return s.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
 }
 
 func (s *WorldSession) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
@@ -334,7 +341,7 @@ func (s *WorldSession) Say(ctx context.Context, roomID int, body string) error {
 	if err != nil {
 		return err
 	}
-	if !s.hub.HasUser(roomID, user.ID) {
+	if !s.hub.HasSession(roomID, s.sessionID) {
 		return ErrPermissionDenied
 	}
 	body = strings.TrimSpace(body)
@@ -373,8 +380,9 @@ type WorldSubscription struct {
 }
 
 type worldSubscriber struct {
-	user   WorldOccupant
-	events chan WorldMessage
+	sessionID uint64
+	user      WorldOccupant
+	events    chan WorldMessage
 }
 
 // WorldHub maintains live room occupancy. Room state itself remains in storage.
@@ -388,7 +396,7 @@ func NewWorldHub() *WorldHub {
 	return &WorldHub{rooms: make(map[int]map[uint64]worldSubscriber)}
 }
 
-func (h *WorldHub) Join(ctx context.Context, roomID, userID int, username string) WorldSubscription {
+func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userID int, username string) WorldSubscription {
 	events := make(chan WorldMessage, worldEventBuffer)
 	h.mu.Lock()
 	h.nextID++
@@ -396,7 +404,7 @@ func (h *WorldHub) Join(ctx context.Context, roomID, userID int, username string
 	if h.rooms[roomID] == nil {
 		h.rooms[roomID] = make(map[uint64]worldSubscriber)
 	}
-	h.rooms[roomID][subID] = worldSubscriber{user: WorldOccupant{UserID: userID, Username: username}, events: events}
+	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events}
 	occupants := h.occupantsLocked(roomID)
 	h.mu.Unlock()
 
@@ -451,11 +459,11 @@ func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
 	return h.occupantsLocked(roomID)
 }
 
-func (h *WorldHub) HasUser(roomID, userID int) bool {
+func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, subscriber := range h.rooms[roomID] {
-		if subscriber.user.UserID == userID {
+		if subscriber.sessionID == sessionID {
 			return true
 		}
 	}
