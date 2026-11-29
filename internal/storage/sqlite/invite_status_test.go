@@ -9,9 +9,10 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// StatusAt (display) and CreateUser (enforcement) each encode the precedence
-// revoked > expired > redeemed. This test fails if they ever disagree about
-// whether, and why, an invite is unusable.
+// StatusAt (display) and CreateUser (enforcement) both derive from
+// Invite.RedeemableAt (redeemed > revoked > expired). This test checks the store
+// feeds them consistent data, and fails if they ever disagree about whether, and
+// why, an invite is unusable.
 func TestInviteStatusAgreesWithRegistration(t *testing.T) {
 	ctx := context.Background()
 	past := func() string { return time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano) }
@@ -40,18 +41,21 @@ func TestInviteStatusAgreesWithRegistration(t *testing.T) {
 			mustNoErr(t, s.CreateInvite(ctx, code, time.Now().Add(time.Hour)))
 			mustNoErr(t, s.CreateUser(ctx, "redeemer", []byte{9}, code, service.RoleMember))
 		}, "redeemed by redeemer", service.ErrInviteUsed},
+		// RevokeInvite refuses redeemed invites, so force the state directly.
 		{"redeemed then revoked", func(t *testing.T, s *Store, code string) {
 			mustNoErr(t, s.CreateInvite(ctx, code, time.Now().Add(time.Hour)))
 			mustNoErr(t, s.CreateUser(ctx, "redeemer", []byte{9}, code, service.RoleMember))
-			mustNoErr(t, s.RevokeInvite(ctx, code))
-		}, "revoked", service.ErrInviteRevoked},
+			if _, err := s.db.Exec("UPDATE invites SET revoked_at = ? WHERE code = ?", nowText(), code); err != nil {
+				t.Fatal(err)
+			}
+		}, "redeemed by redeemer", service.ErrInviteUsed},
 		{"redeemed then expired", func(t *testing.T, s *Store, code string) {
 			mustNoErr(t, s.CreateInvite(ctx, code, time.Now().Add(time.Hour)))
 			mustNoErr(t, s.CreateUser(ctx, "redeemer", []byte{9}, code, service.RoleMember))
 			if _, err := s.db.Exec("UPDATE invites SET expires_at = ? WHERE code = ?", past(), code); err != nil {
 				t.Fatal(err)
 			}
-		}, "expired", service.ErrInviteExpired},
+		}, "redeemed by redeemer", service.ErrInviteUsed},
 	}
 
 	for _, tt := range tests {

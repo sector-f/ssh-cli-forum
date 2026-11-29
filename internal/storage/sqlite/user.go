@@ -14,7 +14,7 @@ import (
 )
 
 // CreateUser registers a user against an invite. The invite's validity
-// (existing, not revoked, not expired, not redeemed) is checked in the same
+// (existing and passing service.Invite.RedeemableAt) is checked in the same
 // transaction as the insert, so a concurrent revoke or redemption cannot slip
 // in between the check and the write.
 func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error {
@@ -27,29 +27,15 @@ func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, 
 	}
 	defer tx.Rollback()
 
-	var expires string
-	var revoked sql.NullString
-	err = tx.QueryRowContext(ctx, "SELECT expires_at, revoked_at FROM invites WHERE code = ?", inviteCode).Scan(&expires, &revoked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return service.ErrInviteInvalid
-	}
+	inv, err := loadInvite(ctx, tx, inviteCode)
 	if err != nil {
-		return fmt.Errorf("load invitation: %w", err)
+		return err
 	}
-	if revoked.Valid && revoked.String != "" {
-		return service.ErrInviteRevoked
-	}
-	if time.Now().After(parseTime(expires)) {
-		return service.ErrInviteExpired
-	}
-	var exists int
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE invite_code = ?)", inviteCode).Scan(&exists); err != nil {
-		return fmt.Errorf("check redeemed invitation: %w", err)
-	}
-	if exists != 0 {
-		return service.ErrInviteUsed
+	if err := inv.RedeemableAt(time.Now()); err != nil {
+		return err
 	}
 
+	var exists int
 	_, err = tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
 		VALUES (?, ?, ?, ?, 'active', ?)`,
 		username, pubKey, inviteCode, role, nowText())

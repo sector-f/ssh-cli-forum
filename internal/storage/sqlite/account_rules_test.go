@@ -143,3 +143,47 @@ func TestCreateUserRules(t *testing.T) {
 		t.Fatalf("invite consumed by a failed registration: %v", err)
 	}
 }
+
+func TestRevokeInviteRules(t *testing.T) {
+	ctx := context.Background()
+	s := openHandles(t, 1)[0]
+	future := time.Now().Add(time.Hour)
+	for _, code := range []string{"fresh", "used"} {
+		if err := s.CreateInvite(ctx, code, future); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreateUser(ctx, "alice", []byte{1}, "used", service.RoleMember); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RevokeInvite(ctx, "used"); !errors.Is(err, service.ErrInviteRedeemed) {
+		t.Fatalf("revoke redeemed: err = %v, want ErrInviteRedeemed", err)
+	}
+	if err := s.RevokeInvite(ctx, "missing"); !errors.Is(err, service.ErrInviteInvalid) {
+		t.Fatalf("revoke unknown: err = %v, want ErrInviteInvalid", err)
+	}
+	if err := s.RevokeInvite(ctx, "fresh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeInvite(ctx, "fresh"); err != nil {
+		t.Fatalf("revoking twice: err = %v, want no-op", err)
+	}
+
+	invites, err := s.ListInvites(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, inv := range invites {
+		switch inv.Code {
+		case "used":
+			if !inv.RevokedAt.IsZero() || inv.RedeemedBy != "alice" {
+				t.Errorf("redeemed invite was modified: %+v", inv)
+			}
+		case "fresh":
+			if inv.RevokedAt.IsZero() {
+				t.Errorf("fresh invite not revoked: %+v", inv)
+			}
+		}
+	}
+}

@@ -21,6 +21,10 @@ var (
 	ErrInviteInvalid = errors.New("invalid invite code")
 	ErrInviteRevoked = errors.New("invite code has been revoked")
 
+	// ErrInviteRedeemed is returned when revoking an invite that has already
+	// been used to register an account.
+	ErrInviteRedeemed = errors.New("invite has already been redeemed and cannot be revoked")
+
 	ErrBoardNotFound      = errors.New("board not found")
 	ErrThreadNotFound     = errors.New("topic not found")
 	ErrCommentNotFound    = errors.New("reply not found")
@@ -48,9 +52,9 @@ type AccountStore interface {
 
 	// CreateUser registers a user against an invitation in one transaction.
 	// It returns, in this order of precedence: ErrInviteInvalid (no such code),
-	// ErrInviteRevoked, ErrInviteExpired, ErrInviteUsed (already redeemed), and
-	// finally ErrUserExists (username taken, case-insensitively). A failed call
-	// must not consume the invitation.
+	// then the result of Invite.RedeemableAt (ErrInviteUsed, ErrInviteRevoked,
+	// ErrInviteExpired), and finally ErrUserExists (username taken,
+	// case-insensitively). A failed call must not consume the invitation.
 	CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error
 
 	// BootstrapAdmin creates the first administrator together with its invite.
@@ -76,6 +80,9 @@ type UserService interface {
 	GetUserByUsername(ctx context.Context, username string) (User, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
+	// RevokeInvite revokes an unredeemed invite. It returns ErrInviteInvalid for
+	// an unknown code and ErrInviteRedeemed if the invite has already been used.
+	// Revoking an already-revoked invite is a no-op.
 	RevokeInvite(ctx context.Context, code string) error
 	GetUserByID(ctx context.Context, id int) (User, error)
 	UserAuthenticator
