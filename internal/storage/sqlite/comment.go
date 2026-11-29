@@ -80,21 +80,21 @@ func (s *Store) GetCommentByID(ctx context.Context, id int) (service.Comment, er
 	return scanComment(s.db.QueryRowContext(ctx, commentSelect+" WHERE c.id = ? AND c.deleted_at IS NULL", id))
 }
 
-const commentSelect = `SELECT c.id, c.thread_id, c.author_id, c.body, c.posted_at,
-	u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at
+const commentSelect = `SELECT c.id, c.thread_id, c.body, c.posted_at, ` + userColumns + `
 	FROM comments c JOIN users u ON u.id = c.author_id`
 
 func scanComment(row rowScanner) (service.Comment, error) {
 	var c service.Comment
-	var posted, created, last sql.NullString
-	if err := row.Scan(&c.ID, &c.ThreadID, &c.Author.ID, &c.Body, &posted,
-		&c.Author.Username, &c.Author.DisplayName, &c.Author.Role, &c.Author.Status, &created, &last); err != nil {
+	var posted sql.NullString
+	var author userScan
+	dest := append([]any{&c.ID, &c.ThreadID, &c.Body, &posted}, author.dest(&c.Author)...)
+	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return service.Comment{}, service.ErrCommentNotFound
 		}
 		return service.Comment{}, err
 	}
 	c.PostedAt = parseTime(posted.String)
-	c.Author.CreatedAt, c.Author.LastSeenAt = parseTime(created.String), parseTime(last.String)
+	author.finish(&c.Author)
 	return c, nil
 }

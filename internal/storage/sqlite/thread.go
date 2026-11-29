@@ -19,27 +19,22 @@ func (s *Store) CreateThreadWithBody(ctx context.Context, title, body string, bo
 }
 
 const threadSelect = `SELECT t.id, t.title, t.board_id, t.body,
-	t.created_at, t.last_activity_at,
-	u.username, u.display_name, u.role, u.status, u.id, u.created_at, u.last_seen_at,
+	t.created_at, t.last_activity_at, ` + userColumns + `,
 	(SELECT COUNT(*) FROM comments c WHERE c.thread_id = t.id AND c.deleted_at IS NULL)
 	FROM threads t JOIN users u ON u.id = t.author_id`
 
-func scanThreadListing(row interface{ Scan(...interface{}) error }) (service.ThreadListing, error) {
+func scanThreadListing(row rowScanner) (service.ThreadListing, error) {
 	var t service.ThreadListing
-	var boardID int
-	var created, activity, userCreated, userLast sql.NullString
-	var role, userStatus, display string
-	var authorID int
-	err := row.Scan(&t.ID, &t.Title, &boardID, &t.Body,
-		&created, &activity, &t.Author.Username, &display, &role, &userStatus,
-		&authorID, &userCreated, &userLast, &t.ReplyCount)
-	if err != nil {
+	var created, activity sql.NullString
+	var author userScan
+	dest := []any{&t.ID, &t.Title, &t.BoardID, &t.Body, &created, &activity}
+	dest = append(dest, author.dest(&t.Author)...)
+	dest = append(dest, &t.ReplyCount)
+	if err := row.Scan(dest...); err != nil {
 		return service.ThreadListing{}, err
 	}
-	t.BoardID = boardID
 	t.CreatedAt, t.LastActivityAt = parseTime(created.String), parseTime(activity.String)
-	t.Author.ID, t.Author.DisplayName, t.Author.Role, t.Author.Status = authorID, display, role, userStatus
-	t.Author.CreatedAt, t.Author.LastSeenAt = parseTime(userCreated.String), parseTime(userLast.String)
+	author.finish(&t.Author)
 	return t, nil
 }
 

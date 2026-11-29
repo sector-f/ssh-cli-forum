@@ -106,18 +106,37 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (service
 	return scanUser(s.db.QueryRowContext(ctx, userSelect+" WHERE username = ? COLLATE NOCASE", username))
 }
 
-const userSelect = `SELECT id, username, display_name, role, status, created_at, last_seen_at FROM users`
+// userColumns is the projection every query that loads a service.User uses; the
+// users table must be aliased as "u" (as a JOIN does naturally). Scan it with
+// userScan so the column list and its conversion live in one place: adding a
+// column to service.User means editing userColumns, dest, and finish, and nothing
+// else.
+const userColumns = `u.id, u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at`
+
+const userSelect = `SELECT ` + userColumns + ` FROM users u`
+
+// userScan scans userColumns into a service.User. The nullable timestamp columns
+// are held until finish converts them.
+type userScan struct{ created, last sql.NullString }
+
+func (s *userScan) dest(u *service.User) []any {
+	return []any{&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &s.created, &s.last}
+}
+
+func (s *userScan) finish(u *service.User) {
+	u.CreatedAt, u.LastSeenAt = parseTime(s.created.String), parseTime(s.last.String)
+}
 
 func scanUser(row rowScanner) (service.User, error) {
 	var u service.User
-	var created, last sql.NullString
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &created, &last); err != nil {
+	var scan userScan
+	if err := row.Scan(scan.dest(&u)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return service.User{}, service.ErrUserNotFound
 		}
 		return service.User{}, err
 	}
-	u.CreatedAt, u.LastSeenAt = parseTime(created.String), parseTime(last.String)
+	scan.finish(&u)
 	return u, nil
 }
 
@@ -129,10 +148,10 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 	}
 	var keyBytes []byte
 	var user service.User
-	var created, last sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT pubkey, id, username, display_name, role, status, created_at, last_seen_at
-		FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(
-		&keyBytes, &user.ID, &user.Username, &user.DisplayName, &user.Role, &user.Status, &created, &last,
+	var scan userScan
+	err := s.db.QueryRowContext(ctx, `SELECT u.pubkey, `+userColumns+`
+		FROM users u WHERE u.username = ? COLLATE NOCASE`, username).Scan(
+		append([]any{&keyBytes}, scan.dest(&user)...)...,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.User{}, false, nil
@@ -143,7 +162,7 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 	if !bytes.Equal(keyBytes, givenKey) {
 		return service.User{}, false, nil
 	}
-	user.CreatedAt, user.LastSeenAt = parseTime(created.String), parseTime(last.String)
+	scan.finish(&user)
 	return user, true, nil
 }
 
