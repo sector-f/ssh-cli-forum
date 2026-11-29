@@ -126,6 +126,13 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	if err := alice.CreateItem(ctx, room.ID, "note", "A note left behind."); err != nil {
 		t.Fatal(err)
 	}
+	destination, err := alice.CreateRoom(ctx, "Destination", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.CreateDoor(ctx, room.ID, "exit", destination.Slug, "entrance"); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -145,5 +152,14 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	items, err := reopened.ListWorldItems(ctx, persisted.ID)
 	if err != nil || len(items) != 1 || items[0].Description != "A note left behind." {
 		t.Fatalf("persisted items = %+v, error = %v", items, err)
+	}
+
+	persistedDoors, err := reopened.ListWorldDoors(ctx, persisted.ID)
+	if err != nil || len(persistedDoors) != 1 || persistedDoors[0].TargetRoomSlug != destination.Slug {
+		t.Fatalf("persisted doors = %+v, error = %v", persistedDoors, err)
+	}
+	persistedReturnDoors, err := reopened.ListWorldDoors(ctx, destination.ID)
+	if err != nil || len(persistedReturnDoors) != 1 || persistedReturnDoors[0].TargetRoomSlug != persisted.Slug {
+		t.Fatalf("persisted reciprocal doors = %+v, error = %v", persistedReturnDoors, err)
 	}
 }
