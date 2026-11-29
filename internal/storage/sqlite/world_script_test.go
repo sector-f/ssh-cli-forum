@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -813,5 +814,31 @@ end
 	}
 	if _, err := w.alice.ExamineItem(w.ctx, w.room.ID, "nothing"); err != service.ErrItemNotFound {
 		t.Fatalf("ExamineItem(missing) = %v, want ErrItemNotFound", err)
+	}
+}
+
+func TestScriptOutputCeilingSurvivesReload(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxEmitsPerMinute = 3 })
+	const src = `function on_say(ev) room.say("echo " .. ev.text) end`
+	w.item("echo", src)
+	alice := w.join(w.alice)
+
+	for i := 1; i <= 3; i++ {
+		w.say(fmt.Sprintf("m%d", i))
+		waitFor(t, alice, "echo", fromScriptLine("[echo]", fmt.Sprintf("echo m%d", i)))
+	}
+	// Re-saving reloads the room's scripts with fresh emitters; the object's
+	// per-minute allowance must not start over.
+	if err := w.bob.SetItemScript(w.ctx, w.room.ID, "echo", src, true); err != nil {
+		t.Fatal(err)
+	}
+	w.say("after reload")
+	for _, m := range collect(alice, 300*time.Millisecond) {
+		if m.Username == "[echo]" {
+			t.Fatalf("object spoke again after a reload despite hitting its ceiling: %q", m.Body)
+		}
+	}
+	if !strings.Contains(w.scriptLog("echo"), "rate limit") {
+		t.Fatalf("log does not mention the rate limit:\n%s", w.scriptLog("echo"))
 	}
 }

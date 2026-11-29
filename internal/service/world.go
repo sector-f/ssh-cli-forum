@@ -407,6 +407,7 @@ func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) 
 		return err
 	}
 	s.runtime.Reload(roomID)
+	s.runtime.Forget(WorldOwnerItem, item.ID)
 	s.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: roomID, UserID: user.ID, Username: user.Username,
 		Body: user.Username + " removes " + item.Name + ".", Timestamp: time.Now()})
 	return nil

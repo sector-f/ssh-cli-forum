@@ -115,6 +115,11 @@ type WorldScriptRuntime struct {
 
 	// owned by the run loop goroutine:
 	rooms map[int][]*scriptObject
+	// limits holds each object's output rate state. It is keyed by object, not
+	// held by the per-activation emitter, so emptying and refilling a room or
+	// re-saving a script does not reset the per-minute ceiling. Emitters only run
+	// inside script handlers, which only run on the run loop goroutine.
+	limits map[objectKey]*rateState
 
 	logMu sync.Mutex
 	logs  map[objectKey]*scriptLog
@@ -124,13 +129,14 @@ type WorldScriptRuntime struct {
 // Call Start to begin processing.
 func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfig) *WorldScriptRuntime {
 	rt := &WorldScriptRuntime{
-		store: store,
-		hub:   hub,
-		cfg:   cfg.withDefaults(),
-		inbox: make(chan func(), scriptInboxSize),
-		done:  make(chan struct{}),
-		rooms: make(map[int][]*scriptObject),
-		logs:  make(map[objectKey]*scriptLog),
+		store:  store,
+		hub:    hub,
+		cfg:    cfg.withDefaults(),
+		inbox:  make(chan func(), scriptInboxSize),
+		done:   make(chan struct{}),
+		rooms:  make(map[int][]*scriptObject),
+		limits: make(map[objectKey]*rateState),
+		logs:   make(map[objectKey]*scriptLog),
 	}
 	rt.ctx, rt.stop = context.WithCancel(context.Background())
 	hub.SetObserver(rt)
@@ -301,7 +307,12 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 
 func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectKey, name, source string) *scriptObject {
 	log := rt.logFor(key)
-	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log}
+	limit := rt.limits[key]
+	if limit == nil {
+		limit = &rateState{}
+		rt.limits[key] = limit
+	}
+	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, rate: limit}
 	s, err := script.New(source, script.Options{
 		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
 		MaxAllocBytes: rt.cfg.MaxAllocBytes, MaxStateBytes: rt.cfg.MaxStateBytes,
@@ -486,6 +497,18 @@ func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, a
 	})
 }
 
+// Forget drops the runtime's bookkeeping (author log, output rate state) for an
+// object that no longer exists. It is queued behind any pending Reload.
+func (rt *WorldScriptRuntime) Forget(kind string, id int) {
+	key := objectKey{kind, id}
+	rt.enqueue(func() {
+		delete(rt.limits, key)
+		rt.logMu.Lock()
+		delete(rt.logs, key)
+		rt.logMu.Unlock()
+	}, true)
+}
+
 // Examine tells the item's running script, if any, that actor examined it. It
 // only queues the event: the caller never waits for script execution, and the
 // event is dropped if the run loop is badly behind.
@@ -582,30 +605,35 @@ type objectEmitter struct {
 	roomID int
 	name   string
 	log    *scriptLog
+	rate   *rateState
+}
 
+// rateState is an object's sliding one-minute window of emitted lines.
+type rateState struct {
 	recent  []time.Time
 	limited bool
 }
 
 func (e *objectEmitter) allow() bool {
+	r := e.rate
 	now := time.Now()
 	cutoff := now.Add(-time.Minute)
-	kept := e.recent[:0]
-	for _, t := range e.recent {
+	kept := r.recent[:0]
+	for _, t := range r.recent {
 		if t.After(cutoff) {
 			kept = append(kept, t)
 		}
 	}
-	e.recent = kept
-	if len(e.recent) >= e.rt.cfg.MaxEmitsPerMinute {
-		if !e.limited {
-			e.limited = true
+	r.recent = kept
+	if len(r.recent) >= e.rt.cfg.MaxEmitsPerMinute {
+		if !r.limited {
+			r.limited = true
 			e.log.add(fmt.Sprintf("rate limit of %d lines per minute reached; output dropped", e.rt.cfg.MaxEmitsPerMinute))
 		}
 		return false
 	}
-	e.limited = false
-	e.recent = append(e.recent, now)
+	r.limited = false
+	r.recent = append(r.recent, now)
 	return true
 }
 
