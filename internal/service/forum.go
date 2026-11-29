@@ -23,6 +23,21 @@ type Invite struct {
 	RevokedAt  time.Time
 }
 
+// StatusAt reports an invite's human-readable status at time now. Precedence,
+// highest first: revoked, expired, redeemed ("redeemed by <user>"), available.
+func (i Invite) StatusAt(now time.Time) string {
+	switch {
+	case !i.RevokedAt.IsZero():
+		return "revoked"
+	case now.After(i.ExpiresAt):
+		return "expired"
+	case i.RedeemedBy != "":
+		return "redeemed by " + i.RedeemedBy
+	default:
+		return "available"
+	}
+}
+
 type User struct {
 	ID          int
 	Username    string

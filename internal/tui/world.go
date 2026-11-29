@@ -108,6 +108,21 @@ func (m *sessionModel) currentWorldRoom() (roomObject, bool) {
 	return roomObject{}, false
 }
 
+// requireWorldRoom returns the current room, or reports why none is usable and
+// returns false.
+func (m *sessionModel) requireWorldRoom() (roomObject, bool) {
+	room, ok := m.currentWorldRoom()
+	if !ok {
+		m.addOutput("You are not in a room.")
+		return roomObject{}, false
+	}
+	if m.world == nil {
+		m.addOutput("The world is unavailable.")
+		return roomObject{}, false
+	}
+	return room, true
+}
+
 func (m *sessionModel) lookWorldRoom() {
 	room, ok := m.currentWorldRoom()
 	if !ok {
@@ -123,13 +138,8 @@ func (m *sessionModel) lookWorldRoom() {
 }
 
 func (m *sessionModel) sayInWorldRoom(args []string) {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return
 	}
 	if err := m.world.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
@@ -138,13 +148,8 @@ func (m *sessionModel) sayInWorldRoom(args []string) {
 }
 
 func (m *sessionModel) goThroughDoor(args []string) tea.Cmd {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return nil
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return nil
 	}
 	door, err := m.world.GetDoorBySlug(m.ctx, room.id, args[0])
@@ -163,13 +168,8 @@ func (m *sessionModel) goThroughDoor(args []string) tea.Cmd {
 }
 
 func (m *sessionModel) createWorldDoor(args []string) {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return
 	}
 	returnName := ""
@@ -184,13 +184,8 @@ func (m *sessionModel) createWorldDoor(args []string) {
 }
 
 func (m *sessionModel) placeWorldItem(args []string) {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return
 	}
 	if err := m.world.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
@@ -201,13 +196,8 @@ func (m *sessionModel) placeWorldItem(args []string) {
 }
 
 func (m *sessionModel) describeWorldRoom(args []string) {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return
 	}
 	if err := m.world.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
@@ -218,13 +208,8 @@ func (m *sessionModel) describeWorldRoom(args []string) {
 }
 
 func (m *sessionModel) examineWorldItem(args []string) {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return
 	}
 	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[0])
@@ -239,13 +224,8 @@ func (m *sessionModel) examineWorldItem(args []string) {
 }
 
 func (m *sessionModel) removeWorldItem(args []string) {
-	room, ok := m.currentWorldRoom()
+	room, ok := m.requireWorldRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
-		return
-	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
 		return
 	}
 	if err := m.world.DeleteItem(m.ctx, room.id, args[0]); err != nil {

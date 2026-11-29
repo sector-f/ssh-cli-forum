@@ -267,12 +267,7 @@ func (m *sessionModel) addOutput(value string) {
 	for _, line := range strings.Split(strings.TrimRight(value, "\n"), "\n") {
 		// Forum content is untrusted terminal output. Strip control characters
 		// so posts cannot inject ANSI escape sequences into SSH clients.
-		line = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, line)
+		line = cleanTerminalText(line)
 		m.output = append(m.output, line)
 	}
 	if len(m.output) > 1200 {

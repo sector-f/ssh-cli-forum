@@ -15,17 +15,19 @@ import (
 // without an authorization decision. Callers never supply a trusted role or
 // ownership flag; the acting user is resolved from actorID.
 type Session struct {
-	users  UserService
-	boards BoardService
+	users    UserService
+	accounts *AccountService
+	boards   BoardService
 
 	actorID int
 }
 
 func NewSession(actorID int, users UserService, boards BoardService) *Session {
 	return &Session{
-		users:   users,
-		boards:  boards,
-		actorID: actorID,
+		users:    users,
+		accounts: NewAccountService(users),
+		boards:   boards,
+		actorID:  actorID,
 	}
 }
 
@@ -59,7 +61,7 @@ func (s *Session) CreateInvite(ctx context.Context, code string, expiresAt time.
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return s.users.CreateInvite(ctx, code, expiresAt)
+	return s.accounts.CreateInvite(ctx, code, expiresAt)
 }
 
 func (s *Session) ListInvites(ctx context.Context) ([]Invite, error) {

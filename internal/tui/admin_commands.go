@@ -39,16 +39,7 @@ func (m *sessionModel) listAdminInvites() {
 		return
 	}
 	for _, invite := range invites {
-		status := "available"
-		if invite.RedeemedBy != "" {
-			status = "redeemed by " + invite.RedeemedBy
-		}
-		if !invite.RevokedAt.IsZero() {
-			status = "revoked"
-		} else if time.Now().After(invite.ExpiresAt) {
-			status = "expired"
-		}
-		m.addOutput(fmt.Sprintf("%s  %-20s expires %s", invite.Code, status, invite.ExpiresAt.Format("2006-01-02 15:04")))
+		m.addOutput(fmt.Sprintf("%s  %-20s expires %s", invite.Code, invite.StatusAt(time.Now()), invite.ExpiresAt.Format("2006-01-02 15:04")))
 	}
 }
 
