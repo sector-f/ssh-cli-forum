@@ -38,7 +38,7 @@ func roomCommands() []command {
 		{
 			Name: "go", Group: "World",
 			Description: "Go through a door in the current room.",
-			Arguments: []commandArgument{{Name: "door", Description: "Door to go through.", Completion: completionDoorSlugs}},
+			Arguments: []commandArgument{{Name: "door", Description: "Door to go through.", Completer: completeCurrentRoomDirectory("doors")}},
 			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) {
 				return false, m.goThroughDoor(args)
 			},
@@ -48,7 +48,7 @@ func roomCommands() []command {
 			Description: "Create a bidirectional door to another room.",
 			Arguments: []commandArgument{
 				argument("name", "Name of the door in this room."),
-				{Name: "destination-room", Description: "Room to connect to.", Completion: completionRoomSlugs},
+				{Name: "destination-room", Description: "Room to connect to.", Completer: completeDirectory("/world/rooms")},
 				optionalArgument("return-door-name", "Name of the door from the other room."),
 			},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.createWorldDoor(args) }),
@@ -71,13 +71,13 @@ func roomCommands() []command {
 		{
 			Name: "examine", Group: "World",
 			Description: "Read an item's description.",
-			Arguments: []commandArgument{{Name: "item", Description: "Item to examine.", Completion: completionItemSlugs}},
+			Arguments: []commandArgument{{Name: "item", Description: "Item to examine.", Completer: completeCurrentRoomDirectory("items")}},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.examineWorldItem(args) }),
 		},
 		{
 			Name: "remove-item", Group: "World",
 			Description: "Remove an item you placed, or any item in a room you own.",
-			Arguments: []commandArgument{{Name: "item", Description: "Item to remove.", Completion: completionItemSlugs}},
+			Arguments: []commandArgument{{Name: "item", Description: "Item to remove.", Completer: completeCurrentRoomDirectory("items")}},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.removeWorldItem(args) }),
 		},
 	}
@@ -318,49 +318,3 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
 }
 
-func (m *sessionModel) roomSlugs() []string {
-	if m.world == nil {
-		return nil
-	}
-	rooms, err := m.world.ListRooms(m.ctx)
-	if err != nil {
-		return nil
-	}
-	values := make([]string, 0, len(rooms))
-	for _, room := range rooms {
-		values = append(values, room.Slug)
-	}
-	return values
-}
-
-func (m *sessionModel) doorSlugs() []string {
-	room, ok := m.currentWorldRoom()
-	if !ok || m.world == nil {
-		return nil
-	}
-	doors, err := m.world.ListDoors(m.ctx, room.ID)
-	if err != nil {
-		return nil
-	}
-	values := make([]string, 0, len(doors))
-	for _, door := range doors {
-		values = append(values, door.Slug)
-	}
-	return values
-}
-
-func (m *sessionModel) itemSlugs() []string {
-	room, ok := m.currentWorldRoom()
-	if !ok || m.world == nil {
-		return nil
-	}
-	items, err := m.world.ListItems(m.ctx, room.ID)
-	if err != nil {
-		return nil
-	}
-	values := make([]string, 0, len(items))
-	for _, item := range items {
-		values = append(values, item.Slug)
-	}
-	return values
-}
