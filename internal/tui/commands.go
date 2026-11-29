@@ -207,7 +207,8 @@ func (m *sessionModel) hasCommandCapabilities(commands ...command) bool {
 	if m.users != nil {
 		current, err := m.users.GetUserByID(m.ctx, m.user.ID)
 		if err != nil {
-			m.user = service.User{}
+			actorID := m.user.ID
+			m.user = service.User{ID: actorID}
 			return false
 		}
 		m.user = current
