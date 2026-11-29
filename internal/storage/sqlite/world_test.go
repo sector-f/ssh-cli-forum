@@ -165,3 +165,98 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 		t.Fatalf("persisted reciprocal doors = %+v, error = %v", persistedReturnDoors, err)
 	}
 }
+
+func TestWorldScriptStorage(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "scripts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO invites(code, created_at, expires_at) VALUES (?, ?, ?)", "inv", nowText(), "9999-12-31T23:59:59Z"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO users(username, pubkey, invite_code, role, status, created_at) VALUES ('alice', x'01', 'inv', ?, 'active', ?)", service.RoleMember, nowText()); err != nil {
+		t.Fatal(err)
+	}
+	world := service.NewWorldService(store, store)
+	alice := world.NewSession(1)
+	room, err := alice.CreateRoom(ctx, "Workshop", "A room.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.CreateItem(ctx, room.ID, "parrot", "A green parrot."); err != nil {
+		t.Fatal(err)
+	}
+
+	item, err := store.GetWorldItemBySlug(ctx, room.ID, "parrot")
+	if err != nil || item.Script != "" || item.ScriptEnabled {
+		t.Fatalf("new item = %+v, err = %v; want inert", item, err)
+	}
+	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", "tick = 30", true); err != nil {
+		t.Fatal(err)
+	}
+	item, err = store.GetWorldItemBySlug(ctx, room.ID, "parrot")
+	if err != nil || item.Script != "tick = 30" || !item.ScriptEnabled {
+		t.Fatalf("item after SetWorldItemScript = %+v, err = %v", item, err)
+	}
+	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", "tick = 30", false); err != nil {
+		t.Fatal(err)
+	}
+	if item, _ = store.GetWorldItemBySlug(ctx, room.ID, "parrot"); item.ScriptEnabled {
+		t.Fatal("item script should be disabled")
+	}
+	if err := store.SetWorldItemScript(ctx, room.ID, "missing", "x", true); err != service.ErrItemNotFound {
+		t.Fatalf("script on missing item error = %v, want ErrItemNotFound", err)
+	}
+
+	if err := store.SetWorldRoomScript(ctx, room.ID, "tick = 60", true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetWorldRoomBySlug(ctx, room.Slug)
+	if err != nil || got.Script != "tick = 60" || !got.ScriptEnabled {
+		t.Fatalf("room after SetWorldRoomScript = %+v, err = %v", got, err)
+	}
+	if err := store.SetWorldRoomScript(ctx, 9999, "x", true); err != service.ErrRoomNotFound {
+		t.Fatalf("script on missing room error = %v, want ErrRoomNotFound", err)
+	}
+
+	if _, ok, err := store.GetWorldObjectState(ctx, service.WorldOwnerItem, item.ID, "k"); err != nil || ok {
+		t.Fatalf("missing state = ok %v, err %v", ok, err)
+	}
+	if err := store.SetWorldObjectState(ctx, service.WorldOwnerItem, item.ID, "k", `"one"`); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := store.GetWorldObjectState(ctx, service.WorldOwnerItem, item.ID, "k"); err != nil || !ok || v != `"one"` {
+		t.Fatalf("state = %q, %v, %v", v, ok, err)
+	}
+	if err := store.SetWorldObjectState(ctx, service.WorldOwnerItem, item.ID, "k", `"two"`); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, _ := store.GetWorldObjectState(ctx, service.WorldOwnerItem, item.ID, "k"); v != `"two"` {
+		t.Fatalf("overwritten state = %q", v)
+	}
+	if err := store.SetWorldObjectState(ctx, service.WorldOwnerItem, item.ID, "j", `1`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.CountWorldObjectState(ctx, service.WorldOwnerItem, item.ID); err != nil || n != 2 {
+		t.Fatalf("count = %d, %v; want 2", n, err)
+	}
+	if n, _ := store.CountWorldObjectState(ctx, service.WorldOwnerRoom, item.ID); n != 0 {
+		t.Fatalf("room-kind count for the same id = %d, want 0", n)
+	}
+
+	// Deleting an item discards its memory.
+	if err := store.DeleteWorldItem(ctx, room.ID, "parrot"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := store.CountWorldObjectState(ctx, service.WorldOwnerItem, item.ID); n != 0 {
+		t.Fatalf("state survived item deletion: %d keys", n)
+	}
+	if err := store.DeleteWorldItem(ctx, room.ID, "parrot"); err != service.ErrItemNotFound {
+		t.Fatalf("second delete error = %v, want ErrItemNotFound", err)
+	}
+}

@@ -47,6 +47,9 @@ type WorldRoom struct {
 	OwnerID     int
 	Owner       string
 	CreatedAt   time.Time
+
+	Script        string
+	ScriptEnabled bool
 }
 
 type WorldDoor struct {
@@ -68,7 +71,16 @@ type WorldItem struct {
 	CreatorID   int
 	Creator     string
 	CreatedAt   time.Time
+
+	Script        string
+	ScriptEnabled bool
 }
+
+// Owner kinds for per-object script state.
+const (
+	WorldOwnerRoom = "room"
+	WorldOwnerItem = "item"
+)
 
 type WorldStore interface {
 	CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error
@@ -83,6 +95,11 @@ type WorldStore interface {
 	ListWorldItems(ctx context.Context, roomID int) ([]WorldItem, error)
 	GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
 	DeleteWorldItem(ctx context.Context, roomID int, slug string) error
+	SetWorldRoomScript(ctx context.Context, roomID int, source string, enabled bool) error
+	SetWorldItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error
+	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
+	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
+	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)
 }
 
 // WorldAccess is the authenticated interface used by a terminal session.

@@ -8,7 +8,7 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-const worldRoomSelect = `SELECT r.id, r.slug, r.name, r.description, r.owner_id, u.username, r.created_at
+const worldRoomSelect = `SELECT r.id, r.slug, r.name, r.description, r.owner_id, u.username, r.created_at, r.script, r.script_enabled
 	FROM world_rooms r JOIN users u ON u.id = r.owner_id`
 
 func (s *Store) CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error {
@@ -56,10 +56,12 @@ func (s *Store) GetWorldRoomByID(ctx context.Context, id int) (service.WorldRoom
 func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 	var room service.WorldRoom
 	var created string
-	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created)
+	var scriptEnabled int
+	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created, &room.Script, &scriptEnabled)
 	if err != nil {
 		return service.WorldRoom{}, err
 	}
+	room.ScriptEnabled = scriptEnabled != 0
 	room.CreatedAt = parseTime(created)
 	return room, nil
 }
@@ -138,7 +140,7 @@ func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name
 	return err
 }
 
-const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at
+const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at, i.script, i.script_enabled
 	FROM world_items i JOIN users u ON u.id = i.created_by`
 
 func (s *Store) ListWorldItems(ctx context.Context, roomID int) ([]service.WorldItem, error) {
@@ -169,23 +171,94 @@ func (s *Store) GetWorldItemBySlug(ctx context.Context, roomID int, slug string)
 func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 	var item service.WorldItem
 	var created string
-	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created)
+	var scriptEnabled int
+	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created, &item.Script, &scriptEnabled)
 	if err != nil {
 		return service.WorldItem{}, err
 	}
+	item.ScriptEnabled = scriptEnabled != 0
 	item.CreatedAt = parseTime(created)
 	return item, nil
 }
 
 func (s *Store) DeleteWorldItem(ctx context.Context, roomID int, slug string) error {
-	result, err := s.db.ExecContext(ctx, "DELETE FROM world_items WHERE room_id = ? AND slug = ?", roomID, slug)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, err := result.RowsAffected(); err == nil && n == 0 {
+	defer tx.Rollback()
+	var itemID int
+	err = tx.QueryRowContext(ctx, "SELECT id FROM world_items WHERE room_id = ? AND slug = ?", roomID, slug).Scan(&itemID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrItemNotFound
 	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM world_items WHERE id = ?", itemID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM world_object_state WHERE owner_kind = ? AND owner_id = ?", service.WorldOwnerItem, itemID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func rowsAffectedOrNotFound(res sql.Result, err error, notFound error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return notFound
+	}
+	return nil
+}
+
+func (s *Store) SetWorldRoomScript(ctx context.Context, roomID int, source string, enabled bool) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script = ?, script_enabled = ?, updated_at = ? WHERE id = ?",
+		source, boolToInt(enabled), nowText(), roomID)
+	return rowsAffectedOrNotFound(res, err, service.ErrRoomNotFound)
+}
+
+func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script = ?, script_enabled = ? WHERE room_id = ? AND slug = ?",
+		source, boolToInt(enabled), roomID, slug)
+	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
+}
+
+func (s *Store) GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM world_object_state WHERE owner_kind = ? AND owner_id = ? AND key = ?",
+		ownerKind, ownerID, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return value, err == nil, err
+}
+
+func (s *Store) SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO world_object_state (owner_kind, owner_id, key, value, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(owner_kind, owner_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		ownerKind, ownerID, key, value, nowText())
 	return err
+}
+
+func (s *Store) CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM world_object_state WHERE owner_kind = ? AND owner_id = ?", ownerKind, ownerID).Scan(&n)
+	return n, err
 }
 
 var _ service.WorldStore = (*Store)(nil)
