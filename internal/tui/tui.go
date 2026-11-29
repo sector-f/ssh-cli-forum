@@ -640,34 +640,11 @@ func (m *sessionModel) help(args []string) {
 		return
 	}
 
-	available := m.availableCommands()
 	if len(args) == 0 {
-		for _, group := range commandGroupOrder {
-			var entries []string
-			for _, cmd := range available {
-				if cmd.Group != group {
-					continue
-				}
-				if len(cmd.Subcommands) > 0 {
-					for _, subcommand := range cmd.Subcommands {
-						if !m.hasPermission(effectivePermission(cmd, subcommand)) {
-							continue
-						}
-						entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
-					}
-					continue
-				}
-				entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(cmd, ""), cmd.Description))
-			}
-			if len(entries) == 0 {
-				continue
-			}
-			m.addOutput(group + ":")
-			for _, entry := range entries {
-				m.addOutput(entry)
-			}
-			m.addOutput("")
-		}
+		contextCommands := m.contextSpecificCommands()
+		globalCommands := withoutShadowedCommands(commandRegistry(), contextCommands)
+		m.writeCommandGroups(contextCommands)
+		m.writeCommandGroups(globalCommands)
 		m.addOutput("Use 'help <command>' for command details.")
 		return
 	}
@@ -710,6 +687,72 @@ func (m *sessionModel) help(args []string) {
 	}
 
 	m.writeCommandHelp(cmd, "")
+}
+
+type commandGroup struct {
+	name     string
+	commands []command
+}
+
+// groupCommands preserves the order in which groups first appear in the
+// command definitions. This keeps help ordering data-driven.
+func groupCommands(commands []command) []commandGroup {
+	groups := make([]commandGroup, 0)
+	indices := make(map[string]int)
+	for _, cmd := range commands {
+		index, ok := indices[cmd.Group]
+		if !ok {
+			index = len(groups)
+			indices[cmd.Group] = index
+			groups = append(groups, commandGroup{name: cmd.Group})
+		}
+		groups[index].commands = append(groups[index].commands, cmd)
+	}
+	return groups
+}
+
+func withoutShadowedCommands(commands, scopedCommands []command) []command {
+	shadowed := make(map[string]struct{}, len(scopedCommands))
+	for _, cmd := range scopedCommands {
+		shadowed[strings.ToLower(cmd.Name)] = struct{}{}
+	}
+	result := make([]command, 0, len(commands))
+	for _, cmd := range commands {
+		if _, ok := shadowed[strings.ToLower(cmd.Name)]; ok {
+			continue
+		}
+		result = append(result, cmd)
+	}
+	return result
+}
+
+func (m *sessionModel) writeCommandGroups(commands []command) {
+	for _, group := range groupCommands(commands) {
+		var entries []string
+		for _, cmd := range group.commands {
+			if !m.hasPermission(cmd.Permission) {
+				continue
+			}
+			if len(cmd.Subcommands) > 0 {
+				for _, subcommand := range cmd.Subcommands {
+					if !m.hasPermission(effectivePermission(cmd, subcommand)) {
+						continue
+					}
+					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
+				}
+				continue
+			}
+			entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(cmd, ""), cmd.Description))
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		m.addOutput(group.name + ":")
+		for _, entry := range entries {
+			m.addOutput(entry)
+		}
+		m.addOutput("")
+	}
 }
 
 func (m *sessionModel) writeCommandHelp(cmd command, prefix string) {
