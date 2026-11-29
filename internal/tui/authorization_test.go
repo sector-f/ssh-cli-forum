@@ -55,8 +55,8 @@ func TestCommandCapabilitiesFailClosed(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			model := &sessionModel{user: test.user}
-			if got := model.hasCommandCapabilities(test.cmds...); got != test.want {
-				t.Fatalf("hasCommandCapabilities() = %t, want %t", got, test.want)
+			if got := model.commandAllowed(test.cmds...); got != test.want {
+				t.Fatalf("commandAllowed() = %t, want %t", got, test.want)
 			}
 		})
 	}
@@ -71,7 +71,8 @@ func TestCommandCapabilitiesRefreshAccountAndRevokeStaleAccess(t *testing.T) {
 			user:  service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
 			users: &testUserSession{actor: admin},
 		}
-		if model.hasCommandCapabilities(adminCommand) {
+		model.refreshActor()
+		if model.commandAllowed(adminCommand) {
 			t.Fatal("suspended administrator retained command access")
 		}
 	})
@@ -79,7 +80,8 @@ func TestCommandCapabilitiesRefreshAccountAndRevokeStaleAccess(t *testing.T) {
 	t.Run("unknown account status", func(t *testing.T) {
 		user := service.User{ID: 1, Role: service.RoleMember, Status: "pending"}
 		model := &sessionModel{user: user, users: &testUserSession{actor: user}}
-		if model.hasCommandCapabilities() {
+		model.refreshActor()
+		if model.commandAllowed() {
 			t.Fatal("account with unknown status retained command access")
 		}
 	})
@@ -89,7 +91,8 @@ func TestCommandCapabilitiesRefreshAccountAndRevokeStaleAccess(t *testing.T) {
 			user:  service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
 			users: failingPermissionUserSession{},
 		}
-		if model.hasCommandCapabilities(adminCommand) {
+		model.refreshActor()
+		if model.commandAllowed(adminCommand) {
 			t.Fatal("failed account refresh retained administrator command access")
 		}
 		if model.user.Role != "" {

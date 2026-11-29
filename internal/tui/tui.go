@@ -3,14 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/ssh"
 	"github.com/charmbracelet/wish/bubbletea"
@@ -30,8 +28,7 @@ type sessionModel struct {
 	session ssh.Session
 	ctx     context.Context
 	users   service.UserSession
-	boards  service.BoardService
-	chat    service.ChatService
+	boards  service.BoardSession
 	world   service.WorldAccess
 	user    service.User
 
@@ -49,36 +46,17 @@ type sessionModel struct {
 	draftLines    []string
 	draftThreadID int
 
-	chatActive     bool
-	chatInput      textinput.Model
-	chatViewport   viewport.Model
-	chatMessages   []service.ChatMessage
-	chatEvents     <-chan service.ChatMessage
-	chatCancel     func()
-	chatGeneration uint64
-	chatStatus      string
 	worldRoomID     int
 	worldEvents     <-chan service.WorldMessage
 	worldCancel     func()
 	worldGeneration uint64
 	windowWidth     int
-	windowHeight   int
+	windowHeight    int
 }
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, chatServices ...service.ChatService) (*tea.Program, error) {
-	return NewProgramWithWorld(sess, userService, boardService, firstChatService(chatServices), nil)
-}
-
-func firstChatService(chatServices []service.ChatService) service.ChatService {
-	if len(chatServices) == 0 {
-		return nil
-	}
-	return chatServices[0]
-}
-
-func NewProgramWithWorld(sess ssh.Session, userService service.UserService, boardService service.BoardService, chatService service.ChatService, worldService *service.WorldService) (*tea.Program, error) {
+func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, worldService *service.WorldService) (*tea.Program, error) {
 	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
@@ -92,25 +70,15 @@ func NewProgramWithWorld(sess ssh.Session, userService service.UserService, boar
 	input.CharLimit = 4096
 	input.Width = 100
 
-	chatInput := textinput.New()
-	chatInput.Prompt = "chat> "
-	chatInput.CharLimit = service.ChatMessageMaxLength
-	chatInput.Width = 100
-	chatViewport := viewport.New(80, 20)
-	chatViewport.MouseWheelEnabled = true
-
-	appSession := service.NewSession(user.ID, userService, boardService, chatService)
-	if chatService != nil {
-		chatService = appSession
-	}
+	appSession := service.NewSession(user.ID, userService, boardService)
 	var worldAccess service.WorldAccess
 	if worldService != nil {
 		worldAccess = worldService.NewSession(user.ID)
 	}
 	filesystemRoot := &pathNode{object: rootDirectory{}}
 	m := &sessionModel{
-		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, chat: chatService, world: worldAccess, user: user,
-		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input, chatInput: chatInput, chatViewport: chatViewport,
+		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, user: user,
+		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
 			"SSH Community",
@@ -125,13 +93,9 @@ func NewProgramWithWorld(sess ssh.Session, userService service.UserService, boar
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
-func Handler(userService service.UserService, boardService service.BoardService, chatServices ...service.ChatService) bubbletea.ProgramHandler {
-	return HandlerWithWorld(userService, boardService, firstChatService(chatServices), nil)
-}
-
-func HandlerWithWorld(userService service.UserService, boardService service.BoardService, chatService service.ChatService, worldService *service.WorldService) bubbletea.ProgramHandler {
+func Handler(userService service.UserService, boardService service.BoardService, worldService *service.WorldService) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgramWithWorld(sess, userService, boardService, chatService, worldService)
+		program, err := NewProgram(sess, userService, boardService, worldService)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil
@@ -141,19 +105,6 @@ func HandlerWithWorld(userService service.UserService, boardService service.Boar
 }
 
 func (m *sessionModel) Init() tea.Cmd { return textinput.Blink }
-
-type chatEventMsg struct {
-	generation uint64
-	message    service.ChatMessage
-	ok         bool
-}
-
-type chatHistoryMsg struct {
-	generation uint64
-	messages   []service.ChatMessage
-	trigger    service.ChatMessage
-	err        error
-}
 
 type worldEventMsg struct {
 	generation uint64
@@ -168,17 +119,6 @@ func waitForWorldMessage(generation uint64, events <-chan service.WorldMessage) 
 	}
 }
 
-func waitForChatMessage(generation uint64, events <-chan service.ChatMessage) tea.Cmd {
-	return func() tea.Msg {
-		message, ok := <-events
-		return chatEventMsg{generation: generation, message: message, ok: ok}
-	}
-}
-
-func teaMsgCmd(message tea.Msg) tea.Cmd {
-	return func() tea.Msg { return message }
-}
-
 func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -188,35 +128,6 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			width = 20
 		}
 		m.input.Width = width
-		if m.chatActive {
-			m.resizeChat(msg.Width, msg.Height)
-		}
-		return m, nil
-
-	case chatEventMsg:
-		if !m.chatActive || msg.generation != m.chatGeneration {
-			return m, nil
-		}
-		if !msg.ok {
-			m.chatEvents = nil
-			m.chatCancel = nil
-			return m, nil
-		}
-		return m, tea.Batch(m.appendChatMessage(msg.message), waitForChatMessage(m.chatGeneration, m.chatEvents))
-
-	case chatHistoryMsg:
-		if !m.chatActive || msg.generation != m.chatGeneration {
-			return m, nil
-		}
-		wasAtBottom := m.chatViewport.AtBottom()
-		if msg.err != nil {
-			m.chatStatus = "Missed messages; history reload failed."
-			m.appendChatMessageNow(msg.trigger)
-			return m, nil
-		}
-		m.chatMessages = msg.messages
-		m.chatStatus = "Recovered missed messages from history."
-		m.refreshChatViewport(wasAtBottom)
 		return m, nil
 
 	case worldEventMsg:
@@ -228,20 +139,15 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.worldCancel = nil
 			return m, nil
 		}
+		// Strip control characters from the event text BEFORE it reaches
+		// addOutput. addOutput splits on newlines, so a newline left in a message
+		// would become a second output line with no "name:" prefix and let one
+		// member forge another's line. This is not redundant with addOutput's own
+		// cleaning; do not remove it.
 		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
 		return m, waitForWorldMessage(m.worldGeneration, m.worldEvents)
 
-	case tea.MouseMsg:
-		if m.chatActive {
-			var cmd tea.Cmd
-			m.chatViewport, cmd = m.chatViewport.Update(msg)
-			return m, cmd
-		}
-
 	case tea.KeyMsg:
-		if m.chatActive {
-			return m, m.updateChatKey(msg)
-		}
 		switch msg.String() {
 		case "ctrl+c":
 			if m.compose != composeNone {
@@ -334,202 +240,8 @@ func (m *sessionModel) nextCommand() {
 	m.input.CursorEnd()
 }
 
-func (m *sessionModel) updateChatKey(msg tea.KeyMsg) tea.Cmd {
-	switch msg.String() {
-	case "enter":
-		line := strings.TrimSpace(m.chatInput.Value())
-		m.chatInput.Reset()
-		return m.handleChatInput(line)
-	case "pgup", "ctrl+u":
-		m.chatViewport.ViewUp()
-		return nil
-	case "pgdown", "ctrl+d":
-		m.chatViewport.ViewDown()
-		return nil
-	case "ctrl+c":
-		m.chatInput.Reset()
-		m.chatStatus = "Use /leave to return to the service."
-		return nil
-	}
-	var cmd tea.Cmd
-	m.chatInput, cmd = m.chatInput.Update(msg)
-	return cmd
-}
-
 func (m *sessionModel) View() string {
-	if m.chatActive {
-		return m.chatView()
-	}
 	return strings.Join(m.output, "\n") + "\n" + m.input.View()
-}
-
-func (m *sessionModel) chatView() string {
-	ruleWidth := m.windowWidth
-	if ruleWidth < 1 {
-		ruleWidth = 1
-	}
-	return strings.Join([]string{
-		"GLOBAL CHAT  |  /leave",
-		strings.Repeat("-", ruleWidth),
-		m.chatViewport.View(),
-		m.chatStatus,
-		m.chatInput.View(),
-	}, "\n")
-}
-
-func (m *sessionModel) resizeChat(width, height int) {
-	if width < 1 {
-		width = 1
-	}
-	viewportHeight := height - 4
-	if viewportHeight < 1 {
-		viewportHeight = 1
-	}
-	m.chatViewport.Width = width
-	m.chatViewport.Height = viewportHeight
-	m.chatInput.Width = width - len(m.chatInput.Prompt) - 1
-	if m.chatInput.Width < 20 {
-		m.chatInput.Width = 20
-	}
-}
-
-func (m *sessionModel) enterChat() tea.Cmd {
-	if m.chat == nil {
-		m.addOutput("Chat is unavailable.")
-		return nil
-	}
-
-	events, cancel := m.chat.Subscribe(m.session.Context(), service.GlobalChatChannel)
-	history, err := m.chat.RecentMessages(m.ctx, service.GlobalChatChannel, 100)
-	if err != nil {
-		cancel()
-		m.fail(err)
-		return nil
-	}
-
-	m.chatGeneration++
-	m.chatEvents = events
-	m.chatCancel = cancel
-	m.chatMessages = history
-	m.chatActive = true
-	m.chatStatus = ""
-	m.chatInput.Reset()
-	m.resizeChat(m.windowWidth, m.windowHeight)
-	focusCmd := m.chatInput.Focus()
-	m.refreshChatViewport(true)
-
-	return tea.Batch(
-		tea.Sequence(teaMsgCmd(tea.EnterAltScreen()), teaMsgCmd(tea.EnableMouseCellMotion())),
-		waitForChatMessage(m.chatGeneration, m.chatEvents),
-		focusCmd,
-	)
-}
-
-func (m *sessionModel) leaveChat() tea.Cmd {
-	m.chatActive = false
-	m.chatGeneration++
-	if m.chatCancel != nil {
-		m.chatCancel()
-		m.chatCancel = nil
-	}
-	m.chatEvents = nil
-	m.chatInput.Blur()
-	m.chatInput.Reset()
-	return tea.Sequence(teaMsgCmd(tea.DisableMouse()), teaMsgCmd(tea.ExitAltScreen()))
-}
-
-func (m *sessionModel) handleChatInput(line string) tea.Cmd {
-	if line == "" {
-		return nil
-	}
-	body := line
-	if strings.HasPrefix(line, "/") {
-		args, err := splitCommand(strings.TrimSpace(strings.TrimPrefix(line, "/")))
-		if err != nil {
-			m.chatStatus = "Command error: " + err.Error()
-			return nil
-		}
-		if len(args) == 0 {
-			return nil
-		}
-		switch strings.ToLower(args[0]) {
-		case "leave":
-			if len(args) != 1 {
-				m.chatStatus = "Usage: /leave"
-				return nil
-			}
-			return m.leaveChat()
-		default:
-			m.chatStatus = "Unknown chat command: /" + args[0]
-			return nil
-		}
-	}
-
-	if _, err := m.chat.PostMessage(m.ctx, service.GlobalChatChannel, m.user.ID, body); err != nil {
-		m.chatStatus = "Error: " + err.Error()
-	} else {
-		m.chatStatus = ""
-	}
-	return nil
-}
-
-func (m *sessionModel) appendChatMessage(message service.ChatMessage) tea.Cmd {
-	latestID := m.latestChatMessageID()
-	if latestID > 0 && message.ID > latestID+1 && m.chat != nil {
-		generation := m.chatGeneration
-		return func() tea.Msg {
-			messages, err := m.chat.RecentMessages(m.ctx, service.GlobalChatChannel, 500)
-			return chatHistoryMsg{generation: generation, messages: messages, trigger: message, err: err}
-		}
-	}
-	m.appendChatMessageNow(message)
-	return nil
-}
-
-func (m *sessionModel) latestChatMessageID() int64 {
-	var latest int64
-	for _, message := range m.chatMessages {
-		if message.ID > latest {
-			latest = message.ID
-		}
-	}
-	return latest
-}
-
-func (m *sessionModel) appendChatMessageNow(message service.ChatMessage) {
-	if message.ID == 0 {
-		return
-	}
-	for _, existing := range m.chatMessages {
-		if existing.ID == message.ID {
-			return
-		}
-	}
-	wasAtBottom := m.chatViewport.AtBottom()
-	m.chatMessages = append(m.chatMessages, message)
-	sort.Slice(m.chatMessages, func(i, j int) bool { return m.chatMessages[i].ID < m.chatMessages[j].ID })
-	if len(m.chatMessages) > 500 {
-		m.chatMessages = append([]service.ChatMessage(nil), m.chatMessages[len(m.chatMessages)-500:]...)
-	}
-	m.refreshChatViewport(wasAtBottom)
-}
-
-func (m *sessionModel) refreshChatViewport(goToBottom bool) {
-	lines := make([]string, 0, len(m.chatMessages))
-	for _, message := range m.chatMessages {
-		lines = append(lines, formatChatMessage(message))
-	}
-	m.chatViewport.SetContent(strings.Join(lines, "\n"))
-	if goToBottom {
-		m.chatViewport.GotoBottom()
-	}
-}
-
-func formatChatMessage(message service.ChatMessage) string {
-	username := cleanTerminalText(message.Username)
-	body := cleanTerminalText(message.Text)
-	timestamp := message.Timestamp.Local().Format("15:04")
-	return "[" + timestamp + "] " + username + ": " + body
 }
 
 func cleanTerminalText(value string) string {
@@ -560,12 +272,7 @@ func (m *sessionModel) addOutput(value string) {
 	for _, line := range strings.Split(strings.TrimRight(value, "\n"), "\n") {
 		// Forum content is untrusted terminal output. Strip control characters
 		// so posts cannot inject ANSI escape sequences into SSH clients.
-		line = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, line)
+		line = cleanTerminalText(line)
 		m.output = append(m.output, line)
 	}
 	if len(m.output) > 1200 {
@@ -589,21 +296,29 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
+	// Refresh the acting user once for this command so the capability checks
+	// below read a current account without each hitting the database.
+	m.refreshActor()
+
 	cmd, ok := m.lookupContextCommand(args[0])
 	if !ok {
 		m.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
 		return false, nil
 	}
 
+	// Authorize the command before inspecting its subcommands or arguments. This
+	// keeps an unauthorized user from distinguishing a real subcommand from a
+	// typo: "board list" and "board frobnicate" both report permission denied
+	// rather than one of them leaking the set of valid subcommands.
+	if !m.commandAllowed(cmd) {
+		m.fail(service.ErrPermissionDenied)
+		return false, nil
+	}
+
 	cmdArgs := args[1:]
 	prefix := ""
-	requiredCommands := []command{cmd}
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
-			if !m.hasCommandCapabilities(cmd) {
-				m.fail(service.ErrPermissionDenied)
-				return false, nil
-			}
 			m.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
 			return false, nil
 		}
@@ -613,21 +328,19 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 			m.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
 			return false, nil
 		}
-		requiredCommands = append(requiredCommands, subcommand)
 		prefix = cmd.Name
 		cmd = subcommand
 		cmdArgs = cmdArgs[1:]
+
+		// A subcommand may require capabilities beyond its parent's; the parent
+		// check above does not cover those.
+		if !m.commandAllowed(cmd) {
+			m.fail(service.ErrPermissionDenied)
+			return false, nil
+		}
 	}
 
-	if !m.hasCommandCapabilities(requiredCommands...) {
-		m.fail(service.ErrPermissionDenied)
-		return false, nil
-	}
-	if cmd.Args == nil {
-		m.addOutput("Command is not available.")
-		return false, nil
-	}
-	if err := cmd.Args(cmd, cmdArgs); err != nil {
+	if err := cmd.validateArgs(cmdArgs); err != nil {
 		m.addOutput("Error: " + err.Error())
 		m.addOutput("Usage: " + commandUsage(cmd, prefix))
 		return false, nil
@@ -661,7 +374,7 @@ func (m *sessionModel) help(args []string) {
 			m.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
 			return
 		}
-		if !m.hasCommandCapabilities(cmd, subcommand) {
+		if !m.commandAllowed(cmd, subcommand) {
 			m.fail(service.ErrPermissionDenied)
 			return
 		}
@@ -678,7 +391,7 @@ func (m *sessionModel) help(args []string) {
 		}
 		m.addOutput("Subcommands:")
 		for _, subcommand := range cmd.Subcommands {
-			if !m.hasCommandCapabilities(cmd, subcommand) {
+			if !m.commandAllowed(cmd, subcommand) {
 				continue
 			}
 			m.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
@@ -730,12 +443,12 @@ func (m *sessionModel) writeCommandGroups(commands []command) {
 	for _, group := range groupCommands(commands) {
 		var entries []string
 		for _, cmd := range group.commands {
-			if !m.hasCommandCapabilities(cmd) {
+			if !m.commandAllowed(cmd) {
 				continue
 			}
 			if len(cmd.Subcommands) > 0 {
 				for _, subcommand := range cmd.Subcommands {
-					if !m.hasCommandCapabilities(cmd, subcommand) {
+					if !m.commandAllowed(cmd, subcommand) {
 						continue
 					}
 					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
@@ -876,7 +589,7 @@ func (m *sessionModel) startNewTopic() {
 		m.addOutput("'new' is only available inside a board.")
 		return
 	}
-	board, err := m.boards.GetBoardByID(m.ctx, currentBoard.board.ID)
+	board, err := m.boards.GetBoardByID(m.ctx, currentBoard.id)
 	if err != nil {
 		m.fail(err)
 		return
@@ -945,7 +658,7 @@ func (m *sessionModel) finishComposition() {
 			m.fail(fmt.Errorf("new is only available inside a board"))
 			break
 		}
-		threadID, err := m.boards.CreateThreadWithBody(m.ctx, m.draftTitle, body, board.board.ID, m.user.ID)
+		threadID, err := m.boards.CreateThreadWithBody(m.ctx, m.draftTitle, body, board.id, m.user.ID)
 		if err != nil {
 			m.fail(err)
 			break
@@ -985,8 +698,6 @@ func (m *sessionModel) cancelComposition() {
 	m.resetComposition()
 }
 
-
-
 func (m *sessionModel) deleteOwnTopic(args []string) {
 	id, err := m.targetID(args)
 	if err != nil {
@@ -1015,8 +726,6 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 	}
 	m.addOutput("Reply deleted.")
 }
-
-func (m *sessionModel) isAdmin() bool { return m.user.HasCapability(service.CapabilityAdmin) }
 
 func (m *sessionModel) targetID(args []string) (int, error) {
 	if len(args) == 0 {

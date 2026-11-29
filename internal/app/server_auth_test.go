@@ -12,13 +12,13 @@ import (
 )
 
 type authTestUserAuthenticator struct {
-	user              service.User
-	authenticated     bool
-	authenticateErr   error
-	updateLastSeenErr error
-	authenticateCalls int
+	user                service.User
+	authenticated       bool
+	authenticateErr     error
+	updateLastSeenErr   error
+	authenticateCalls   int
 	updateLastSeenCalls int
-	updatedUserID     int
+	updatedUserID       int
 }
 
 func (a *authTestUserAuthenticator) AuthenticateUser(_ context.Context, _ string, _ []byte) (service.User, bool, error) {
@@ -37,7 +37,7 @@ type authTestContext struct {
 	username string
 }
 
-func (c authTestContext) User() string         { return c.username }
+func (c authTestContext) User() string        { return c.username }
 func (authTestContext) SessionID() string     { return "test-session" }
 func (authTestContext) ClientVersion() string { return "test-client" }
 func (authTestContext) RemoteAddr() net.Addr  { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
@@ -50,14 +50,14 @@ func (authTestPublicKey) Marshal() []byte { return []byte("test-public-key") }
 
 func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 	tests := []struct {
-		name                 string
-		role                 string
-		status               string
-		authenticated        bool
-		authenticateErr      error
-		updateLastSeenErr    error
-		wantAuthenticated    bool
-		wantLastSeenCalls    int
+		name              string
+		role              string
+		status            string
+		authenticated     bool
+		authenticateErr   error
+		updateLastSeenErr error
+		wantAuthenticated bool
+		wantLastSeenCalls int
 	}{
 		{
 			name:              "active member",

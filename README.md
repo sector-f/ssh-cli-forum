@@ -1,6 +1,6 @@
 # SSH Community Forum
 
-SSH Community Forum is a self-hosted discussion service that people use through an SSH connection. Discussions are organized into boards and topics, and members can also talk in a persistent global chat.
+SSH Community Forum is a self-hosted discussion service that people use through an SSH connection. Discussions are organized into boards and topics.
 
 Members sign in with SSH keys. An administrator creates invitation codes for new accounts and manages the boards and member accounts.
 
@@ -111,7 +111,6 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `recent` | Show recently active topics. |
 | `whoami` | Show your account name, role, and status. |
 | `help [command]` | Show available commands or details for one command. |
-| `chat` | Open the global chat. |
 
 The forum is organized as a browsable path tree:
 
@@ -139,10 +138,6 @@ You can also pass a path directly to `show` or `ls` without changing your curren
 From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
 
 From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies; use `help delete-topic` and `help delete-reply` for command usage.
-
-### Global chat
-
-Run `chat` to enter the global chat. Type a message and press Enter to send it. The most recent 100 messages are shown when you enter; use the mouse wheel to scroll through them. Enter `/leave` to return to forum navigation.
 
 ### Shared world
 

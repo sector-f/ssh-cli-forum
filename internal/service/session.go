@@ -2,45 +2,37 @@ package service
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // Session scopes application operations to the authenticated SSH actor.
-// The underlying interfaces are persistence-facing contracts; callers never
-// supply a trusted role or ownership flag.
+//
+// The persistence contracts are held as unexported fields rather than embedded,
+// so every operation the session exposes is written out explicitly below. That
+// keeps the session's surface a deliberate choice: adding a method to
+// UserService or BoardService does not silently promote it onto the session
+// without an authorization decision. Callers never supply a trusted role or
+// ownership flag; the acting user is resolved from actorID.
 type Session struct {
-	UserService
-	BoardService
-	ChatService
+	users    UserService
+	accounts *AccountService
+	boards   BoardService
 
 	actorID int
 }
 
-func NewSession(actorID int, users UserService, boards BoardService, chat ChatService) *Session {
+func NewSession(actorID int, users UserService, boards BoardService) *Session {
 	return &Session{
-		UserService:  users,
-		BoardService: boards,
-		ChatService:  chat,
-		actorID:      actorID,
+		users:    users,
+		accounts: NewAccountService(users),
+		boards:   boards,
+		actorID:  actorID,
 	}
 }
 
 func (s *Session) actor(ctx context.Context) (User, error) {
-	if s.UserService == nil || s.actorID <= 0 {
-		return User{}, ErrPermissionDenied
-	}
-	user, err := s.UserService.GetUserByID(ctx, s.actorID)
-	if err != nil {
-		return User{}, fmt.Errorf("load acting user: %w", err)
-	}
-	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
-		return User{}, err
-	}
-	return user, nil
+	return ResolveActor(ctx, s.users, s.actorID)
 }
 
 func (s *Session) requireAdmin(ctx context.Context) (User, error) {
@@ -69,28 +61,28 @@ func (s *Session) CreateInvite(ctx context.Context, code string, expiresAt time.
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return s.UserService.CreateInvite(ctx, code, expiresAt)
+	return s.accounts.CreateInvite(ctx, code, expiresAt)
 }
 
 func (s *Session) ListInvites(ctx context.Context) ([]Invite, error) {
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	return s.UserService.ListInvites(ctx)
+	return s.users.ListInvites(ctx)
 }
 
 func (s *Session) RevokeInvite(ctx context.Context, code string) error {
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return s.UserService.RevokeInvite(ctx, code)
+	return s.users.RevokeInvite(ctx, code)
 }
 
 func (s *Session) ListUsers(ctx context.Context) ([]User, error) {
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	return s.UserService.ListUsers(ctx)
+	return s.users.ListUsers(ctx)
 }
 
 // GetUserProfileByUsername returns only information intended for other members
@@ -99,7 +91,7 @@ func (s *Session) GetUserProfileByUsername(ctx context.Context, username string)
 	if _, err := s.actor(ctx); err != nil {
 		return UserProfile{}, err
 	}
-	user, err := s.UserService.GetUserByUsername(ctx, username)
+	user, err := s.users.GetUserByUsername(ctx, username)
 	if err != nil {
 		return UserProfile{}, err
 	}
@@ -112,7 +104,7 @@ func (s *Session) ListUserProfiles(ctx context.Context) ([]UserProfile, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	users, err := s.UserService.ListUsers(ctx)
+	users, err := s.users.ListUsers(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -136,14 +128,14 @@ func (s *Session) SetUserStatus(ctx context.Context, username, status string) er
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return NewAccountService(s.UserService).SetUserStatus(ctx, username, status)
+	return s.accounts.SetUserStatus(ctx, username, status)
 }
 
 func (s *Session) CreateBoard(ctx context.Context, name string) error {
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return NewBoardManager(s.BoardService).CreateBoard(ctx, name)
+	return NewBoardManager(s.boards).CreateBoard(ctx, name)
 }
 
 func (s *Session) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
@@ -154,14 +146,14 @@ func (s *Session) CreateBoardWithDetails(ctx context.Context, slug, name, descri
 	if createdBy != 0 && createdBy != user.ID {
 		return ErrPermissionDenied
 	}
-	return NewBoardManager(s.BoardService).CreateBoardWithDetails(ctx, slug, name, description, sortOrder, user.ID)
+	return NewBoardManager(s.boards).CreateBoardWithDetails(ctx, slug, name, description, sortOrder, user.ID)
 }
 
 func (s *Session) SetBoardStatus(ctx context.Context, slug, status string) error {
 	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	return NewBoardManager(s.BoardService).SetBoardStatus(ctx, slug, status)
+	return NewBoardManager(s.boards).SetBoardStatus(ctx, slug, status)
 }
 
 func (s *Session) CreateThread(ctx context.Context, title string, boardID, authorID int) error {
@@ -174,7 +166,7 @@ func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, 
 	if err != nil {
 		return 0, err
 	}
-	board, err := s.BoardService.GetBoardByID(ctx, boardID)
+	board, err := s.boards.GetBoardByID(ctx, boardID)
 	if err != nil {
 		return 0, err
 	}
@@ -185,11 +177,11 @@ func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, 
 	if title == "" {
 		return 0, ErrEmptyThreadTitle
 	}
-	return s.BoardService.CreateThreadWithBody(ctx, title, body, boardID, user.ID)
+	return s.boards.CreateThreadWithBody(ctx, title, body, boardID, user.ID)
 }
 
 func (s *Session) GetThreadByID(ctx context.Context, id int) (Thread, error) {
-	return s.BoardService.GetThreadByID(ctx, id)
+	return s.boards.GetThreadByID(ctx, id)
 }
 
 func (s *Session) CreateComment(ctx context.Context, threadID, authorID int, body string) error {
@@ -197,11 +189,11 @@ func (s *Session) CreateComment(ctx context.Context, threadID, authorID int, bod
 	if err != nil {
 		return err
 	}
-	thread, err := s.BoardService.GetThreadByID(ctx, threadID)
+	thread, err := s.boards.GetThreadByID(ctx, threadID)
 	if err != nil {
 		return err
 	}
-	board, err := s.BoardService.GetBoardByID(ctx, thread.BoardID)
+	board, err := s.boards.GetBoardByID(ctx, thread.BoardID)
 	if err != nil {
 		return err
 	}
@@ -212,7 +204,7 @@ func (s *Session) CreateComment(ctx context.Context, threadID, authorID int, bod
 	if body == "" {
 		return ErrEmptyCommentBody
 	}
-	return s.BoardService.CreateComment(ctx, threadID, user.ID, body)
+	return s.boards.CreateComment(ctx, threadID, user.ID, body)
 }
 
 func (s *Session) DeleteThread(ctx context.Context, id int) error {
@@ -220,79 +212,69 @@ func (s *Session) DeleteThread(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	item, err := s.BoardService.GetThreadByID(ctx, id)
+	item, err := s.boards.GetThreadByID(ctx, id)
 	if err != nil {
 		return err
 	}
 	if item.Author.ID != user.ID {
 		return ErrPermissionDenied
 	}
-	return s.BoardService.DeleteThread(ctx, id)
+	return s.boards.DeleteThread(ctx, id)
 }
 func (s *Session) DeleteComment(ctx context.Context, id int) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	item, err := s.BoardService.GetCommentByID(ctx, id)
+	item, err := s.boards.GetCommentByID(ctx, id)
 	if err != nil {
 		return err
 	}
 	if item.Author.ID != user.ID {
 		return ErrPermissionDenied
 	}
-	return s.BoardService.DeleteComment(ctx, id)
-}
-func (s *Session) RecentMessages(ctx context.Context, channelSlug string, limit int) ([]ChatMessage, error) {
-	if s.ChatService == nil {
-		return nil, errors.New("chat is unavailable")
-	}
-	if _, err := s.actor(ctx); err != nil {
-		return nil, err
-	}
-	return s.ChatService.RecentMessages(ctx, channelSlug, limit)
+	return s.boards.DeleteComment(ctx, id)
 }
 
-func (s *Session) PostMessage(ctx context.Context, channelSlug string, userID int, body string) (ChatMessage, error) {
-	if s.ChatService == nil {
-		return ChatMessage{}, errors.New("chat is unavailable")
-	}
-	user, err := s.requireActorID(ctx, userID)
-	if err != nil {
-		return ChatMessage{}, err
-	}
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return ChatMessage{}, ErrChatMessageEmpty
-	}
-	if len([]rune(body)) > ChatMessageMaxLength {
-		return ChatMessage{}, ErrChatMessageTooLong
-	}
-	for _, r := range body {
-		if unicode.IsControl(r) {
-			return ChatMessage{}, ErrChatMessageInvalid
-		}
-	}
-	return s.ChatService.PostMessage(ctx, channelSlug, user.ID, body)
+// The methods below are read pass-throughs that the session deliberately exposes
+// to any established session without an additional actor check: the SSH layer has
+// already authenticated the connection, and the TUI gates command execution on a
+// fresh capability check before these are reached. They are written out
+// explicitly (rather than promoted from an embedded interface) so that the set of
+// unauthenticated reads is visible in one place.
+
+// GetUserByID loads an account by ID. The TUI uses it to refresh the acting
+// user's own record during a session.
+func (s *Session) GetUserByID(ctx context.Context, id int) (User, error) {
+	return s.users.GetUserByID(ctx, id)
 }
 
-func (s *Session) Subscribe(ctx context.Context, channelSlug string) (<-chan ChatMessage, func()) {
-	if s.ChatService == nil {
-		ch := make(chan ChatMessage)
-		close(ch)
-		return ch, func() {}
-	}
-	if _, err := s.actor(ctx); err != nil {
-		ch := make(chan ChatMessage)
-		close(ch)
-		return ch, func() {}
-	}
-	return s.ChatService.Subscribe(ctx, channelSlug)
+func (s *Session) ListBoards(ctx context.Context) ([]BoardListing, error) {
+	return s.boards.ListBoards(ctx)
+}
+
+func (s *Session) GetBoardByID(ctx context.Context, id int) (Board, error) {
+	return s.boards.GetBoardByID(ctx, id)
+}
+
+func (s *Session) GetBoardBySlug(ctx context.Context, slug string) (Board, error) {
+	return s.boards.GetBoardBySlug(ctx, slug)
+}
+
+func (s *Session) ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]ThreadListing, int, error) {
+	return s.boards.ListThreadsPage(ctx, boardID, page, pageSize)
+}
+
+func (s *Session) RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error) {
+	return s.boards.RecentThreads(ctx, limit)
+}
+
+func (s *Session) ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]Comment, int, error) {
+	return s.boards.ListCommentsPage(ctx, threadID, page, pageSize)
 }
 
 // Compile-time checks keep the session facade aligned with its public contracts.
 var (
 	_ UserSession  = (*Session)(nil)
 	_ BoardSession = (*Session)(nil)
-	_ ChatService  = (*Session)(nil)
 )

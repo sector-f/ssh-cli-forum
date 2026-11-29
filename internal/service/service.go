@@ -21,6 +21,10 @@ var (
 	ErrInviteInvalid = errors.New("invalid invite code")
 	ErrInviteRevoked = errors.New("invite code has been revoked")
 
+	// ErrInviteRedeemed is returned when revoking an invite that has already
+	// been used to register an account.
+	ErrInviteRedeemed = errors.New("invite has already been redeemed and cannot be revoked")
+
 	ErrBoardNotFound      = errors.New("board not found")
 	ErrThreadNotFound     = errors.New("topic not found")
 	ErrCommentNotFound    = errors.New("reply not found")
@@ -39,13 +43,28 @@ var (
 	ErrUnknown = errors.New("unknown error")
 )
 
+// AccountStore persists accounts and invitations. AccountService validates input
+// and chooses the use case, but it does NOT re-check the invariants below: the
+// store must enforce them atomically, so a store that skips one silently loses
+// the guarantee under concurrent callers.
 type AccountStore interface {
 	CreateInvite(ctx context.Context, code string, expiresAt time.Time) error
-	GetInvite(ctx context.Context, code string) (Invite, error)
+
+	// CreateUser registers a user against an invitation in one transaction.
+	// It returns, in this order of precedence: ErrInviteInvalid (no such code),
+	// then the result of Invite.RedeemableAt (ErrInviteUsed, ErrInviteRevoked,
+	// ErrInviteExpired), and finally ErrUserExists (username taken,
+	// case-insensitively). A failed call must not consume the invitation.
 	CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error
+
+	// BootstrapAdmin creates the first administrator together with its invite.
+	// It returns ErrAdminExists if any account with the admin role already
+	// exists (suspended or not), and ErrUserExists if the username is taken.
 	BootstrapAdmin(ctx context.Context, username string, pubKey []byte) error
-	GetUserByUsername(ctx context.Context, username string) (User, error)
-	ListUsers(ctx context.Context) ([]User, error)
+
+	// SetUserStatus changes an account's status. It returns ErrUserNotFound for
+	// an unknown username and ErrLastAdmin if the change would leave the forum
+	// with no active administrator.
 	SetUserStatus(ctx context.Context, username, status string) error
 }
 
@@ -58,7 +77,12 @@ type UserAuthenticator interface {
 
 type UserService interface {
 	AccountStore
+	GetUserByUsername(ctx context.Context, username string) (User, error)
+	ListUsers(ctx context.Context) ([]User, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
+	// RevokeInvite revokes an unredeemed invite. It returns ErrInviteInvalid for
+	// an unknown code and ErrInviteRedeemed if the invite has already been used.
+	// Revoking an already-revoked invite is a no-op.
 	RevokeInvite(ctx context.Context, code string) error
 	GetUserByID(ctx context.Context, id int) (User, error)
 	UserAuthenticator
@@ -84,11 +108,12 @@ type BoardService interface {
 	DeleteComment(ctx context.Context, id int) error
 }
 
-// ChatService provides persistent channel history and independent live-event
-// subscriptions. Consumers may subscribe independently of their current view.
+// UserSession is the application-facing account contract exposed to a terminal
+// session. Session implements it with actor authorization rather than exposing
+// the store directly, so it lists only the operations a session may perform —
+// not the full UserService persistence contract.
 type UserSession interface {
 	GetUserByID(ctx context.Context, id int) (User, error)
-	GetUserByUsername(ctx context.Context, username string) (User, error)
 	GetUserProfileByUsername(ctx context.Context, username string) (UserProfile, error)
 	ListUserProfiles(ctx context.Context) ([]UserProfile, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
@@ -98,18 +123,23 @@ type UserSession interface {
 	SetUserStatus(ctx context.Context, username, status string) error
 }
 
-// BoardSession is the application-facing forum contract. Session implements
-// its mutations with actor authorization rather than exposing the store.
+// BoardSession is the application-facing forum contract exposed to a terminal
+// session. Like UserSession, it enumerates only the operations a session may
+// perform rather than embedding the BoardService persistence contract, so a new
+// store method is never exposed to callers without a deliberate addition here.
+// Session implements the mutations with actor authorization.
 type BoardSession interface {
-	BoardService
-}
-
-type ChatStore interface {
-	RecentMessages(ctx context.Context, channelSlug string, limit int) ([]ChatMessage, error)
-	PostMessage(ctx context.Context, channelSlug string, userID int, body string) (ChatMessage, error)
-}
-
-type ChatService interface {
-	ChatStore
-	Subscribe(ctx context.Context, channelSlug string) (<-chan ChatMessage, func())
+	ListBoards(ctx context.Context) ([]BoardListing, error)
+	GetBoardByID(ctx context.Context, id int) (Board, error)
+	GetBoardBySlug(ctx context.Context, slug string) (Board, error)
+	GetThreadByID(ctx context.Context, id int) (Thread, error)
+	ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]ThreadListing, int, error)
+	RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error)
+	ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]Comment, int, error)
+	CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error)
+	CreateComment(ctx context.Context, threadID, authorID int, body string) error
+	DeleteThread(ctx context.Context, id int) error
+	DeleteComment(ctx context.Context, id int) error
+	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error
+	SetBoardStatus(ctx context.Context, slug, status string) error
 }

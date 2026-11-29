@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
@@ -11,6 +9,7 @@ import (
 	"github.com/charmbracelet/ssh"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
+	"github.com/sector-f/ssh-cli-forum/internal/token"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
@@ -207,7 +206,7 @@ func inviteCommand() *cobra.Command {
 			if duration <= 0 {
 				return fmt.Errorf("--expires-in must be positive")
 			}
-			code, err := randomInvite()
+			code, err := token.New(12)
 			if err != nil {
 				return err
 			}
@@ -231,16 +230,7 @@ func inviteCommand() *cobra.Command {
 					return err
 				}
 				for _, i := range invites {
-					status := "available"
-					if i.RedeemedBy != "" {
-						status = "redeemed by " + i.RedeemedBy
-					}
-					if !i.RevokedAt.IsZero() {
-						status = "revoked"
-					} else if time.Now().After(i.ExpiresAt) {
-						status = "expired"
-					}
-					fmt.Printf("%s | %s | expires %s\n", i.Code, status, i.ExpiresAt.UTC().Format(time.RFC3339))
+					fmt.Printf("%s | %s | expires %s\n", i.Code, i.StatusAt(time.Now()), i.ExpiresAt.UTC().Format(time.RFC3339))
 				}
 				return nil
 			})
@@ -299,12 +289,4 @@ func userStatusCommand(name, status string) *cobra.Command {
 			})
 		},
 	}
-}
-
-func randomInvite() (string, error) {
-	buf := make([]byte, 12)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
 }

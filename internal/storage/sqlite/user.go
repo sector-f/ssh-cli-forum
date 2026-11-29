@@ -6,37 +6,56 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/token"
 )
 
+// CreateUser registers a user against an invite. The invite's validity
+// (existing and passing service.Invite.RedeemableAt) is checked in the same
+// transaction as the insert, so a concurrent revoke or redemption cannot slip
+// in between the check and the write.
 func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, inviteCode, role string) error {
 	if len(pubKey) == 0 {
 		return fmt.Errorf("public key is required")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	inv, err := loadInvite(ctx, tx, inviteCode)
+	if err != nil {
+		return err
+	}
+	if err := inv.RedeemableAt(time.Now()); err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
 		VALUES (?, ?, ?, ?, 'active', ?)`,
 		username, pubKey, inviteCode, role, nowText())
-	if err != nil && isUniqueConstraint(err) {
-		var exists int
-		if lookupErr := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
-			return fmt.Errorf("check conflicting username: %w", lookupErr)
+	if err != nil {
+		if isUniqueConstraint(err) {
+			var exists int
+			if lookupErr := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
+				return fmt.Errorf("check conflicting username: %w", lookupErr)
+			}
+			if exists != 0 {
+				return service.ErrUserExists
+			}
 		}
-		if exists != 0 {
-			return service.ErrUserExists
-		}
-		if lookupErr := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE invite_code = ?)", inviteCode).Scan(&exists); lookupErr != nil {
-			return fmt.Errorf("check redeemed invitation: %w", lookupErr)
-		}
-		if exists != 0 {
-			return service.ErrInviteUsed
-		}
+		return err
 	}
-	return err
+	return tx.Commit()
 }
 
+// BootstrapAdmin creates the first administrator. The "no admin yet" check runs
+// inside the same transaction as the inserts, so concurrent bootstraps cannot
+// both succeed.
 func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []byte) error {
 	if len(pubKey) == 0 {
 		return fmt.Errorf("public key is required")
@@ -46,6 +65,16 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []by
 		return err
 	}
 	defer tx.Rollback()
+	var adminExists int
+	// "Administrator" here must stay in step with
+	// service.User.HasCapability(service.CapabilityAdmin), which is currently
+	// just Role == RoleAdmin; TestAdminCapabilityMatchesStoredAdminRole guards it.
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE role = ?)", service.RoleAdmin).Scan(&adminExists); err != nil {
+		return fmt.Errorf("check existing administrator: %w", err)
+	}
+	if adminExists != 0 {
+		return service.ErrAdminExists
+	}
 	code, err := token.New(24)
 	if err != nil {
 		return err
@@ -77,18 +106,37 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (service
 	return scanUser(s.db.QueryRowContext(ctx, userSelect+" WHERE username = ? COLLATE NOCASE", username))
 }
 
-const userSelect = `SELECT id, username, display_name, role, status, created_at, last_seen_at FROM users`
+// userColumns is the projection every query that loads a service.User uses; the
+// users table must be aliased as "u" (as a JOIN does naturally). Scan it with
+// userScan so the column list and its conversion live in one place: adding a
+// column to service.User means editing userColumns, dest, and finish, and nothing
+// else.
+const userColumns = `u.id, u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at`
 
-func scanUser(row *sql.Row) (service.User, error) {
+const userSelect = `SELECT ` + userColumns + ` FROM users u`
+
+// userScan scans userColumns into a service.User. The nullable timestamp columns
+// are held until finish converts them.
+type userScan struct{ created, last sql.NullString }
+
+func (s *userScan) dest(u *service.User) []any {
+	return []any{&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &s.created, &s.last}
+}
+
+func (s *userScan) finish(u *service.User) {
+	u.CreatedAt, u.LastSeenAt = parseTime(s.created.String), parseTime(s.last.String)
+}
+
+func scanUser(row rowScanner) (service.User, error) {
 	var u service.User
-	var created, last sql.NullString
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &created, &last); err != nil {
+	var scan userScan
+	if err := row.Scan(scan.dest(&u)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return service.User{}, service.ErrUserNotFound
 		}
 		return service.User{}, err
 	}
-	u.CreatedAt, u.LastSeenAt = parseTime(created.String), parseTime(last.String)
+	scan.finish(&u)
 	return u, nil
 }
 
@@ -100,10 +148,10 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 	}
 	var keyBytes []byte
 	var user service.User
-	var created, last sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT pubkey, id, username, display_name, role, status, created_at, last_seen_at
-		FROM users WHERE username = ? COLLATE NOCASE`, username).Scan(
-		&keyBytes, &user.ID, &user.Username, &user.DisplayName, &user.Role, &user.Status, &created, &last,
+	var scan userScan
+	err := s.db.QueryRowContext(ctx, `SELECT u.pubkey, `+userColumns+`
+		FROM users u WHERE u.username = ? COLLATE NOCASE`, username).Scan(
+		append([]any{&keyBytes}, scan.dest(&user)...)...,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.User{}, false, nil
@@ -114,7 +162,7 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 	if !bytes.Equal(keyBytes, givenKey) {
 		return service.User{}, false, nil
 	}
-	user.CreatedAt, user.LastSeenAt = parseTime(created.String), parseTime(last.String)
+	scan.finish(&user)
 	return user, true, nil
 }
 
@@ -142,27 +190,49 @@ func (s *Store) ListUsers(ctx context.Context) ([]service.User, error) {
 	defer rows.Close()
 	var users []service.User
 	for rows.Next() {
-		var u service.User
-		var created, last sql.NullString
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &created, &last); err != nil {
+		u, err := scanUser(rows)
+		if err != nil {
 			return nil, err
 		}
-		u.CreatedAt, u.LastSeenAt = parseTime(created.String), parseTime(last.String)
 		users = append(users, u)
 	}
 	return users, rows.Err()
 }
 
+// SetUserStatus updates an account's status. Suspending the last active
+// administrator is refused; the count and the update share one transaction so
+// concurrent suspensions cannot leave the forum with no active admin.
 func (s *Store) SetUserStatus(ctx context.Context, username, status string) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE users SET status = ? WHERE username = ? COLLATE NOCASE", status, username)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
+	defer tx.Rollback()
+	var id int
+	var role, current string
+	err = tx.QueryRowContext(ctx, "SELECT id, role, status FROM users WHERE username = ? COLLATE NOCASE", username).Scan(&id, &role, &current)
+	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrUserNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if role == service.RoleAdmin && current == service.StatusActive && status == service.StatusSuspended {
+		var activeAdmins int
+		// "Administrator" here must stay in step with
+		// service.User.HasCapability(service.CapabilityAdmin), which is currently
+		// just Role == RoleAdmin; TestAdminCapabilityMatchesStoredAdminRole guards it.
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE role = ? AND status = ?", service.RoleAdmin, service.StatusActive).Scan(&activeAdmins); err != nil {
+			return fmt.Errorf("count active administrators: %w", err)
+		}
+		if activeAdmins <= 1 {
+			return service.ErrLastAdmin
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET status = ? WHERE id = ?", status, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func isUniqueConstraint(err error) bool {

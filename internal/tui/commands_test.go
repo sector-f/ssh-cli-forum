@@ -88,13 +88,13 @@ func TestCommandAvailabilityFollowsLocation(t *testing.T) {
 func TestContextualDeleteTopicShadowsGlobalCommand(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	rootCommand, ok := member.lookupAvailableCommand("delete-topic")
-	if !ok || rootCommand.Args == nil || rootCommand.Args(rootCommand, []string{"12"}) != nil || rootCommand.Args(rootCommand, nil) == nil {
+	if !ok || rootCommand.validateArgs([]string{"12"}) != nil || rootCommand.validateArgs(nil) == nil {
 		t.Fatalf("global delete-topic should require exactly one explicit ID: %+v, %t", rootCommand, ok)
 	}
 
 	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
 	threadCommand, ok := member.lookupAvailableCommand("delete-topic")
-	if !ok || threadCommand.Args == nil || threadCommand.Args(threadCommand, nil) != nil || threadCommand.Args(threadCommand, []string{"12"}) != nil || threadCommand.Args(threadCommand, []string{"12", "13"}) == nil {
+	if !ok || threadCommand.validateArgs(nil) != nil || threadCommand.validateArgs([]string{"12"}) != nil || threadCommand.validateArgs([]string{"12", "13"}) == nil {
 		t.Fatalf("topic-local delete-topic should accept zero or one ID: %+v, %t", threadCommand, ok)
 	}
 	if threadCommand.Arguments[0].Completer == nil {
@@ -146,9 +146,8 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	root := rootNode()
 	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
 	rooms := &pathNode{name: "rooms", object: roomsDirectory{}, parent: world}
-	roomData := service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop"}
-	room := &pathNode{name: "workshop", object: roomObject{room: roomData}, parent: rooms}
-	items := &pathNode{name: "items", object: itemsDirectory{room: roomData}, parent: room}
+	room := &pathNode{name: "workshop", object: roomObject{id: 1, slug: "workshop"}, parent: rooms}
+	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
 
 	board := boardNode(service.Board{ID: 1, Slug: "general"})
 	topic := topicNode(service.Board{ID: 1, Slug: "general"}, 12)
@@ -169,7 +168,7 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := &sessionModel{
-				user: service.User{Role: test.role},
+				user:     service.User{Role: test.role},
 				location: test.location,
 			}
 			model.help(nil)
@@ -219,6 +218,25 @@ func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	}
 }
 
+func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
+	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+
+	// A valid subcommand and a bogus one must be indistinguishable to someone who
+	// cannot use the parent command: both report permission denied, so the set of
+	// real subcommands is not enumerable.
+	want := "Error: " + service.ErrPermissionDenied.Error()
+	for _, line := range []string{"board list", "board frobnicate", "board"} {
+		member.output = nil
+		member.execute(line)
+		got := strings.Join(member.output, "\n")
+		if got != want {
+			t.Fatalf("%q = %q, want only %q", line, got, want)
+		}
+		if strings.Contains(got, "subcommand") {
+			t.Fatalf("%q leaked subcommand information: %q", line, got)
+		}
+	}
+}
 
 func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
 	root := rootNode()
@@ -228,7 +246,7 @@ func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
 			{ID: 1, Slug: "general", Name: "General", Status: service.BoardActive},
 			{ID: 2, Slug: "development", Name: "Development", Status: service.BoardActive},
 		}},
-		location: root,
+		location:       root,
 		filesystemRoot: root,
 	}
 
@@ -267,9 +285,9 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	}
 	root := rootNode()
 	member := &sessionModel{
-		user: service.User{Role: service.RoleMember},
-		boards: boardService,
-		location: root,
+		user:           service.User{Role: service.RoleMember},
+		boards:         boardService,
+		location:       root,
 		filesystemRoot: root,
 	}
 
@@ -279,7 +297,7 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	}
 	member.output = nil
 	member.execute("show /boards general")
-	if got, want := strings.Join(member.output, "\n"), "Error: show accepts at most 1 argument(s), received 2\nUsage: show [path]"; got != want {
+	if got, want := strings.Join(member.output, "\n"), "Error: too many arguments\nUsage: show [path]"; got != want {
 		t.Fatalf("show with multiple arguments = %q, want %q", got, want)
 	}
 
@@ -356,7 +374,7 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 		actor: actor,
 		profiles: []service.UserProfile{{
 			Username: "alice", DisplayName: "Alice Example",
-			Role: service.RoleMember,
+			Role:     service.RoleMember,
 			JoinedAt: actor.CreatedAt,
 		}},
 	}
@@ -451,7 +469,7 @@ func boardsListNode() *pathNode {
 
 func boardNode(board service.Board) *pathNode {
 	boards := boardsListNode()
-	return &pathNode{name: board.Slug, object: boardObject{board: board}, parent: boards}
+	return &pathNode{name: board.Slug, object: boardObject{id: board.ID}, parent: boards}
 }
 
 func topicNode(board service.Board, id int) *pathNode {

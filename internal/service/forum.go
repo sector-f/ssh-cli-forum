@@ -1,6 +1,9 @@
 package service
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 const (
 	RoleMember = "member"
@@ -21,6 +24,40 @@ type Invite struct {
 	RedeemedBy string
 	RedeemedAt time.Time
 	RevokedAt  time.Time
+}
+
+// RedeemableAt reports whether the invite can be used to register at time now,
+// and if not, why. This is the single definition of invite precedence, highest
+// first: redeemed (ErrInviteUsed), revoked (ErrInviteRevoked), expired
+// (ErrInviteExpired). A redeemed invite stays "redeemed" even if it later
+// expires, so the record of who used it is never hidden. Both StatusAt (display)
+// and the store's CreateUser (enforcement) use it.
+func (i Invite) RedeemableAt(now time.Time) error {
+	switch {
+	case i.RedeemedBy != "":
+		return ErrInviteUsed
+	case !i.RevokedAt.IsZero():
+		return ErrInviteRevoked
+	case now.After(i.ExpiresAt):
+		return ErrInviteExpired
+	default:
+		return nil
+	}
+}
+
+// StatusAt reports an invite's human-readable status at time now, derived from
+// RedeemableAt.
+func (i Invite) StatusAt(now time.Time) string {
+	switch err := i.RedeemableAt(now); {
+	case errors.Is(err, ErrInviteUsed):
+		return "redeemed by " + i.RedeemedBy
+	case errors.Is(err, ErrInviteRevoked):
+		return "revoked"
+	case errors.Is(err, ErrInviteExpired):
+		return "expired"
+	default:
+		return "available"
+	}
 }
 
 type User struct {

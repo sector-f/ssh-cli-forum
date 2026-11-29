@@ -27,7 +27,7 @@ func TestFilesystemResolveBuildsPathsOutsideObjects(t *testing.T) {
 		t.Fatalf("boards path node has unexpected path or parent: path=%q parent=%p", boards.Path(), boards.Parent())
 	}
 
-	board := boardObject{board: service.Board{ID: 7, Slug: "general"}}
+	board := boardObject{id: 7}
 	boardPath := &pathNode{name: "general", object: board, parent: boards}
 	topic := topicObject{id: 42}
 	topicPath := &pathNode{name: "42", object: topic, parent: boardPath}
@@ -39,9 +39,9 @@ func TestFilesystemResolveBuildsPathsOutsideObjects(t *testing.T) {
 		t.Fatal("path tree did not preserve parent links")
 	}
 
-	// The resource values do not contain path or parent state.
-	if got := board.board.Slug; got != "general" {
-		t.Fatalf("board object changed unexpectedly: %q", got)
+	// The resource values hold only identity, not path or parent state.
+	if board.id != 7 {
+		t.Fatalf("board object changed unexpectedly: %d", board.id)
 	}
 	if topic.id != 42 {
 		t.Fatalf("topic object changed unexpectedly: %d", topic.id)
@@ -53,7 +53,7 @@ func TestFilesystemResolveDoesNotTraverseThroughTopic(t *testing.T) {
 	root := fs.Root()
 	boards := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
 	board := &pathNode{
-		name: "general", object: boardObject{board: service.Board{ID: 7, Slug: "general"}},
+		name: "general", object: boardObject{id: 7},
 		parent: boards,
 	}
 	topic := &pathNode{name: "42", object: topicObject{id: 42}, parent: board}
@@ -77,7 +77,7 @@ func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.
 
 	boards := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
 	board := &pathNode{
-		name: "general", object: boardObject{board: service.Board{ID: 7, Slug: "general"}},
+		name: "general", object: boardObject{id: 7},
 		parent: boards,
 	}
 	topic := &pathNode{name: "42", object: topicObject{id: 42}, parent: board}
@@ -172,27 +172,22 @@ func TestFilesystemDoesNotExposeRecentAsAnAlternateTopicPath(t *testing.T) {
 	}
 }
 
-func TestRoomDisplayRefreshesCachedRoomDescription(t *testing.T) {
+func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 	world := &testWorldAccess{room: service.WorldRoom{
 		ID: 1, Slug: "workshop", Name: "Workshop",
-		Description: "The updated description.", Owner: "alice",
+		Description: "The current description.", Owner: "alice",
 	}}
 	model := &sessionModel{ctx: context.Background(), world: world}
 	fs := virtualFilesystem{model: model}
-	stale := roomObject{room: service.WorldRoom{
-		ID: 1, Slug: "workshop", Name: "Workshop",
-		Description: "The old description.", Owner: "alice",
-	}}
 
-	content, err := stale.Display(fs)
+	// The object holds only identity, so Display has nothing to render but the
+	// state it loads from the service.
+	content, err := roomObject{id: 1, slug: "workshop"}.Display(fs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(content, "The updated description.") {
-		t.Fatalf("room display did not refresh the description: %s", content)
-	}
-	if strings.Contains(content, "The old description.") {
-		t.Fatalf("room display retained stale description: %s", content)
+	if !strings.Contains(content, "The current description.") {
+		t.Fatalf("room display did not reflect the service's current description: %s", content)
 	}
 }
 
@@ -334,7 +329,6 @@ func (s *testBoardService) ListCommentsPage(_ context.Context, threadID, page, p
 	return append([]service.Comment(nil), comments[start:end]...), len(comments), nil
 }
 
-
 func TestBoardReadDirReturnsEveryTopicAcrossPages(t *testing.T) {
 	threads := make([]service.ThreadListing, 105)
 	for i := range threads {
@@ -345,7 +339,7 @@ func TestBoardReadDirReturnsEveryTopicAcrossPages(t *testing.T) {
 	}
 	fs := virtualFilesystem{model: &sessionModel{boards: boardService}}
 
-	entries, err := (boardObject{board: service.Board{ID: 7}}).ReadDir(fs)
+	entries, err := (boardObject{id: 7}).ReadDir(fs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,10 +381,7 @@ func TestBoardAndTopicDisplayTheirOwnContent(t *testing.T) {
 			ID: i + 1, Title: fmt.Sprintf("Topic %03d", i+1), ReplyCount: i,
 		}
 	}
-	board := boardObject{board: service.Board{
-		ID: 7, Slug: "general", Name: "General Discussion",
-		Description: "A place for general topics.", Status: service.BoardActive,
-	}}
+	board := boardObject{id: 7}
 	thread := service.Thread{
 		ID: 42, BoardID: 7, Title: "A topic",
 		Author: service.User{Username: "alice"}, Body: "Opening post",
@@ -403,9 +394,13 @@ func TestBoardAndTopicDisplayTheirOwnContent(t *testing.T) {
 		}
 	}
 	boardService := &testBoardService{
-		threads: map[int][]service.ThreadListing{7: threads},
+		boardDetails: map[string]service.Board{"general": {
+			ID: 7, Slug: "general", Name: "General Discussion",
+			Description: "A place for general topics.", Status: service.BoardActive,
+		}},
+		threads:       map[int][]service.ThreadListing{7: threads},
 		threadDetails: map[int]service.Thread{42: thread},
-		comments: map[int][]service.Comment{42: comments},
+		comments:      map[int][]service.Comment{42: comments},
 	}
 	fs := virtualFilesystem{model: &sessionModel{boards: boardService}}
 	boardContent, err := board.Display(fs)
@@ -439,7 +434,6 @@ func TestPathNodeUsesStandardPathJoining(t *testing.T) {
 		t.Fatalf("joined path = %q, want %q", got, want)
 	}
 }
-
 
 type testUserSession struct {
 	service.UserSession
@@ -484,8 +478,8 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 		t.Fatalf("ReadDir() = %#v, want one alice entry", entries)
 	}
 	object, ok := entries[0].object.(userObject)
-	if !ok || object.profile != profile {
-		t.Fatalf("directory entry object = %#v, want public profile %#v", entries[0].object, profile)
+	if !ok || object.username != profile.Username {
+		t.Fatalf("directory entry object = %#v, want a userObject for %q", entries[0].object, profile.Username)
 	}
 
 	lookedUp, err := (usersDirectory{}).Lookup(fs, "alice")
@@ -493,8 +487,8 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 		t.Fatalf("Lookup() error = %v", err)
 	}
 	lookupObject, ok := lookedUp.(userObject)
-	if !ok || lookupObject.profile != profile {
-		t.Fatalf("Lookup() = %#v, want public profile %#v", lookedUp, profile)
+	if !ok || lookupObject.username != profile.Username {
+		t.Fatalf("Lookup() = %#v, want a userObject for %q", lookedUp, profile.Username)
 	}
 
 	content, err := object.Display(fs)

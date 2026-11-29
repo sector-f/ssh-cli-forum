@@ -22,18 +22,19 @@ func TestGooseInitialMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
-		t.Fatalf("applied migration versions = %v, want [1 2]", versions)
+	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+		t.Fatalf("applied migration versions = %v, want [1 2 3]", versions)
 	}
 	if err := store.Migrate(); err != nil {
 		t.Fatalf("second migrate should be a no-op: %v", err)
 	}
-	var channels int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM chat_channels WHERE slug = 'global'").Scan(&channels); err != nil {
+	var chatTables int
+	if err := store.db.QueryRow(
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name LIKE 'chat_%'").Scan(&chatTables); err != nil {
 		t.Fatal(err)
 	}
-	if channels != 1 {
-		t.Fatalf("global chat channel count = %d, want 1", channels)
+	if chatTables != 0 {
+		t.Fatalf("chat tables remaining after migration = %d, want 0", chatTables)
 	}
 }
 
@@ -80,7 +81,7 @@ func TestForumWriteOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appSession := service.NewSession(1, store, store, nil)
+	appSession := service.NewSession(1, store, store)
 	threadID, err := appSession.CreateThreadWithBody(ctx, "Test topic", "Initial post", board.ID, 1)
 	if err != nil {
 		t.Fatal(err)

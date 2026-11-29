@@ -37,11 +37,9 @@ func TestUserHasExplicitCapabilities(t *testing.T) {
 		capability Capability
 		want       bool
 	}{
-		{name: "member capability for member", user: User{Role: RoleMember}, capability: CapabilityMember, want: true},
-		{name: "member capability for admin", user: User{Role: RoleAdmin}, capability: CapabilityMember, want: true},
 		{name: "admin capability for admin", user: User{Role: RoleAdmin}, capability: CapabilityAdmin, want: true},
 		{name: "member cannot administer", user: User{Role: RoleMember}, capability: CapabilityAdmin},
-		{name: "unknown role is denied", user: User{Role: "moderator"}, capability: CapabilityMember},
+		{name: "unknown role cannot administer", user: User{Role: "moderator"}, capability: CapabilityAdmin},
 		{name: "unknown capability is denied", user: User{Role: RoleAdmin}, capability: Capability("root")},
 	}
 

@@ -38,6 +38,9 @@ func (m *sessionModel) completeInput() {
 	if !ok {
 		return
 	}
+	// Refresh the acting user once for this completion so command visibility
+	// reflects the current account without a database read per candidate.
+	m.refreshActor()
 	candidates := m.completionOptions(context.Before, context.Prefix)
 	if len(candidates) == 0 {
 		return
@@ -193,7 +196,7 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 	}
 
 	cmd, ok := m.lookupAvailableCommand(before[0])
-	if !ok || !m.hasCommandCapabilities(cmd) {
+	if !ok || !m.commandAllowed(cmd) {
 		return nil
 	}
 	precedingArgs := before[1:]
@@ -201,14 +204,14 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 		if len(precedingArgs) == 0 {
 			var options []completionCandidate
 			for _, subcommand := range cmd.Subcommands {
-				if m.hasCommandCapabilities(cmd, subcommand) {
+				if m.commandAllowed(cmd, subcommand) {
 					options = append(options, completionCandidate{Value: subcommand.Name})
 				}
 			}
 			return matchingCompletionCandidates(options, prefix)
 		}
 		subcommand, found := lookupSubcommand(cmd, precedingArgs[0])
-		if !found || !m.hasCommandCapabilities(cmd, subcommand) {
+		if !found || !m.commandAllowed(cmd, subcommand) {
 			return nil
 		}
 		cmd = subcommand
@@ -219,16 +222,12 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 	if !ok {
 		return nil
 	}
-	options := make([]completionCandidate, 0, len(arg.Candidates))
-	for _, candidate := range arg.Candidates {
-		options = append(options, completionCandidate{Value: candidate})
+	if arg.Completer == nil {
+		return nil
 	}
-	if arg.Completer != nil {
-		provided, err := arg.Completer(m, prefix)
-		if err != nil {
-			return nil
-		}
-		options = append(options, provided...)
+	options, err := arg.Completer(m, prefix)
+	if err != nil {
+		return nil
 	}
 	return matchingCompletionCandidates(options, prefix)
 }
@@ -334,7 +333,7 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 		if !ok {
 			return nil, nil
 		}
-		return completeDirectory("/world/rooms/"+room.Slug+"/"+directoryName)(m, prefix)
+		return completeDirectory("/world/rooms/"+room.slug+"/"+directoryName)(m, prefix)
 	}
 }
 

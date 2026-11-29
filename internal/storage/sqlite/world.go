@@ -53,11 +53,7 @@ func (s *Store) GetWorldRoomByID(ctx context.Context, id int) (service.WorldRoom
 	return room, err
 }
 
-type worldRowScanner interface {
-	Scan(...any) error
-}
-
-func scanWorldRoom(row worldRowScanner) (service.WorldRoom, error) {
+func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 	var room service.WorldRoom
 	var created string
 	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created)
@@ -170,7 +166,7 @@ func (s *Store) GetWorldItemBySlug(ctx context.Context, roomID int, slug string)
 	return item, err
 }
 
-func scanWorldItem(row worldRowScanner) (service.WorldItem, error) {
+func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 	var item service.WorldItem
 	var created string
 	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created)

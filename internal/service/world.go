@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -13,22 +12,22 @@ import (
 )
 
 var (
-	ErrRoomNotFound            = errors.New("room not found")
-	ErrRoomExists              = errors.New("a room with that name already exists")
-	ErrRoomNameInvalid         = errors.New("room name is invalid")
-	ErrRoomDescriptionTooLong  = errors.New("room description is too long")
-	ErrDoorNotFound            = errors.New("door not found")
-	ErrDoorExists              = errors.New("a door with that name already exists")
-	ErrDoorNameInvalid         = errors.New("door name is invalid")
-	ErrDoorTargetInvalid       = errors.New("a door must lead to a different room")
-	ErrItemNotFound            = errors.New("item not found")
-	ErrItemExists              = errors.New("an item with that name already exists")
-	ErrItemNameInvalid         = errors.New("item name is invalid")
-	ErrItemDescriptionEmpty    = errors.New("item description cannot be empty")
-	ErrItemDescriptionTooLong  = errors.New("item description is too long")
-	ErrRoomMessageEmpty        = errors.New("message cannot be empty")
-	ErrRoomMessageTooLong      = errors.New("message is too long")
-	ErrRoomMessageInvalid      = errors.New("message must be a single line")
+	ErrRoomNotFound           = errors.New("room not found")
+	ErrRoomExists             = errors.New("a room with that name already exists")
+	ErrRoomNameInvalid        = errors.New("room name is invalid")
+	ErrRoomDescriptionTooLong = errors.New("room description is too long")
+	ErrDoorNotFound           = errors.New("door not found")
+	ErrDoorExists             = errors.New("a door with that name already exists")
+	ErrDoorNameInvalid        = errors.New("door name is invalid")
+	ErrDoorTargetInvalid      = errors.New("a door must lead to a different room")
+	ErrItemNotFound           = errors.New("item not found")
+	ErrItemExists             = errors.New("an item with that name already exists")
+	ErrItemNameInvalid        = errors.New("item name is invalid")
+	ErrItemDescriptionEmpty   = errors.New("item description cannot be empty")
+	ErrItemDescriptionTooLong = errors.New("item description is too long")
+	ErrRoomMessageEmpty       = errors.New("message cannot be empty")
+	ErrRoomMessageTooLong     = errors.New("message is too long")
+	ErrRoomMessageInvalid     = errors.New("message must be a single line")
 )
 
 const (
@@ -131,17 +130,7 @@ type WorldSession struct {
 }
 
 func (s *WorldSession) actor(ctx context.Context) (User, error) {
-	if s == nil || s.users == nil || s.store == nil || s.hub == nil || s.actorID <= 0 {
-		return User{}, ErrPermissionDenied
-	}
-	user, err := s.users.GetUserByID(ctx, s.actorID)
-	if err != nil {
-		return User{}, fmt.Errorf("load acting user: %w", err)
-	}
-	if err := ValidateAccountAccess(user.Role, user.Status); err != nil {
-		return User{}, err
-	}
-	return user, nil
+	return ResolveActor(ctx, s.users, s.actorID)
 }
 
 func (s *WorldSession) ListRooms(ctx context.Context) ([]WorldRoom, error) {
