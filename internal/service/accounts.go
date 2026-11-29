@@ -72,7 +72,7 @@ func (s *AccountService) BootstrapAdmin(ctx context.Context, username string, pu
 		return err
 	}
 	for _, user := range users {
-		if user.Role == RoleAdmin {
+		if user.HasCapability(CapabilityAdmin) {
 			return ErrAdminExists
 		}
 	}
