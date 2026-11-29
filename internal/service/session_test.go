@@ -55,7 +55,7 @@ func TestMemberCanReadPublicUserProfiles(t *testing.T) {
 			},
 		},
 	}
-	session := NewSession(users.actor.ID, users, nil, nil)
+	session := NewSession(users.actor.ID, users, nil)
 
 	profiles, err := session.ListUserProfiles(context.Background())
 	if err != nil {
@@ -89,7 +89,7 @@ func TestUserProfileReadsRequireAnActiveSession(t *testing.T) {
 		users: []User{{ID: 2, Username: "alice", Role: RoleMember}},
 	}
 
-	unauthenticated := NewSession(0, users, nil, nil)
+	unauthenticated := NewSession(0, users, nil)
 	if _, err := unauthenticated.ListUserProfiles(context.Background()); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("unauthenticated ListUserProfiles() error = %v, want %v", err, ErrPermissionDenied)
 	}
@@ -98,7 +98,7 @@ func TestUserProfileReadsRequireAnActiveSession(t *testing.T) {
 	}
 
 	users.actor.Status = StatusSuspended
-	suspended := NewSession(users.actor.ID, users, nil, nil)
+	suspended := NewSession(users.actor.ID, users, nil)
 	if _, err := suspended.ListUserProfiles(context.Background()); !errors.Is(err, ErrUserSuspended) {
 		t.Fatalf("suspended ListUserProfiles() error = %v, want %v", err, ErrUserSuspended)
 	}
@@ -121,7 +121,7 @@ func TestSessionRejectsUnknownAccountState(t *testing.T) {
 			users := &profileTestUserService{
 				actor: User{ID: 1, Username: "member", Role: test.role, Status: test.status},
 			}
-			session := NewSession(users.actor.ID, users, nil, nil)
+			session := NewSession(users.actor.ID, users, nil)
 			if _, err := session.ListUserProfiles(context.Background()); !errors.Is(err, test.want) {
 				t.Fatalf("ListUserProfiles() error = %v, want %v", err, test.want)
 			}

@@ -105,11 +105,6 @@ func commandRegistry() []command {
 			}),
 		},
 		{
-			Name: "chat", Group: "General", Description: "Enter the global live chat.",
-			Args: NoArgs(),
-			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) { return false, m.enterChat() },
-		},
-		{
 			Name: "delete-topic", Group: "Posting", Description: "Delete a topic you authored by ID.",
 			Arguments: []commandArgument{{Name: "topic-id", Description: "Topic to delete.", Completer: completeRecentTopicIDs}},
 			Args: ExactArgs(1),

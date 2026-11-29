@@ -84,8 +84,9 @@ type BoardService interface {
 	DeleteComment(ctx context.Context, id int) error
 }
 
-// ChatService provides persistent channel history and independent live-event
-// subscriptions. Consumers may subscribe independently of their current view.
+// UserSession is the application-facing account contract exposed to a terminal
+// session. Session implements it with actor authorization rather than exposing
+// the store directly.
 type UserSession interface {
 	GetUserByID(ctx context.Context, id int) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
@@ -102,14 +103,4 @@ type UserSession interface {
 // its mutations with actor authorization rather than exposing the store.
 type BoardSession interface {
 	BoardService
-}
-
-type ChatStore interface {
-	RecentMessages(ctx context.Context, channelSlug string, limit int) ([]ChatMessage, error)
-	PostMessage(ctx context.Context, channelSlug string, userID int, body string) (ChatMessage, error)
-}
-
-type ChatService interface {
-	ChatStore
-	Subscribe(ctx context.Context, channelSlug string) (<-chan ChatMessage, func())
 }

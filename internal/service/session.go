@@ -2,11 +2,9 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // Session scopes application operations to the authenticated SSH actor.
@@ -15,16 +13,14 @@ import (
 type Session struct {
 	UserService
 	BoardService
-	ChatService
 
 	actorID int
 }
 
-func NewSession(actorID int, users UserService, boards BoardService, chat ChatService) *Session {
+func NewSession(actorID int, users UserService, boards BoardService) *Session {
 	return &Session{
 		UserService:  users,
 		BoardService: boards,
-		ChatService:  chat,
 		actorID:      actorID,
 	}
 }
@@ -243,56 +239,9 @@ func (s *Session) DeleteComment(ctx context.Context, id int) error {
 	}
 	return s.BoardService.DeleteComment(ctx, id)
 }
-func (s *Session) RecentMessages(ctx context.Context, channelSlug string, limit int) ([]ChatMessage, error) {
-	if s.ChatService == nil {
-		return nil, errors.New("chat is unavailable")
-	}
-	if _, err := s.actor(ctx); err != nil {
-		return nil, err
-	}
-	return s.ChatService.RecentMessages(ctx, channelSlug, limit)
-}
-
-func (s *Session) PostMessage(ctx context.Context, channelSlug string, userID int, body string) (ChatMessage, error) {
-	if s.ChatService == nil {
-		return ChatMessage{}, errors.New("chat is unavailable")
-	}
-	user, err := s.requireActorID(ctx, userID)
-	if err != nil {
-		return ChatMessage{}, err
-	}
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return ChatMessage{}, ErrChatMessageEmpty
-	}
-	if len([]rune(body)) > ChatMessageMaxLength {
-		return ChatMessage{}, ErrChatMessageTooLong
-	}
-	for _, r := range body {
-		if unicode.IsControl(r) {
-			return ChatMessage{}, ErrChatMessageInvalid
-		}
-	}
-	return s.ChatService.PostMessage(ctx, channelSlug, user.ID, body)
-}
-
-func (s *Session) Subscribe(ctx context.Context, channelSlug string) (<-chan ChatMessage, func()) {
-	if s.ChatService == nil {
-		ch := make(chan ChatMessage)
-		close(ch)
-		return ch, func() {}
-	}
-	if _, err := s.actor(ctx); err != nil {
-		ch := make(chan ChatMessage)
-		close(ch)
-		return ch, func() {}
-	}
-	return s.ChatService.Subscribe(ctx, channelSlug)
-}
 
 // Compile-time checks keep the session facade aligned with its public contracts.
 var (
 	_ UserSession  = (*Session)(nil)
 	_ BoardSession = (*Session)(nil)
-	_ ChatService  = (*Session)(nil)
 )
