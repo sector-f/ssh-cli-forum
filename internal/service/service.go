@@ -29,6 +29,7 @@ var (
 	ErrAdminExists        = errors.New("an administrator account already exists")
 	ErrLastAdmin          = errors.New("cannot remove the last administrator")
 	ErrInvalidStatus      = errors.New("status must be active or suspended")
+	ErrInvalidRole        = errors.New("role must be member or admin")
 	ErrInvalidBoardSlug   = errors.New("invalid board slug")
 	ErrEmptyBoardName     = errors.New("board name cannot be empty")
 	ErrInvalidBoardStatus = errors.New("board status must be active, read_only, or archived")
