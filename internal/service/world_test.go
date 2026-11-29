@@ -7,9 +7,9 @@ import (
 
 func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	hub := NewWorldHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(context.Background(), 7, 101, 1, "alice")
 	defer alice.Cancel()
-	bob := hub.Join(context.Background(), 7, 2, "bob")
+	bob := hub.Join(context.Background(), 7, 102, 2, "bob")
 	defer bob.Cancel()
 
 	if got := len(alice.Occupants); got != 1 {
@@ -44,12 +44,15 @@ func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 
 func TestWorldHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 	hub := NewWorldHub()
-	first := hub.Join(context.Background(), 7, 1, "alice")
-	second := hub.Join(context.Background(), 7, 1, "alice")
+	first := hub.Join(context.Background(), 7, 201, 1, "alice")
+	second := hub.Join(context.Background(), 7, 202, 1, "alice")
 	defer second.Cancel()
 
 	if got := len(hub.Occupants(7)); got != 1 {
 		t.Fatalf("duplicate sessions produced %d occupants, want 1", got)
+	}
+	if !hub.HasSession(7, 202) || hub.HasSession(7, 999) {
+		t.Fatal("room membership should be tracked by session, not just user")
 	}
 	first.Cancel()
 	if !hub.HasUser(7, 1) {
