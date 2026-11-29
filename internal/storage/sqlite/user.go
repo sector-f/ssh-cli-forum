@@ -97,15 +97,18 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 		return false, nil
 	}
 	var keyBytes []byte
-	var status string
-	err := s.db.QueryRowContext(ctx, "SELECT pubkey, status FROM users WHERE username = ? COLLATE NOCASE", username).Scan(&keyBytes, &status)
+	var role, status string
+	err := s.db.QueryRowContext(ctx, "SELECT pubkey, role, status FROM users WHERE username = ? COLLATE NOCASE", username).Scan(&keyBytes, &role, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("load account for authentication: %w", err)
 	}
-	if status == service.StatusSuspended || !bytes.Equal(keyBytes, givenKey) {
+	if !bytes.Equal(keyBytes, givenKey) {
+		return false, nil
+	}
+	if service.ValidateAccountAccess(role, status) != nil {
 		return false, nil
 	}
 	if _, err := s.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE username = ? COLLATE NOCASE", nowText(), username); err != nil {
