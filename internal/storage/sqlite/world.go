@@ -251,14 +251,18 @@ func (s *Store) CountEnabledWorldItemScriptsByCreator(ctx context.Context, creat
 	return n, err
 }
 
-func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0 WHERE id = ?", itemID)
-	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
+// DisableWorldItemScript clears the enabled flag only while the stored source is
+// still source. Zero rows affected is not an error: a newer version has been
+// saved, or the item is gone.
+func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int, source string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0 WHERE id = ? AND script = ?", itemID, source)
+	return err
 }
 
-func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0 WHERE id = ?", roomID)
-	return rowsAffectedOrNotFound(res, err, service.ErrRoomNotFound)
+// DisableWorldRoomScript is DisableWorldItemScript for a room's script.
+func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int, source string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0 WHERE id = ? AND script = ?", roomID, source)
+	return err
 }
 
 func (s *Store) GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error) {

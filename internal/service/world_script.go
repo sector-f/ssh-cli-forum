@@ -92,6 +92,7 @@ type objectKey struct {
 type scriptObject struct {
 	key      objectKey
 	name     string
+	source   string // the source this object was loaded from; trip disables only this version
 	script   *script.Script
 	log      *scriptLog
 	nextTick time.Time
@@ -326,7 +327,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 		log.add("script failed to load: " + err.Error())
 		return nil
 	}
-	obj := &scriptObject{key: key, name: name, script: s, log: log}
+	obj := &scriptObject{key: key, name: name, source: source, script: s, log: log}
 	obj.schedule(rt, time.Now())
 	return obj
 }
@@ -375,17 +376,19 @@ func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error
 
 // trip disables a failing object for good: it is closed, never dispatched to
 // again, and its enabled flag is cleared in the database so a restart or room
-// reactivation does not bring it back. The source is left alone; an author may
-// have just saved a new version. Callers may be ranging over the room's slice,
-// so the object is only marked here and prune removes it afterwards.
+// reactivation does not bring it back. The source is left alone, and the flag is
+// only cleared if the stored source is still the one that failed: an author may
+// have just saved a new version that the runtime has not reloaded yet. Callers
+// may be ranging over the room's slice, so the object is only marked here and
+// prune removes it afterwards.
 func (rt *WorldScriptRuntime) trip(obj *scriptObject, reason string) {
 	obj.tripped = true
 	obj.script.Close()
 	var err error
 	if obj.key.kind == WorldOwnerRoom {
-		err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id)
+		err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id, obj.source)
 	} else {
-		err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id)
+		err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id, obj.source)
 	}
 	if err != nil {
 		reason += " (could not record this: " + err.Error() + ")"

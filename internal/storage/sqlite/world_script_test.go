@@ -988,3 +988,82 @@ func TestSuccessBetweenTimeoutsResetsTheCount(t *testing.T) {
 		return !on
 	})
 }
+
+// If the author saves a corrected script at nearly the moment the old one trips,
+// the trip must not switch the new version off. The race is made deterministic
+// by writing the new version straight into the database, bypassing the service
+// layer so the runtime is not told to Reload: the old object keeps running, and
+// the events that follow push it over the limit while the database already
+// holds the newer source.
+func TestTripDoesNotDisableANewerSavedVersion(t *testing.T) {
+	w := newTimeoutWorld(t, 2)
+	item := w.item("racer", timeoutScript)
+	w.join(w.alice)
+	// Room activation is asynchronous: wait until the old version is live.
+	w.sayAll(item, 1, "ok")
+	const fixed = "function on_say() end\n-- fixed version"
+	if _, err := w.store.db.ExecContext(w.ctx, "UPDATE world_items SET script = ?, script_enabled = 1 WHERE id = ?", fixed, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.say("timeout")
+	w.say("timeout")
+	eventually(t, "the old version to trip", func() bool {
+		return strings.Contains(w.scriptLog("racer"), "disabled automatically after 2 consecutive timeouts")
+	})
+	if on, source := w.scriptEnabled("racer"); !on || source != fixed {
+		t.Fatalf("after the old version tripped: enabled=%v, source kept=%v; want the new version still enabled", on, source == fixed)
+	}
+}
+
+func TestDisableScriptIsConditionalOnSource(t *testing.T) {
+	w := newScriptWorld(t)
+	const old, newer = "x = 1 -- old", "x = 2 -- newer"
+	item := w.item("lamp", old)
+	if err := w.alice.SetRoomScript(w.ctx, w.room.ID, old, true); err != nil {
+		t.Fatal(err)
+	}
+	roomState := func() (bool, string) {
+		t.Helper()
+		room, err := w.store.GetWorldRoomByID(w.ctx, w.room.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return room.ScriptEnabled, room.Script
+	}
+
+	// A stale source leaves both rows enabled and untouched, and is not an error.
+	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, newer); err != nil {
+		t.Fatalf("stale item disable = %v, want nil", err)
+	}
+	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, newer); err != nil {
+		t.Fatalf("stale room disable = %v, want nil", err)
+	}
+	if on, src := w.scriptEnabled("lamp"); !on || src != old {
+		t.Fatalf("item after a stale disable: enabled=%v source=%q", on, src)
+	}
+	if on, src := roomState(); !on || src != old {
+		t.Fatalf("room after a stale disable: enabled=%v source=%q", on, src)
+	}
+
+	// A missing object is not an error either.
+	if err := w.store.DisableWorldItemScript(w.ctx, item.ID+1000, old); err != nil {
+		t.Fatalf("disable of a missing item = %v, want nil", err)
+	}
+	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID+1000, old); err != nil {
+		t.Fatalf("disable of a missing room = %v, want nil", err)
+	}
+
+	// The matching source clears the flag and keeps the source.
+	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, old); err != nil {
+		t.Fatal(err)
+	}
+	if on, src := w.scriptEnabled("lamp"); on || src != old {
+		t.Fatalf("item after a matching disable: enabled=%v source=%q", on, src)
+	}
+	if on, src := roomState(); on || src != old {
+		t.Fatalf("room after a matching disable: enabled=%v source=%q", on, src)
+	}
+}

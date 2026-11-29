@@ -105,9 +105,12 @@ type WorldStore interface {
 	SetWorldRoomScript(ctx context.Context, roomID int, source string, enabled bool) error
 	SetWorldItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error
 	// DisableWorldItemScript/DisableWorldRoomScript clear only the enabled flag,
-	// leaving the source intact (an author may have just saved a new version).
-	DisableWorldItemScript(ctx context.Context, itemID int) error
-	DisableWorldRoomScript(ctx context.Context, roomID int) error
+	// leaving the source intact, and only if the stored source is still source,
+	// the version that failed. If the author has saved a newer version in the
+	// meantime (or the object is gone) nothing matches and nil is returned: that
+	// is not an error, and the new version stays enabled.
+	DisableWorldItemScript(ctx context.Context, itemID int, source string) error
+	DisableWorldRoomScript(ctx context.Context, roomID int, source string) error
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)
