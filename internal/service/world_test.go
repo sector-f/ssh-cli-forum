@@ -3,7 +3,29 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 )
+
+// nextEvent waits for the next event on a subscription; the timeout only bounds a failure.
+func nextEvent(t *testing.T, sub WorldSubscription) WorldMessage {
+	t.Helper()
+	select {
+	case m := <-sub.Events:
+		return m
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for a world event")
+		return WorldMessage{}
+	}
+}
+
+func expectNoEvent(t *testing.T, sub WorldSubscription) {
+	t.Helper()
+	select {
+	case m := <-sub.Events:
+		t.Fatalf("unexpected event %+v", m)
+	default:
+	}
+}
 
 func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	hub := NewWorldHub()
@@ -19,6 +41,11 @@ func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	if len(occupants) != 2 || occupants[0].Username != "alice" || occupants[1].Username != "bob" {
 		t.Fatalf("Occupants() = %+v, want alice and bob", occupants)
 	}
+
+	// Drain the enter events published by the joins above.
+	nextEvent(t, alice)
+	nextEvent(t, alice)
+	nextEvent(t, bob)
 
 	message := WorldMessage{RoomID: 7, UserID: 1, Username: "alice", Body: "hello"}
 	hub.Publish(message)
@@ -57,5 +84,44 @@ func TestWorldHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 	first.Cancel()
 	if !hub.HasUser(7, 1) {
 		t.Fatal("user should remain present while another session is joined")
+	}
+}
+
+func TestWorldHubAnnouncesEnterAndLeave(t *testing.T) {
+	hub := NewWorldHub()
+	alice := hub.Join(context.Background(), 7, 301, 1, "alice")
+	defer alice.Cancel()
+	if got := nextEvent(t, alice); got.Kind != WorldEventEnter || got.UserID != 1 {
+		t.Fatalf("alice's own join event = %+v", got)
+	}
+
+	bob := hub.Join(context.Background(), 7, 302, 2, "bob")
+	if got := nextEvent(t, alice); got.Kind != WorldEventEnter || got.UserID != 2 || got.Username != "bob" {
+		t.Fatalf("event after bob joined = %+v, want bob entering", got)
+	}
+
+	bob.Cancel()
+	if got := nextEvent(t, alice); got.Kind != WorldEventLeave || got.UserID != 2 {
+		t.Fatalf("event after bob left = %+v, want bob leaving", got)
+	}
+	expectNoEvent(t, alice)
+}
+
+func TestWorldHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
+	hub := NewWorldHub()
+	alice := hub.Join(context.Background(), 7, 401, 1, "alice")
+	defer alice.Cancel()
+	nextEvent(t, alice) // alice's own enter
+
+	first := hub.Join(context.Background(), 7, 402, 2, "bob")
+	nextEvent(t, alice) // bob enters
+	second := hub.Join(context.Background(), 7, 403, 2, "bob")
+	expectNoEvent(t, alice)
+
+	first.Cancel()
+	expectNoEvent(t, alice)
+	second.Cancel()
+	if got := nextEvent(t, alice); got.Kind != WorldEventLeave || got.UserID != 2 {
+		t.Fatalf("event after bob's last session left = %+v, want leave", got)
 	}
 }

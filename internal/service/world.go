@@ -283,7 +283,18 @@ type WorldOccupant struct {
 	Username string
 }
 
+// WorldEventKind says what a WorldMessage is. The zero value is a spoken line, so
+// existing code that builds a WorldMessage without a Kind still means "someone spoke".
+type WorldEventKind int
+
+const (
+	WorldEventSay WorldEventKind = iota
+	WorldEventEnter
+	WorldEventLeave
+)
+
 type WorldMessage struct {
+	Kind      WorldEventKind
 	RoomID    int
 	UserID    int
 	Username  string
@@ -319,12 +330,16 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 	h.mu.Lock()
 	h.nextID++
 	subID := h.nextID
+	alreadyPresent := h.userPresentLocked(roomID, userID)
 	if h.rooms[roomID] == nil {
 		h.rooms[roomID] = make(map[uint64]worldSubscriber)
 	}
 	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events}
 	occupants := h.occupantsLocked(roomID)
 	h.mu.Unlock()
+	if !alreadyPresent {
+		h.Publish(WorldMessage{Kind: WorldEventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+	}
 
 	done := make(chan struct{})
 	var once sync.Once
@@ -340,7 +355,11 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 					delete(h.rooms, roomID)
 				}
 			}
+			stillPresent := h.userPresentLocked(roomID, userID)
 			h.mu.Unlock()
+			if !stillPresent {
+				h.Publish(WorldMessage{Kind: WorldEventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+			}
 			close(done)
 		})
 	}
@@ -354,6 +373,15 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 		}()
 	}
 	return WorldSubscription{Occupants: occupants, Events: events, Cancel: cancel}
+}
+
+func (h *WorldHub) userPresentLocked(roomID, userID int) bool {
+	for _, s := range h.rooms[roomID] {
+		if s.user.UserID == userID {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *WorldHub) occupantsLocked(roomID int) []WorldOccupant {
@@ -380,12 +408,7 @@ func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
 func (h *WorldHub) HasUser(roomID, userID int) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	for _, subscriber := range h.rooms[roomID] {
-		if subscriber.user.UserID == userID {
-			return true
-		}
-	}
-	return false
+	return h.userPresentLocked(roomID, userID)
 }
 
 func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {

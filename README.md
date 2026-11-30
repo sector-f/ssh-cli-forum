@@ -141,7 +141,7 @@ From inside a topic, run `reply` and enter the reply body using the same period 
 
 ### Shared world
 
-The shared world starts empty. Members can create rooms, leave described items for others to discover, and talk with people in the same room. Rooms and items persist across sessions and server restarts. Room occupancy and room conversation are live: people appear in a room only while connected there, and room messages are not stored as history.
+The shared world starts empty. Members can create rooms, leave described items for others to discover, and talk with people in the same room. Rooms and items persist across sessions and server restarts. Room occupancy and room conversation are live: people appear in a room only while connected there, and room messages are not stored as history. Everyone in a room sees a line when another member enters or leaves it.
 
 From `/world`, create a room with `create-room`:
 
