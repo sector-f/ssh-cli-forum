@@ -147,12 +147,14 @@ Every member has a personal room at `/users/<username>/room`, and everyone share
 Use `cd` to move between rooms, then explore:
 
 ```text
-cd /users/alice/room
+cd /chat
 look
 place-item "strange device" "A small device covered in unfamiliar markings."
 examine strange-device
 say Hello, everyone.
 ```
+
+`cd /users/<your-username>/room` takes you to your own room, where only you can place items.
 
 - `look` shows the room's title, description, items, and the people in it.
 - `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
