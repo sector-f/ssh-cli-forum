@@ -378,6 +378,9 @@ func scriptsDisableCommand() *cobra.Command {
 			return withDB(func(s *sqlite.Store) error {
 				changed, _, err := service.NewScriptAdmin(s).Disable(cmd.Context(), args[0], strings.Join(args[1:], " "))
 				if err != nil {
+					if changed {
+						fmt.Fprintf(cmd.ErrOrStderr(), "The script on %s was switched off, but something else failed.\n", args[0])
+					}
 					return err
 				}
 				if !changed {
@@ -406,6 +409,14 @@ func scriptsBanCommand() *cobra.Command {
 				}
 				disabled, _, err := service.NewScriptAdmin(s).Ban(cmd.Context(), admin, args[0], strings.Join(args[1:], " "))
 				if err != nil {
+					// Part of the job may be done: say what, then fail. Running the
+					// same command again finishes the rest.
+					if len(disabled) > 0 {
+						fmt.Fprintf(cmd.ErrOrStderr(), "%d script(s) were switched off before the failure:\n", len(disabled))
+						for _, path := range disabled {
+							fmt.Fprintln(cmd.ErrOrStderr(), "  "+path)
+						}
+					}
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "%s can no longer enable scripts. %d script(s) switched off.\n", args[0], len(disabled))

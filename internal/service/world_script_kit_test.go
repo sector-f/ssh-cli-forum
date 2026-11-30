@@ -75,9 +75,42 @@ type fakeStore struct {
 	banners    []string
 	notices    []fakeNotice
 	nextNotice int
+	// failures injects store errors, see failNth.
+	failures map[string]*injectedFailure
 	// declared says which verbs a source declares (what saving it would store); the
 	// kit sets it from its registered fake scripts.
 	declared func(source string) []string
+}
+
+// injectedFailure makes one call of a store method fail.
+type injectedFailure struct {
+	left int // calls still to let through before the failing one
+	err  error
+}
+
+// failNth makes the nth next call (1 = the very next) of the store method op fail
+// once with err. Only the methods that call injected consult it.
+func (s *fakeStore) failNth(op string, nth int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failures == nil {
+		s.failures = map[string]*injectedFailure{}
+	}
+	s.failures[op] = &injectedFailure{left: nth - 1, err: err}
+}
+
+// injected returns the error op should fail with now, if any. The caller holds s.mu.
+func (s *fakeStore) injected(op string) error {
+	f := s.failures[op]
+	if f == nil {
+		return nil
+	}
+	if f.left > 0 {
+		f.left--
+		return nil
+	}
+	delete(s.failures, op)
+	return f.err
 }
 
 func newFakeStore() *fakeStore {
@@ -354,6 +387,9 @@ func (s *fakeStore) ListWorldScriptedObjects(context.Context) ([]ScriptedObject,
 func (s *fakeStore) ListEnabledWorldScriptsByAuthor(_ context.Context, userID int) ([]ScriptedObject, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("ListEnabledWorldScriptsByAuthor"); err != nil {
+		return nil, err
+	}
 	var out []ScriptedObject
 	for _, o := range s.scriptedObjects() {
 		if o.AuthorID == userID && o.Enabled {
@@ -367,6 +403,9 @@ func (s *fakeStore) ListEnabledWorldScriptsByAuthor(_ context.Context, userID in
 func (s *fakeStore) ForceDisableWorldItemScript(_ context.Context, itemID int, reason string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("ForceDisableWorldItemScript"); err != nil {
+		return false, err
+	}
 	if it := s.item(itemID); it != nil && it.ScriptEnabled {
 		it.ScriptEnabled, it.ScriptDisabledReason = false, reason
 		return true, nil
@@ -377,6 +416,9 @@ func (s *fakeStore) ForceDisableWorldItemScript(_ context.Context, itemID int, r
 func (s *fakeStore) ForceDisableWorldRoomScript(_ context.Context, roomID int, reason string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("ForceDisableWorldRoomScript"); err != nil {
+		return false, err
+	}
 	if r, ok := s.rooms[roomID]; ok && r.ScriptEnabled {
 		r.ScriptEnabled, r.ScriptDisabledReason = false, reason
 		s.rooms[roomID] = r
@@ -388,6 +430,9 @@ func (s *fakeStore) ForceDisableWorldRoomScript(_ context.Context, roomID int, r
 func (s *fakeStore) AddWorldScriptBan(_ context.Context, userID, bannedBy int, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("AddWorldScriptBan"); err != nil {
+		return err
+	}
 	if s.bans == nil {
 		s.bans = map[int]string{}
 	}
@@ -398,6 +443,9 @@ func (s *fakeStore) AddWorldScriptBan(_ context.Context, userID, bannedBy int, r
 func (s *fakeStore) RemoveWorldScriptBan(_ context.Context, userID int) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("RemoveWorldScriptBan"); err != nil {
+		return false, err
+	}
 	_, was := s.bans[userID]
 	delete(s.bans, userID)
 	return was, nil
@@ -416,6 +464,9 @@ func (s *fakeStore) ListWorldScriptBans(context.Context) ([]ScriptBan, error) {
 func (s *fakeStore) BumpWorldScriptEpoch(context.Context) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("BumpWorldScriptEpoch"); err != nil {
+		return 0, err
+	}
 	s.epoch++
 	return s.epoch, nil
 }
@@ -423,6 +474,9 @@ func (s *fakeStore) BumpWorldScriptEpoch(context.Context) (int64, error) {
 func (s *fakeStore) SetWorldScriptingEnabled(_ context.Context, enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("SetWorldScriptingEnabled"); err != nil {
+		return err
+	}
 	s.scriptingOff = !enabled
 	return nil
 }
@@ -436,6 +490,9 @@ type fakeNotice struct {
 func (s *fakeStore) AddWorldScriptNotice(_ context.Context, userID int, text string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.injected("AddWorldScriptNotice"); err != nil {
+		return 0, err
+	}
 	s.nextNotice++
 	s.notices = append(s.notices, fakeNotice{ScriptNotice: ScriptNotice{ID: s.nextNotice, Text: text}, userID: userID})
 	return s.nextNotice, nil

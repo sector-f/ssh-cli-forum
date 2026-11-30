@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -51,6 +52,7 @@ type scriptWorld struct {
 	policyErr   error
 	adminCalls  []string
 	adminErr    error
+	partial     bool // with adminErr: the admin action got part of the way before failing
 	alreadyOff  bool
 	scripted    []service.ScriptedObject
 	bans        []service.ScriptBan
@@ -150,10 +152,13 @@ func (w *scriptWorld) ListScriptedObjects(context.Context) ([]service.ScriptedOb
 }
 func (w *scriptWorld) DisableScript(_ context.Context, target, reason string) (bool, error) {
 	w.admin("DisableScript", target, reason)
-	return !w.alreadyOff, w.adminErr
+	return !w.alreadyOff && (w.adminErr == nil || w.partial), w.adminErr
 }
 func (w *scriptWorld) BanScripter(_ context.Context, username, reason string) ([]string, error) {
 	w.admin("BanScripter", username, reason)
+	if w.adminErr != nil && !w.partial {
+		return nil, w.adminErr // nothing was done
+	}
 	return []string{"workshop/clock", "workshop/lamp"}, w.adminErr
 }
 func (w *scriptWorld) UnbanScripter(_ context.Context, username string) (bool, error) {
@@ -1066,6 +1071,24 @@ func TestScriptAdminSubcommandsReachTheService(t *testing.T) {
 	m.execute("script-admin disable")
 	if !strings.Contains(m.outputText(), "Usage: script-admin disable <target> [reason...]") {
 		t.Errorf("missing target printed %q", m.outputText())
+	}
+}
+
+// When an admin action fails part of the way, say what was done before the error.
+func TestScriptAdminShowsWhatWasDoneBeforeAFailure(t *testing.T) {
+	boom := errors.New("database is locked")
+	m := adminModel(&scriptWorld{adminErr: boom, partial: true})
+	m.execute("script-admin ban bob spam")
+	out := m.outputText()
+	for _, want := range []string{"2 script(s) were switched off before the failure:", "  workshop/clock", "  workshop/lamp", "Error: database is locked"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ban output lacks %q:\n%s", want, out)
+		}
+	}
+	m = adminModel(&scriptWorld{adminErr: boom, partial: true})
+	m.execute("script-admin disable workshop/lamp")
+	if out := m.outputText(); !strings.Contains(out, "was switched off, but something else failed") || !strings.Contains(out, "Error: database is locked") {
+		t.Errorf("disable output:\n%s", out)
 	}
 }
 

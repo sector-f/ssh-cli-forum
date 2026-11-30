@@ -69,6 +69,9 @@ func (m *sessionModel) disableScriptAsAdmin(args []string) {
 	}
 	changed, err := m.world.DisableScript(m.ctx, args[0], strings.Join(args[1:], " "))
 	if err != nil {
+		if changed {
+			m.addOutput("The script on " + args[0] + " was switched off, but something else failed:")
+		}
 		m.fail(err)
 		return
 	}
@@ -85,6 +88,14 @@ func (m *sessionModel) banScripter(args []string) {
 	}
 	disabled, err := m.world.BanScripter(m.ctx, args[0], strings.Join(args[1:], " "))
 	if err != nil {
+		// Part of the job may have been done: say what, then what failed. Running
+		// the same command again finishes the rest.
+		if len(disabled) > 0 {
+			m.addOutput(fmt.Sprintf("%d script(s) were switched off before the failure:", len(disabled)))
+			for _, path := range disabled {
+				m.addOutput("  " + path)
+			}
+		}
 		m.fail(err)
 		return
 	}

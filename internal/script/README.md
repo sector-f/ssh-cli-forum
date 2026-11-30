@@ -440,7 +440,14 @@ and everything above.
   ban, switches off every enabled script the member last edited, notifies them and
   bumps the epoch; `setScript` refuses `enabled = true` from a banned member with
   `ErrScriptingSuspended` (switching off is allowed). `Unban` leaves their scripts
-  off.
+  off. Administrative mutations degrade safely: once any state is written the
+  epoch is bumped on every exit path (and the in-process session still calls
+  `Refresh`), `Ban` keeps switching off the remaining scripts when one fails and
+  returns the partial list with the joined errors, and running it again is the
+  retry (only scripts still on are switched off; a member already banned is told
+  only about newly switched-off scripts). These are separate store statements, not a
+  transaction. `Unban` bumps nothing: the ban row is read from the database at each
+  enable, so no running room depends on it.
 - **Settings.** `scripting_enabled` and `script_epoch` are read by the runtime's
   poll (see "The control record" above). Anything that changes script state out
   of process bumps the epoch; `service.ScriptAdmin`, built over the narrow

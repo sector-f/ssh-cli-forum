@@ -154,12 +154,24 @@ func (a *ScriptAdmin) Status(ctx context.Context) (ScriptingStatus, error) {
 
 // SetEnabled switches scripting on or off for the whole server and bumps the
 // epoch, so that a server that sees only the epoch (a poll that happened between
-// an off and an on) still reloads.
+// an off and an on) still reloads. If the bump fails the switch is still written,
+// and the error says so.
 func (a *ScriptAdmin) SetEnabled(ctx context.Context, enabled bool) error {
 	if err := a.store.SetWorldScriptingEnabled(ctx, enabled); err != nil {
 		return err
 	}
-	_, err := a.store.BumpWorldScriptEpoch(ctx)
+	return a.bumpEpoch(ctx, nil)
+}
+
+// bumpEpoch tells running servers to reload, after an administrative change has
+// been written, whether or not the rest of the operation went well: an emergency
+// tool must not leave the running service unaware of the part that did succeed.
+// It runs even if ctx was cancelled meanwhile (the change is already stored), and
+// if err is non-nil the bump's own failure is joined to it.
+func (a *ScriptAdmin) bumpEpoch(ctx context.Context, err error) error {
+	if _, bumpErr := a.store.BumpWorldScriptEpoch(context.WithoutCancel(ctx)); bumpErr != nil {
+		return errors.Join(err, fmt.Errorf("bumping the control epoch: %w", bumpErr))
+	}
 	return err
 }
 
@@ -226,7 +238,8 @@ func (obj ScriptedObject) label() string {
 // reason is stored with it ("disabled by an administrator: <reason>"), the author
 // is sent a notice, and the epoch is bumped so that running servers stop it. It
 // reports whether the script had been on, and the notices it stored (so a running
-// server can show them to a connected member at once).
+// server can show them to a connected member at once). Once the script is off the
+// epoch is bumped on every path, including when storing the notice fails.
 func (a *ScriptAdmin) Disable(ctx context.Context, target, reason string) (changed bool, notices []IssuedNotice, err error) {
 	obj, err := a.resolve(ctx, target)
 	if err != nil {
@@ -240,42 +253,65 @@ func (a *ScriptAdmin) Disable(ctx context.Context, target, reason string) (chang
 	if reason = strings.TrimSpace(reason); reason != "" {
 		text += ": " + reason
 	}
-	if id, err := a.store.AddWorldScriptNotice(ctx, obj.AuthorID, text+"."); err == nil {
-		notices = append(notices, IssuedNotice{ID: id, UserID: obj.AuthorID, Text: text + "."})
+	text += "."
+	var noticeErr error
+	if id, err := a.store.AddWorldScriptNotice(ctx, obj.AuthorID, text); err != nil {
+		noticeErr = fmt.Errorf("storing the notice: %w", err)
+	} else {
+		notices = append(notices, IssuedNotice{ID: id, UserID: obj.AuthorID, Text: text})
 	}
-	_, err = a.store.BumpWorldScriptEpoch(ctx)
-	return true, notices, err
+	return true, notices, a.bumpEpoch(ctx, noticeErr)
 }
 
 // Ban suspends username's scripting: they can no longer enable a script, and every
 // script they last edited that is on is switched off ("scripting suspended by an
-// administrator: <reason>"). They get one notice listing them, and the epoch is
-// bumped. Banning someone already banned updates the reason and switches off
-// anything they enabled since. bannedBy is the administrator's account. It returns
-// the paths of the scripts it switched off and the notice stored.
+// administrator: <reason>"). They get a notice listing what was switched off, and
+// the epoch is bumped. bannedBy is the administrator's account. It returns the
+// paths of the scripts it switched off and the notices stored.
+//
+// Ban degrades safely. The store does these as separate statements, not one
+// transaction (the epoch and notices are separate calls on the shared store
+// interface), so the rules are: once the ban is written the epoch is bumped on
+// every exit path, a script that fails to switch off does not stop the others, and
+// everything that went wrong is returned together (errors.Join) with the scripts
+// that were switched off. Banning again is the retry: the ban row is just updated,
+// only scripts still on are switched off, and a member who was already banned is
+// told only about scripts newly switched off, so nothing is announced twice.
 func (a *ScriptAdmin) Ban(ctx context.Context, bannedBy int, username, reason string) (disabled []string, notices []IssuedNotice, err error) {
 	user, err := a.store.GetUserByUsername(ctx, strings.TrimSpace(username))
 	if err != nil {
 		return nil, nil, err
 	}
 	reason = strings.TrimSpace(reason)
+	_, wasBanned, err := a.store.GetWorldScriptBan(ctx, user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	// The ban first, so nothing can be enabled while the scripts are being switched off.
 	if err := a.store.AddWorldScriptBan(ctx, user.ID, bannedBy, reason); err != nil {
 		return nil, nil, err
 	}
-	objects, err := a.store.ListEnabledWorldScriptsByAuthor(ctx, user.ID)
-	if err != nil {
-		return nil, nil, err
+	// From here on state has been written: whatever happens next, bump the epoch.
+	var errs []error
+	defer func() { err = a.bumpEpoch(ctx, errors.Join(errs...)) }()
+
+	objects, listErr := a.store.ListEnabledWorldScriptsByAuthor(ctx, user.ID)
+	if listErr != nil {
+		errs = append(errs, fmt.Errorf("listing %s's scripts: %w", user.Username, listErr))
 	}
 	why := disableReason("scripting suspended by an administrator", reason)
 	for _, obj := range objects {
 		changed, err := a.forceDisable(ctx, obj, why)
 		if err != nil {
-			return disabled, notices, err
+			errs = append(errs, fmt.Errorf("switching off %s: %w", obj.Path, err))
+			continue
 		}
 		if changed {
 			disabled = append(disabled, obj.Path)
 		}
+	}
+	if wasBanned && len(disabled) == 0 {
+		return disabled, nil, nil // a retry with nothing left to do: no second notice
 	}
 	text := "Your scripting was suspended by an administrator"
 	if reason != "" {
@@ -285,15 +321,18 @@ func (a *ScriptAdmin) Ban(ctx context.Context, bannedBy int, username, reason st
 	if len(disabled) > 0 {
 		text += " These scripts were switched off: " + strings.Join(disabled, ", ") + "."
 	}
-	if id, err := a.store.AddWorldScriptNotice(ctx, user.ID, text); err == nil {
+	if id, noticeErr := a.store.AddWorldScriptNotice(ctx, user.ID, text); noticeErr != nil {
+		errs = append(errs, fmt.Errorf("storing the notice: %w", noticeErr))
+	} else {
 		notices = append(notices, IssuedNotice{ID: id, UserID: user.ID, Text: text})
 	}
-	_, err = a.store.BumpWorldScriptEpoch(ctx)
-	return disabled, notices, err
+	return disabled, notices, nil
 }
 
 // Unban lifts a suspension and reports whether there was one. Scripts that were
-// switched off stay off until their authors enable them again.
+// switched off stay off until their authors enable them again. It needs no epoch
+// bump: the only thing it changes is the ban row, which is read from the database
+// each time a member tries to enable a script, so no running room depends on it.
 func (a *ScriptAdmin) Unban(ctx context.Context, username string) (bool, error) {
 	user, err := a.store.GetUserByUsername(ctx, strings.TrimSpace(username))
 	if err != nil {

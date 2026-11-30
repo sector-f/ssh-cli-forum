@@ -449,11 +449,9 @@ func (s *WorldSession) SetScriptingEnabled(ctx context.Context, enabled bool) er
 	if err != nil {
 		return err
 	}
-	if err := admin.SetEnabled(ctx, enabled); err != nil {
-		return err
-	}
-	s.afterAdminChange(ctx, nil)
-	return nil
+	err = admin.SetEnabled(ctx, enabled)
+	s.afterAdminChange(ctx, nil) // the switch may be written even if the epoch bump failed
+	return err
 }
 
 // ListScriptedObjects lists every scripted room and item. Administrators only.
@@ -466,18 +464,16 @@ func (s *WorldSession) ListScriptedObjects(ctx context.Context) ([]ScriptedObjec
 }
 
 // DisableScript switches off the script on target (a room, or room/item). It
-// reports whether it had been on. Administrators only.
+// reports whether it had been on, and does so even alongside an error (the script
+// is off but a later step failed). Administrators only.
 func (s *WorldSession) DisableScript(ctx context.Context, target, reason string) (bool, error) {
 	_, admin, err := s.requireScriptAdmin(ctx)
 	if err != nil {
 		return false, err
 	}
 	changed, notices, err := admin.Disable(ctx, target, reason)
-	if err != nil {
-		return false, err
-	}
-	s.afterAdminChange(ctx, notices)
-	return changed, nil
+	s.afterAdminChange(ctx, notices) // the script may be off even if a later step failed
+	return changed, err
 }
 
 // BanScripter suspends a member's scripting and switches off the scripts they
