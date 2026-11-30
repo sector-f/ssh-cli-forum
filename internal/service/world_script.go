@@ -118,6 +118,43 @@ const (
 	scriptLogLineSize = 500
 )
 
+// scriptEngine is what the runtime needs from a compiled script. *script.Script
+// is the production implementation; tests substitute a fake with scripted
+// behaviour so that costs, failures and output can be produced exactly, without
+// running Lua.
+type scriptEngine interface {
+	Dispatch(script.Event) error
+	Verbs() []string
+	TickSeconds() int
+	Close()
+}
+
+var _ scriptEngine = (*script.Script)(nil)
+
+// scriptFactory compiles source into an engine. It is the runtime's only way to
+// create one.
+type scriptFactory func(src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error)
+
+// newLuaScript is the production scriptFactory. It returns an explicit nil
+// engine on error, never a typed nil pointer inside the interface.
+func newLuaScript(src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error) {
+	s, err := script.New(src, opts, store, emit)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// compile builds an engine through the runtime's factory (a runtime built as a
+// bare struct has none and uses the Lua engine).
+func (rt *WorldScriptRuntime) compile(src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error) {
+	factory := rt.newScript
+	if factory == nil {
+		factory = newLuaScript
+	}
+	return factory(src, opts, store, emit)
+}
+
 type objectKey struct {
 	kind string // WorldOwnerRoom or WorldOwnerItem
 	id   int
@@ -129,7 +166,7 @@ type scriptObject struct {
 	name     string
 	ownerID  int    // whose CPU budget pays for this object: an item's creator, a room's owner
 	source   string // the source this object was loaded from; trip disables only this version
-	script   *script.Script
+	script   scriptEngine
 	log      *scriptLog
 	nextTick time.Time
 
@@ -151,6 +188,8 @@ type WorldScriptRuntime struct {
 	store WorldStore
 	hub   *WorldHub
 	cfg   WorldScriptConfig
+
+	newScript scriptFactory // nil means the Lua engine; see compile
 
 	inbox chan func()
 	done  chan struct{} // closed when the run loop has exited
@@ -182,15 +221,16 @@ type WorldScriptRuntime struct {
 // Call Start to begin processing.
 func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfig) *WorldScriptRuntime {
 	rt := &WorldScriptRuntime{
-		store:  store,
-		hub:    hub,
-		cfg:    cfg.withDefaults(),
-		inbox:  make(chan func(), scriptInboxSize),
-		done:   make(chan struct{}),
-		rooms:  make(map[int][]*scriptObject),
-		limits: make(map[objectKey]*outputState),
-		owners: make(map[int]*tokenBucket),
-		logs:   make(map[objectKey]*scriptLog),
+		store:     store,
+		hub:       hub,
+		cfg:       cfg.withDefaults(),
+		newScript: newLuaScript,
+		inbox:     make(chan func(), scriptInboxSize),
+		done:      make(chan struct{}),
+		rooms:     make(map[int][]*scriptObject),
+		limits:    make(map[objectKey]*outputState),
+		owners:    make(map[int]*tokenBucket),
+		logs:      make(map[objectKey]*scriptLog),
 	}
 	rt.ctx, rt.stop = context.WithCancel(context.Background())
 	hub.SetObserver(rt)
@@ -395,7 +435,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	// charged to the owner like a handler: an expensive load starves the owner's
 	// later events instead of being free.
 	start := rt.now()
-	s, err := script.New(source, script.Options{
+	s, err := rt.compile(source, script.Options{
 		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
 		MaxAllocBytes: rt.cfg.MaxAllocBytes, MaxStateBytes: rt.cfg.MaxStateBytes,
 	}, &objectStore{rt: rt, key: key}, emitter)
@@ -624,7 +664,7 @@ func (rt *WorldScriptRuntime) ItemVerbs(ctx context.Context, roomID int, item Wo
 		}
 		// Room is idle: compile in a throwaway, side-effect-free sandbox just to
 		// read the verb table.
-		s, err := script.New(item.Script, script.Options{Name: item.Name, Timeout: rt.cfg.Timeout},
+		s, err := rt.compile(item.Script, script.Options{Name: item.Name, Timeout: rt.cfg.Timeout},
 			readOnlyStore{rt: rt, key: objectKey{WorldOwnerItem, item.ID}}, discardEmitter{})
 		if err != nil {
 			return nil
@@ -693,7 +733,7 @@ func (rt *WorldScriptRuntime) Examine(roomID, itemID int, actor string) {
 // authors see mistakes before a script is saved.
 func (rt *WorldScriptRuntime) CheckSource(ctx context.Context, source string) error {
 	return rt.call(ctx, func() error {
-		s, err := script.New(source, script.Options{Name: "check", Timeout: rt.cfg.Timeout}, nopStore{}, discardEmitter{})
+		s, err := rt.compile(source, script.Options{Name: "check", Timeout: rt.cfg.Timeout}, nopStore{}, discardEmitter{})
 		if err != nil {
 			return &ScriptError{Err: err}
 		}

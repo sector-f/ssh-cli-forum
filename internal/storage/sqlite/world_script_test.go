@@ -337,45 +337,6 @@ func TestScriptOutputBurstIsEnforcedAcrossEvents(t *testing.T) {
 	}
 }
 
-func TestScriptOutputTellSharesTheBucketAndRefills(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
-		c.OutputBurst = 3
-		c.OutputInterval = 300 * time.Millisecond
-	})
-	w.item("whisperer", `function on_say(ev)
-  room.say("a")
-  room.tell(ev.actor, "b")
-  room.emote("c")
-  room.tell(ev.actor, "d")
-end`)
-	alice := w.join(w.alice)
-	w.say("hi")
-	w.sync()
-	// alice is the actor: she sees a, the whisper b and the emote c, but d is dropped.
-	got := scriptLines(drain(alice), "whisperer")
-	if len(got) != 3 {
-		t.Fatalf("got %q, want exactly three lines (say, tell, emote)", got)
-	}
-	for _, line := range got {
-		if strings.HasSuffix(line, "whispers to you: d") {
-			t.Fatalf("the fourth line was delivered: %q", got)
-		}
-	}
-	// The bucket refills with time: one token per 300ms, to the millisecond.
-	w.advance(299 * time.Millisecond)
-	w.say("early")
-	w.sync()
-	if got := scriptLines(drain(alice), "whisperer"); len(got) != 0 {
-		t.Fatalf("the object spoke %q after 299ms, before a token was earned", got)
-	}
-	w.advance(time.Millisecond)
-	w.say("again")
-	w.sync()
-	if got := scriptLines(drain(alice), "whisperer"); len(got) != 1 || got[0] != "a" {
-		t.Fatalf("after 300ms the object said %q, want exactly its first line", got)
-	}
-}
-
 // The documented guestbook answers an examine with ONE line, because every
 // line costs a token from the item's output bucket.
 func TestScriptGuestbookExampleSendsOneLine(t *testing.T) {
@@ -735,58 +696,6 @@ end
 	}
 }
 
-func TestScriptTimeoutsTripTheBreaker(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
-		c.MaxConsecutiveTimeouts = 2
-		c.Timeout = 20 * time.Millisecond
-	})
-	w.item("spinner", `function on_say() while true do end end`)
-	w.join(w.alice)
-	w.say("one")
-	w.say("two")
-	w.requireDisabled("spinner")
-	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 2 consecutive timeouts") {
-		t.Fatalf("log:\n%s", w.scriptLog("spinner"))
-	}
-}
-
-func TestScriptThatFailsOnlySometimesIsNeverDisabled(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxConsecutiveTimeouts = 2 })
-	item := w.item("moody", `
-function on_say(ev)
-  self:set("calls", (self:get("calls") or 0) + 1)
-  if ev.text == "bad" then error("no") end
-end
-verbs = {
-  boom = function() error("verb failed") end,
-  fine = function() self:set("fine", (self:get("fine") or 0) + 1) end,
-}
-`)
-	w.join(w.alice)
-	for i := 0; i < 6; i++ {
-		w.say("bad")
-		w.say("good")
-	}
-	w.sync()
-	if got := w.counter(item, "calls"); got != 12 {
-		t.Fatalf("handled %d of 12 events", got)
-	}
-	for i := 0; i < 4; i++ {
-		if err := w.alice.UseItem(w.ctx, w.room.ID, "moody", "boom", nil); err != service.ErrScriptFailed {
-			t.Fatalf("boom = %v, want ErrScriptFailed", err)
-		}
-		if err := w.alice.UseItem(w.ctx, w.room.ID, "moody", "fine", nil); err != nil {
-			t.Fatalf("fine = %v", err)
-		}
-	}
-	if on, _ := w.scriptEnabled("moody"); !on {
-		t.Fatalf("alternating failures disabled the script:\n%s", w.scriptLog("moody"))
-	}
-	if strings.Contains(w.scriptLog("moody"), "disabled automatically") {
-		t.Fatalf("log claims a shutdown:\n%s", w.scriptLog("moody"))
-	}
-}
-
 func TestScriptThatHoardsMemoryIsDisabledImmediately(t *testing.T) {
 	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
 		c.MaxStateBytes = 64 << 10
@@ -976,199 +885,6 @@ end
 	}
 }
 
-func TestScriptOutputThrottleSurvivesReload(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.OutputBurst = 3 })
-	const src = `function on_say(ev) room.say("echo " .. ev.text) end`
-	w.item("echo", src)
-	alice := w.join(w.alice)
-
-	for i := 1; i <= 3; i++ {
-		w.say(fmt.Sprintf("m%d", i))
-		w.sync()
-		mustFind(t, drain(alice), "echo", fromScriptLine("[echo]", fmt.Sprintf("echo m%d", i)))
-	}
-	// Re-saving reloads the room's scripts with fresh emitters; the object's
-	// token bucket must not be refilled by it.
-	if err := w.bob.SetItemScript(w.ctx, w.room.ID, "echo", src, true); err != nil {
-		t.Fatal(err)
-	}
-	w.say("after reload")
-	w.sync()
-	for _, m := range drain(alice) {
-		if m.Username == "[echo]" {
-			t.Fatalf("object spoke again after a reload despite emptying its bucket: %q", m.Body)
-		}
-	}
-	if !strings.Contains(w.scriptLog("echo"), "output throttled") {
-		t.Fatalf("log does not mention the throttle:\n%s", w.scriptLog("echo"))
-	}
-}
-
-// Chat text and verb arguments come from other members, so a script that does
-// not validate its input must not be switchable off by them: plain Lua errors
-// are logged but never count against the circuit breaker.
-func TestBadInputFromAnotherMemberCannotDisableAnHonestScript(t *testing.T) {
-	w := newScriptWorld(t)
-	w.item("calc", `
-verbs = { add = function(ev)
-  local n = tonumber(ev.args[1]) + 1
-  room.say("sum " .. n)
-end }
-`)
-	carol := w.join(w.carol)
-	for i := 0; i < 10; i++ {
-		if err := w.carol.UseItem(w.ctx, w.room.ID, "calc", "add", nil); err != service.ErrScriptFailed {
-			t.Fatalf("add without an argument = %v, want ErrScriptFailed", err)
-		}
-	}
-	if on, _ := w.scriptEnabled("calc"); !on {
-		t.Fatalf("bad input from another member disabled the script:\n%s", w.scriptLog("calc"))
-	}
-	if err := w.carol.UseItem(w.ctx, w.room.ID, "calc", "add", []string{"41"}); err != nil {
-		t.Fatalf("add 41 after the bad calls = %v, want success", err)
-	}
-	mustFind(t, drain(carol), "the sum", fromScriptLine("[calc]", "sum 42"))
-	log := w.scriptLog("calc")
-	if strings.Count(log, "verb handler failed") < 10 {
-		t.Fatalf("the author's log should show every error:\n%s", log)
-	}
-	if strings.Contains(log, "disabled automatically") {
-		t.Fatalf("log claims a shutdown:\n%s", log)
-	}
-}
-
-func TestScriptThatAlwaysRaisesPlainErrorsIsNeverDisabled(t *testing.T) {
-	w := newScriptWorld(t)
-	item := w.item("grumpy", `
-function on_say(ev)
-  self:set("calls", (self:get("calls") or 0) + 1)
-  error("kaput")
-end
-`)
-	w.join(w.alice)
-	const events = 25
-	for i := 0; i < events; i++ {
-		w.say("hello")
-	}
-	w.sync()
-	if got := w.counter(item, "calls"); got != events {
-		t.Fatalf("handled %d of %d events", got, events)
-	}
-	if on, _ := w.scriptEnabled("grumpy"); !on {
-		t.Fatalf("plain errors disabled the script:\n%s", w.scriptLog("grumpy"))
-	}
-	if strings.Contains(w.scriptLog("grumpy"), "disabled automatically") {
-		t.Fatalf("log claims a shutdown:\n%s", w.scriptLog("grumpy"))
-	}
-}
-
-// timeoutScript spins on "timeout", raises a plain error on "error" and
-// succeeds on anything else, counting every event it sees first.
-const timeoutScript = `
-function on_say(ev)
-  self:set("calls", (self:get("calls") or 0) + 1)
-  if ev.text == "timeout" then while true do end end
-  if ev.text == "error" then error("plain") end
-end
-`
-
-func newTimeoutWorld(t *testing.T, limit int) *scriptWorld {
-	return newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
-		c.MaxConsecutiveTimeouts = limit
-		c.Timeout = 20 * time.Millisecond
-	})
-}
-
-// sayAll sends the events and, once the runtime has handled them all, checks
-// that the script saw exactly handled of them.
-func (w *scriptWorld) sayAll(item service.WorldItem, handled int, texts ...string) {
-	w.t.Helper()
-	for _, text := range texts {
-		w.say(text)
-	}
-	w.sync()
-	if got := w.counter(item, "calls"); got != handled {
-		w.t.Fatalf("the script handled %d events, want %d", got, handled)
-	}
-}
-
-func TestConsecutiveTimeoutsTripAtExactlyTheLimit(t *testing.T) {
-	w := newTimeoutWorld(t, 3)
-	item := w.item("spinner", timeoutScript)
-	w.join(w.alice)
-	w.sayAll(item, 2, "timeout", "timeout")
-	if on, _ := w.scriptEnabled("spinner"); !on {
-		t.Fatalf("disabled after only 2 timeouts:\n%s", w.scriptLog("spinner"))
-	}
-	w.say("timeout")
-	w.requireDisabled("spinner")
-	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 3 consecutive timeouts") {
-		t.Fatalf("log does not explain the shutdown:\n%s", w.scriptLog("spinner"))
-	}
-	// The object receives no further events.
-	for i := 0; i < 3; i++ {
-		w.say("ok")
-	}
-	w.sync()
-	if got := w.counter(item, "calls"); got != 3 {
-		t.Fatalf("handler ran %d times, want 3 (no events after the trip)", got)
-	}
-}
-
-func TestPlainErrorsBetweenTimeoutsNeitherResetNorAdvance(t *testing.T) {
-	w := newTimeoutWorld(t, 3)
-	item := w.item("mixed", timeoutScript)
-	w.join(w.alice)
-	// timeout, error, timeout, error: two timeouts, not tripped.
-	w.sayAll(item, 4, "timeout", "error", "timeout", "error")
-	if on, _ := w.scriptEnabled("mixed"); !on {
-		t.Fatalf("plain errors advanced the count:\n%s", w.scriptLog("mixed"))
-	}
-	// ... and the third timeout trips it, so the errors did not reset the count.
-	w.say("timeout")
-	w.requireDisabled("mixed")
-}
-
-func TestSuccessBetweenTimeoutsResetsTheCount(t *testing.T) {
-	w := newTimeoutWorld(t, 3)
-	item := w.item("recovering", timeoutScript)
-	w.join(w.alice)
-	w.sayAll(item, 5, "timeout", "timeout", "ok", "timeout", "timeout")
-	if on, _ := w.scriptEnabled("recovering"); !on {
-		t.Fatalf("a success did not reset the count:\n%s", w.scriptLog("recovering"))
-	}
-	// Two more timeouts since the success: the next one is the third.
-	w.say("timeout")
-	w.requireDisabled("recovering")
-}
-
-// If the author saves a corrected script at nearly the moment the old one trips,
-// the trip must not switch the new version off. The race is made deterministic
-// by writing the new version straight into the database, bypassing the service
-// layer so the runtime is not told to Reload: the old object keeps running, and
-// the events that follow push it over the limit while the database already
-// holds the newer source.
-func TestTripDoesNotDisableANewerSavedVersion(t *testing.T) {
-	w := newTimeoutWorld(t, 2)
-	item := w.item("racer", timeoutScript)
-	w.join(w.alice)
-	// Room activation is queued: syncing guarantees the old version is live.
-	w.sayAll(item, 1, "ok")
-	const fixed = "function on_say() end\n-- fixed version"
-	if _, err := w.store.db.ExecContext(w.ctx, "UPDATE world_items SET script = ?, script_enabled = 1 WHERE id = ?", fixed, item.ID); err != nil {
-		t.Fatal(err)
-	}
-	w.say("timeout")
-	w.say("timeout")
-	w.sync()
-	if !strings.Contains(w.scriptLog("racer"), "disabled automatically after 2 consecutive timeouts") {
-		t.Fatalf("the old version did not trip:\n%s", w.scriptLog("racer"))
-	}
-	if on, source := w.scriptEnabled("racer"); !on || source != fixed {
-		t.Fatalf("after the old version tripped: enabled=%v, source kept=%v; want the new version still enabled", on, source == fixed)
-	}
-}
-
 func TestDisableScriptIsConditionalOnSource(t *testing.T) {
 	w := newScriptWorld(t)
 	const old, newer = "x = 1 -- old", "x = 2 -- newer"
@@ -1251,129 +967,32 @@ func (w *scriptWorld) itemLog(owner *service.WorldSession, slug string) string {
 	return strings.Join(lines, "\n")
 }
 
-// burner counts its runs in memory, then spends tens of milliseconds (a few
-// hundred under -race) without ever approaching the handler timeout.
-const burnerScript = `
-function on_say(ev)
-  self:set("n", (self:get("n") or 0) + 1)
-  for i = 1, 1500000 do end
-end
-`
-
-// budgetConfig shrinks the owner budget: a small burst that one burner run
-// overspends, and a refill so slow that nothing is earned back during a test.
-// The budget measures real elapsed time inside a handler, which a fake clock
-// cannot show for a real Lua burner, so these end-to-end tests use the real
-// clock (they never wait for it: only exhaustion is asserted here). The
-// deterministic budget tests, including refills, are in package service.
-func budgetConfig(c *service.WorldScriptConfig) {
-	c.Clock = clock.Real{}
-	c.Timeout = 5 * time.Second
-	c.OwnerCPUBurst = 10 * time.Millisecond
-	c.OwnerCPUPerSecond = time.Nanosecond
-	c.OutputBurst = 1000 // keep the output throttle out of the way
-	c.OutputInterval = time.Millisecond
-}
-
-// A member's scripts share one budget, and exhausting it must not hurt anyone
-// else: other owners' scripts, including a cheap echo, keep running promptly.
-func TestOwnerCPUBudgetIsolatesOwners(t *testing.T) {
-	w := newScriptWorldWith(t, budgetConfig)
-	// alice's four burners are individually harmless (well under the timeout).
-	var burners []service.WorldItem
-	for i := 1; i <= 4; i++ {
-		burners = append(burners, w.itemAs(w.alice, fmt.Sprintf("burner%d", i), burnerScript))
+// The budget logic (exhaustion, refills, isolation, loads, verbs, sweeping) is
+// tested deterministically in package service. This is the one end-to-end check
+// that the real runtime, real clock and real Lua engine are wired together: the
+// real time a script takes to load is charged to its owner. The budget is a
+// single nanosecond, so loading any script at all exhausts it; nothing depends
+// on how fast the machine is, and nothing waits.
+func TestRealLoadTimeIsChargedToTheItemsOwner(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.Clock = clock.Real{}
+		c.OwnerCPUBurst = time.Nanosecond
+		c.OwnerCPUPerSecond = time.Nanosecond
+	})
+	counter := w.itemAs(w.bob, "counter", `function on_say() self:set("n", (self:get("n") or 0) + 1) end`)
+	w.join(w.alice) // activating the room loads bob's script
+	for i := 1; i <= 5; i++ {
+		w.say(fmt.Sprintf("line %d", i))
 	}
-	carolBurner := w.itemAs(w.carol, "carol burner", burnerScript)
-	w.itemAs(w.bob, "echo", `function on_say(ev) room.say("echo " .. ev.text) end`)
-	carol := w.join(w.carol)
-
-	const lines = 20
-	for i := 1; i <= lines; i++ {
-		if err := w.carol.Say(w.ctx, w.room.ID, fmt.Sprintf("line %d", i)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// (2) B's echo answers every line despite A's burners.
 	w.sync()
-	heard := drain(carol)
-	for i := 1; i <= lines; i++ {
-		mustFind(t, heard, "the echo answering every line", fromScriptLine("[echo]", fmt.Sprintf("echo line %d", i)))
+	if n := w.counter(counter, "n"); n != 0 {
+		t.Fatalf("bob's handler ran %d times after its load had spent his whole budget", n)
 	}
-
-	// (1) A's burners ran far fewer times than the 4*20 events they received.
-	ran := func() int {
-		n := 0
-		for _, b := range burners {
-			n += w.counter(b, "n")
-		}
-		return n
+	if !strings.Contains(w.itemLog(w.bob, "counter"), "owner CPU budget exhausted") {
+		t.Fatalf("log does not say events were dropped:\n%s", w.itemLog(w.bob, "counter"))
 	}
-	if n := ran(); n == 0 || n > lines {
-		t.Fatalf("alice's burners ran %d times for %d events; want some, but far fewer than %d", n, lines*len(burners), lines*len(burners))
-	}
-	dropped := false
-	for i := range burners {
-		if strings.Contains(w.itemLog(w.alice, fmt.Sprintf("burner%d", i+1)), "owner CPU budget exhausted") {
-			dropped = true
-		}
-	}
-	if !dropped {
-		t.Fatal("no burner's log says its events were dropped for lack of budget")
-	}
-	for i := range burners {
-		if on, _ := w.scriptEnabled(fmt.Sprintf("burner%d", i+1)); !on {
-			t.Fatalf("burner%d was disabled: dropped events must not count as failures", i+1)
-		}
-	}
-	// (4) carol is a different owner with her own budget: her burner ran too.
-	if n := w.counter(carolBurner, "n"); n == 0 {
-		t.Fatal("carol's script never ran: owners share a budget")
-	}
-	// (5) the light echo, within its owner's budget, was never throttled.
-	if log := w.itemLog(w.bob, "echo"); strings.Contains(log, "budget") {
-		t.Fatalf("a script within budget was throttled:\n%s", log)
-	}
-}
-
-func TestUseItemIsBusyWhileOwnerIsOverspent(t *testing.T) {
-	w := newScriptWorldWith(t, budgetConfig)
-	w.itemAs(w.bob, "gadget", burnerScript+`
-verbs = { poke = function(ev) self:set("poked", (self:get("poked") or 0) + 1) end }
-`)
-	gadget, err := w.store.GetWorldItemBySlug(w.ctx, w.room.ID, "gadget")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.join(w.alice)
-	// One chat line overspends bob's budget. The event queues ahead of the verb
-	// request, so by the time the verb is looked at, the handler has run.
-	w.say("heat up")
-	err = w.alice.UseItem(w.ctx, w.room.ID, "gadget", "poke", nil)
-	if err != service.ErrScriptBusy {
-		t.Fatalf("UseItem while the owner is overspent = %v, want ErrScriptBusy", err)
-	}
-	if n := w.counter(gadget, "poked"); n != 0 {
-		t.Fatalf("the verb ran %d times despite the busy error", n)
-	}
-}
-
-// Time spent loading a script is charged too: a script that is expensive at
-// load starves its own owner's events rather than being free.
-func TestExpensiveLoadIsChargedToTheOwner(t *testing.T) {
-	w := newScriptWorldWith(t, budgetConfig)
-	item := w.itemAs(w.bob, "slowstart", `
-for i = 1, 1500000 do end
-function on_say(ev) self:set("n", (self:get("n") or 0) + 1) end
-`)
-	w.join(w.alice) // activating the room loads the script, overspending bob
-	w.say("too soon")
-	w.sync()
-	if n := w.counter(item, "n"); n != 0 {
-		t.Fatalf("the handler ran %d times right after an expensive load; the event should have been dropped", n)
-	}
-	if !strings.Contains(w.itemLog(w.bob, "slowstart"), "owner CPU budget exhausted") {
-		t.Fatalf("the first event after an expensive load was not dropped:\n%s", w.itemLog(w.bob, "slowstart"))
+	if on, _ := w.scriptEnabled("counter"); !on {
+		t.Fatal("dropped events must not disable the script")
 	}
 }
 
