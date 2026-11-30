@@ -198,7 +198,7 @@ End the script with a single `.` on its own line (`..` types a literal `.`), or 
 | `verbs <item>` | List the custom verbs an item supports. |
 | `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
 | `ignore <item>` | Stop seeing what an item's script says (its `say`, `emote` and `tell` lines). Only you are affected, in every session you have open, and it is remembered. |
-| `unignore <item>` | Hear the item's script again. |
+| `unignore <item>` | Hear the item's script again. Says so ("You were not ignoring <item>.") if you were not ignoring it. |
 | `ignored` | List the items you are ignoring in the current room. |
 
 Script API: globals `self` (`name`, `room`, `self:get(key)`, `self:set(key, value)` for JSON-able values), `room` (`room.say(text)`, `room.emote(text)`, `room.tell(member, text)`, `room.occupants()`), and `log(text)`. Define handlers `on_enter`, `on_leave`, `on_say`, `on_examine`, `on_tick` (each receives an event table with `kind`, `actor`, `text`, `now`; `on_examine` runs when a member who is in the room uses `examine` on the item), set `tick = <seconds>` (minimum 10), and declare verbs as `verbs = { sign = function(ev) ... end }` (`ev.args` holds the arguments).

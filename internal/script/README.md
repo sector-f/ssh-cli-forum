@@ -251,7 +251,7 @@ Details worth knowing:
  program / say / use /         WorldSession  -- WorldAccess interface        world_items.script(_enabled)
  examine / ignore ...   --->   WorldHub (publish/subscribe, ignore sets)     world_rooms.script(_enabled)
                                WorldScriptRuntime (ONE run-loop goroutine)   world_object_state
-                                  |  owns every *script.Script               world_item_ignores
+                                  |  owns every script engine                world_item_ignores
                                   v
                                internal/script  (this package)
 ```
@@ -260,13 +260,27 @@ Details worth knowing:
 
 `service.WorldScriptRuntime` (`internal/service/world_script.go`) owns every Lua
 state. A single goroutine, `run`, executes hub events, due ticks and verb
-requests, all funnelled through the `inbox` channel (1024 entries). Its state
-(`rooms`, `limits`, `owners`) is touched only by that goroutine.
+requests. Hub events, lifecycle notices and requests are funnelled through the
+`inbox` channel (1024 entries) as closures, in order; due ticks come from a ticker
+(`TickCheck`, 1 s) that the loop selects on beside the inbox. Its state (`rooms`,
+`limits`, `owners`) is touched only by that goroutine.
 `NewWorldServiceWithConfig` creates it (`NewWorldScriptRuntime` registers it as
 the hub's `WorldObserver`) and `WorldService.Close` stops it.
 
 Tunables live in `WorldScriptConfig`; zero fields take the defaults in
-`withDefaults`. Tests shrink the durations.
+`withDefaults`. Two seams exist for tests and change nothing in production:
+
+- **Time.** `WorldScriptConfig.Clock` (default `clock.Real{}`) is the runtime's
+  only time source: the tick ticker (created in `Start`), the output and budget
+  buckets, `schedule`, `charge`, the stamps on messages the runtime publishes and
+  on author-log lines. The engine's own handler timeout and allocation watchdog
+  stay on real time. `rt.now()` falls back to real time for a bare-struct runtime.
+- **The engine.** `scriptEngine` / `scriptFactory` (`Dispatch`, `Verbs`,
+  `TickSeconds`, `Close`); `*script.Script` satisfies it and `rt.compile` is the
+  only place an engine is built (`loadObject`, the idle-room compile in
+  `ItemVerbs`, `CheckSource`).
+
+`WorldService.Sync` is a test-only barrier on the inbox; see section 10.
 
 ### Why scripts only run while a room has occupants
 
@@ -289,7 +303,7 @@ space); ordinary events and `Examine` are dropped if the inbox is full.
      loadRoom: GetWorldRoomByID,                     deactivate(room)
        ListWorldItems                                  Script.Close() for each object
      for each enabled script:                          delete rt.rooms[room]
-       loadObject -> script.New(...)               (memory stays in world_object_state;
+       loadObject -> rt.compile (script.New)       (memory stays in world_object_state;
        charge load time to the owner                output throttle, owner budgets and
        schedule first tick                          logs stay in memory)
 ```
@@ -432,7 +446,8 @@ unless noted.
 **Owner.** For an item, the member who created it (`WorldItem.CreatorID`); for a
 room script, the room's owner (`WorldRoom.OwnerID`). All of an owner's objects,
 in every room, spend one bucket. The cost is the wall-clock duration of each
-`Dispatch` (and of `script.New` at load), subtracted after the fact, so a handler
+`Dispatch` (and of the engine's construction at load), measured on the runtime's
+clock and subtracted after the fact, so a handler
 can overspend by up to its timeout and the balance may go negative. Buckets are
 created when an owner's first object loads and deleted by `sweepOwners` (run each
 tick) once they are full again and the owner has nothing loaded, so an overspent
@@ -531,7 +546,8 @@ bounded; these are the known gaps.
    must not be fed back.
 3. Decide how a refused event behaves under the owner budget (it is dropped by
    `dispatch`) and whether a caller needs a result.
-4. Tests in `script_test.go` (engine) and an integration test in
+4. Tests in `script_test.go` (engine), deterministic runtime tests on the kit in
+   `internal/service` (see section 10), and an integration test in
    `internal/storage/sqlite/world_script_test.go`; docs in the top-level README
    and this file.
 
