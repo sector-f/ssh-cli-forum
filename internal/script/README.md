@@ -308,8 +308,13 @@ author log and skipped.
   to list verbs of an idle room and to check source.
 - `objectEmitter` implements `Emitter`. Every output call validates the text with
   `sanitizeWorldLine` (trimmed, non-empty, at most 1000 characters, no control
-  characters), then takes a token from the object's bucket, then publishes. A
-  rejected line costs no token.
+  characters), then takes a token, then publishes. A rejected line costs no
+  token. Which bucket the token comes from depends on what the handler is
+  answering: output emitted while a `verb` or `examine` event is being handled is
+  a **reply** and uses the object's reply bucket; output during any other event
+  (`tick`, `enter`, `leave`, `say`) uses the strict ambient bucket. The runtime
+  sets `objectEmitter.reply` just around `Dispatch` for those two kinds
+  (`WorldScriptRuntime.invoke`) and clears it however the handler ends.
 
 ### How output re-enters the hub
 
@@ -371,6 +376,10 @@ The global `verbs` table is the **single source** for both dispatch and listing:
 - `examine` -> `WorldSession.ExamineItem` -> `runtime.Examine` queues an
   `examine` event when the item has an enabled script and the examiner is in the
   room. It is fire-and-forget; the output arrives as ordinary room events.
+- Output emitted by a `verb` or `examine` handler is a **reply** to a member and
+  is throttled by the object's reply bucket rather than the ambient one (see
+  section 7), so an item whose chatter has used up its ambient bucket still
+  answers `use` and `examine`.
 
 ### Sequence: a human speaks and a script replies
 
@@ -405,7 +414,8 @@ unless noted.
 | Allocation budget | 64 MB per handler (`MaxAllocBytes`) | `script.watchAllocations` | Handler aborted, `ErrMemoryBudget`; script disabled immediately. |
 | Retained state | 4 MB (`MaxStateBytes`) | `script.checkState` after load and every handler | `ErrStateTooLarge`; script disabled immediately. |
 | Per-handler output cap | 5 calls (`MaxEmits`) | `Script.emitText` | Extra calls ignored; one log line. |
-| Per-item output token bucket | burst 5, one token per 5 s (`OutputBurst`, `OutputInterval`) | `objectEmitter.allow`, state in `rt.limits` (survives reload and idle) | Line dropped, never queued; log line on first drop and again only after recovery. `say`, `emote` and `tell` each take a token; invalid lines take none. |
+| Per-item output token bucket (ambient) | burst 5, one token per 5 s (`OutputBurst`, `OutputInterval`) | `objectEmitter.allow`, state in `rt.limits` (survives reload and idle) | Line dropped, never queued; log line on first drop and again only after recovery. `say`, `emote` and `tell` each take a token; invalid lines take none. Used for output during `tick`, `enter`, `leave` and `say` events. |
+| Per-item reply token bucket | burst 5, one token per 1 s (`ReplyBurst`, `ReplyInterval`) | `objectEmitter.allow` (same state, second bucket) | Same rules, its own log line ("reply output throttled"). Used for any `say`, `emote` or `tell` emitted while a `verb` or `examine` event is handled. Independent of the ambient bucket in both directions; the per-handler cap and the owner CPU budget still apply. |
 | Per-owner CPU budget | earns 50 ms/s, holds 500 ms, starts full (`OwnerCPUPerSecond`, `OwnerCPUBurst`) | `WorldScriptRuntime.dispatch` / `charge`, buckets in `rt.owners` | Events for that owner's objects are dropped (not queued) while the budget is at or below zero; `use` returns `ErrScriptBusy`; not a breaker failure. Load time is charged too. |
 | Circuit breaker: timeouts | 5 in a row (`MaxConsecutiveTimeouts`) | `dispatch` / `trip` | Script closed, removed, `script_enabled` cleared in the database (only if the stored source is still the failing one). A success resets the count. |
 | Circuit breaker: memory | first violation | `dispatch` / `trip` | Same, immediately. |
@@ -478,6 +488,15 @@ bounded; these are the known gaps.
 - **Dropped means gone.** Throttled output, over-budget events and a full inbox
   all drop work silently apart from the author log; scripts cannot rely on every
   event arriving.
+- **A member can trigger replies at the reply rate.** `use` and `examine` are
+  member-initiated, so the output they cause is allowed faster than ambient
+  output (1 line/s, burst 5, instead of 1 per 5 s). That is bounded three ways:
+  the per-object reply bucket (a crowd of members shares one bucket per item, so
+  sustained reply output per item is at most 1 line/s however many people poke it, plus the burst),
+  the per-handler cap of 5 emits, and the owner CPU budget, which every verb or
+  examine handler is charged against. A reply bucket cannot be used to get extra
+  ambient output: only output emitted *during* a verb or examine event is a
+  reply, and the mark is cleared when the handler returns.
 - Five back-to-back 100 ms timeouts consume the owner's whole 500 ms burst, so
   with the defaults the timeout breaker can fire only just before the budget runs
   out. If events are dropped in between, the timeout count simply waits (dropped

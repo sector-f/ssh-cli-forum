@@ -20,8 +20,18 @@ type WorldScriptConfig struct {
 	// tell all take one token) with a token bucket: it holds OutputBurst tokens
 	// (5, starting full) and earns one per OutputInterval (5s). Lines that find no
 	// whole token are dropped, never queued.
-	OutputInterval            time.Duration
-	OutputBurst               int
+	OutputInterval time.Duration
+	OutputBurst    int
+	// ReplyInterval and ReplyBurst throttle output produced in direct response to
+	// a member acting on the item: any say, emote or tell emitted while a verb
+	// (use) or examine event is being handled. It is a second, independent token
+	// bucket per object, kept beside the first so automatic chatter cannot starve
+	// replies and replies cannot starve it: ReplyBurst tokens (5, starting full)
+	// and one more per ReplyInterval (1s). Lines that find no token are dropped,
+	// never queued. The per-handler cap (MaxEmits) and the owner CPU budget still
+	// apply.
+	ReplyInterval             time.Duration
+	ReplyBurst                int
 	MaxStateKeys              int           // distinct memory keys per object (64)
 	TickCheck                 time.Duration // how often due ticks are looked for (1s)
 	TickUnit                  time.Duration // the unit of a script's `tick = N` (1s)
@@ -66,6 +76,12 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	}
 	if c.OutputBurst <= 0 {
 		c.OutputBurst = 5
+	}
+	if c.ReplyInterval <= 0 {
+		c.ReplyInterval = time.Second
+	}
+	if c.ReplyBurst <= 0 {
+		c.ReplyBurst = 5
 	}
 	if c.MaxStateKeys <= 0 {
 		c.MaxStateKeys = 64
@@ -167,6 +183,7 @@ type scriptObject struct {
 	ownerID  int    // whose CPU budget pays for this object: an item's creator, a room's owner
 	source   string // the source this object was loaded from; trip disables only this version
 	script   scriptEngine
+	emitter  *objectEmitter // the script's output sink; dispatch marks replies on it
 	log      *scriptLog
 	nextTick time.Time
 
@@ -424,7 +441,11 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	log := rt.logFor(key)
 	limit := rt.limits[key]
 	if limit == nil {
-		limit = &outputState{bucket: newOutputBucket(rt.cfg.OutputInterval, rt.cfg.OutputBurst, rt.now())}
+		now := rt.now()
+		limit = &outputState{
+			bucket: newOutputBucket(rt.cfg.OutputInterval, rt.cfg.OutputBurst, now),
+			reply:  newOutputBucket(rt.cfg.ReplyInterval, rt.cfg.ReplyBurst, now),
+		}
 		rt.limits[key] = limit
 	}
 	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, out: limit}
@@ -444,7 +465,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 		log.add("script failed to load: " + err.Error())
 		return nil
 	}
-	obj := &scriptObject{key: key, name: name, ownerID: ownerID, source: source, script: s, log: log}
+	obj := &scriptObject{key: key, name: name, ownerID: ownerID, source: source, script: s, emitter: emitter, log: log}
 	obj.schedule(rt, rt.now())
 	return obj
 }
@@ -530,7 +551,7 @@ func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error
 	if ev.Now == 0 {
 		ev.Now = start.Unix()
 	}
-	err := obj.script.Dispatch(ev)
+	err := rt.invoke(obj, ev)
 	rt.charge(obj.ownerID, start)
 	if err == nil {
 		obj.timeouts = 0
@@ -551,6 +572,17 @@ func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error
 	// Any other error is the script's own bug or bad input from a caller: it is
 	// logged above and otherwise ignored, so it neither trips nor resets the count.
 	return err
+}
+
+// invoke hands ev to the object's engine. A verb or examine event is a member acting
+// on this very item, so whatever the handler says is a reply and draws on the
+// reply bucket; the mark is cleared when the handler returns, however it ends.
+func (rt *WorldScriptRuntime) invoke(obj *scriptObject, ev script.Event) error {
+	if obj.emitter != nil && (ev.Kind == "verb" || ev.Kind == "examine") {
+		obj.emitter.reply = true
+		defer func() { obj.emitter.reply = false }()
+	}
+	return obj.script.Dispatch(ev)
 }
 
 // trip disables a failing object for good: it is closed, never dispatched to
@@ -815,26 +847,50 @@ type objectEmitter struct {
 	log    *scriptLog
 	out    *outputState
 	itemID int // the item that owns this script; 0 for a room script
+
+	// reply is set by the runtime for the duration of a verb or examine handler:
+	// output emitted then answers a member and uses the reply bucket. Only the
+	// run loop touches it.
+	reply bool
 }
 
-// outputState is an object's output throttle: a token bucket plus whether the
-// author has already been told that lines are being dropped.
+// outputState is an object's output throttle: two independent token buckets,
+// one for ambient output (ticks and room events) and one for replies to a member
+// acting on the item, each with whether the author has already been told that
+// lines are being dropped.
 type outputState struct {
-	bucket  *tokenBucket
-	limited bool
+	bucket       *tokenBucket
+	limited      bool
+	reply        *tokenBucket
+	replyLimited bool
 }
 
-// allow takes one token. With none available the line is dropped on the spot:
-// there is no queue, so throttled output cannot accumulate.
+// allow takes one token from the bucket that applies to the handler running now.
+// With none available the line is dropped on the spot: there is no queue, so
+// throttled output cannot accumulate.
 func (e *objectEmitter) allow() bool {
-	o := e.out
-	if o.bucket.take(e.rt.now()) {
+	o, cfg, now := e.out, e.rt.cfg, e.rt.now()
+	if e.reply {
+		if o.reply == nil { // state made without one (a bare-struct test fixture)
+			o.reply = newOutputBucket(cfg.ReplyInterval, cfg.ReplyBurst, now)
+		}
+		if o.reply.take(now) {
+			o.replyLimited = false
+			return true
+		}
+		if !o.replyLimited {
+			o.replyLimited = true
+			e.log.add(fmt.Sprintf("reply output throttled: this object may answer once every %v (burst %d); extra lines are dropped",
+				cfg.ReplyInterval, cfg.ReplyBurst))
+		}
+		return false
+	}
+	if o.bucket.take(now) {
 		o.limited = false
 		return true
 	}
 	if !o.limited {
 		o.limited = true
-		cfg := e.rt.cfg
 		e.log.add(fmt.Sprintf("output throttled: this object may speak once every %v (burst %d); extra lines are dropped",
 			cfg.OutputInterval, cfg.OutputBurst))
 	}

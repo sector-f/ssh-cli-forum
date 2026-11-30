@@ -290,6 +290,52 @@ function on_tick() for i = 1, 100 do room.say("spam") end end
 	}
 }
 
+// The bug this guards: an item whose automatic chatter had emptied its output
+// bucket answered `use` with silence, so it looked broken. Replies to a member
+// acting on the item have a bucket of their own.
+func TestUseStillAnswersWhenTheItemsAmbientOutputIsThrottled(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.OutputBurst = 2
+		c.OutputInterval = time.Hour // no ambient refill during the test
+	})
+	w.item("greeter", `
+function on_say(ev) room.say("heard " .. ev.text) end
+verbs = {
+  hi = function(ev)
+    room.tell(ev.actor, "hello there, " .. ev.actor)
+    room.emote("waves at " .. ev.actor)
+  end,
+}
+`)
+	alice := w.join(w.alice)
+	for _, text := range []string{"one", "two", "three"} {
+		w.say(text)
+	}
+	w.sync()
+	if got := scriptLines(drain(alice), "greeter"); len(got) != 2 {
+		t.Fatalf("ambient output = %q, want exactly the burst of 2", got)
+	}
+
+	if err := w.alice.UseItem(w.ctx, w.room.ID, "greeter", "hi", nil); err != nil {
+		t.Fatalf("UseItem: %v", err)
+	}
+	got := scriptLines(drain(alice), "greeter")
+	want := []string{"* greeter whispers to you: hello there, alice", "* greeter waves at alice"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("the reply to `use` = %q, want %q (it used to be dropped, silently)", got, want)
+	}
+
+	// Automatic output is still strict: the bucket has not been topped up by replies.
+	w.say("four")
+	w.sync()
+	if got := scriptLines(drain(alice), "greeter"); len(got) != 0 {
+		t.Fatalf("automatic output got through the empty bucket: %q", got)
+	}
+	if log := w.scriptLog("greeter"); !strings.Contains(log, "output throttled") || strings.Contains(log, "reply output throttled") {
+		t.Fatalf("log should mention only the ambient throttle:\n%s", log)
+	}
+}
+
 // scriptLines returns the bodies of the lines the named script spoke or emoted.
 func scriptLines(msgs []service.WorldMessage, name string) []string {
 	var out []string
