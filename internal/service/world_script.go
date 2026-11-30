@@ -293,6 +293,13 @@ func (rt *WorldScriptRuntime) call(ctx context.Context, f func() error) error {
 	}
 }
 
+// Sync blocks until the run loop has handled everything queued before the call.
+// It is a no-op closure sent through call: the inbox is FIFO with one consumer,
+// so when it returns, every earlier closure has run to completion.
+func (rt *WorldScriptRuntime) Sync(ctx context.Context) error {
+	return rt.call(ctx, func() error { return nil })
+}
+
 // --- run-loop internals -----------------------------------------------------
 
 func (rt *WorldScriptRuntime) activate(roomID int) {

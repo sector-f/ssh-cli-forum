@@ -190,6 +190,28 @@ func NewWorldServiceWithConfig(store WorldStore, users UserService, cfg WorldScr
 // Close stops the script runtime and discards all script state.
 func (s *WorldService) Close() { s.runtime.Stop() }
 
+// Sync blocks until the script runtime has handled all work queued before the
+// call, then returns nil. It returns ErrScriptRuntimeStopped after Close, or
+// ctx's error if ctx ends first.
+//
+// The guarantee rests on two facts. The runtime's inbox is a FIFO drained by a
+// single goroutine, and every producer enqueues synchronously, before the call
+// that caused the work returns: WorldHub.Publish (and so Say, Join and leave
+// events), room activation and idling (Join and Cancel), ExamineItem, Reload
+// (script saves and item deletes) and Forget. Anything a caller did before
+// Sync therefore sits ahead of Sync's own closure, and once Sync returns it has
+// been handled. Output that handling produced is delivered to subscribers
+// synchronously, so it is already in their buffered Events channels.
+//
+// Limits: Sync does not cover time-driven ticks (those come from the runtime's
+// clock, not the inbox; with a fake clock, Advance returns only once the loop
+// has received the tick, which orders it before a following Sync), and it does
+// not cover events the runtime dropped because its inbox was full.
+//
+// Production code never needs this. It exists so that tests can ask "has the
+// runtime finished what I sent?" instead of sleeping.
+func (s *WorldService) Sync(ctx context.Context) error { return s.runtime.Sync(ctx) }
+
 func (s *WorldService) NewSession(actorID int) *WorldSession {
 	return &WorldSession{
 		store: s.store, users: s.users, hub: s.hub, runtime: s.runtime,

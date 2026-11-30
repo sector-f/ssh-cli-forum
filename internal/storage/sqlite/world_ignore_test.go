@@ -100,9 +100,10 @@ func ignoreConfig(c *service.WorldScriptConfig) {
 	c.OutputInterval = time.Millisecond
 }
 
-// bodies lists what the named script delivered to sub within d.
-func scriptBodies(sub service.WorldSubscription, name string, d time.Duration) []string {
-	return scriptLines(collect(sub, d), name)
+// scriptBodies lists what the named script has delivered to sub so far. Call
+// sync first so that everything the runtime produced has arrived.
+func scriptBodies(sub service.WorldSubscription, name string) []string {
+	return scriptLines(drain(sub), name)
 }
 
 func TestIgnoringAnItemSilencesItsSayEmoteAndTellForThatMemberOnly(t *testing.T) {
@@ -122,20 +123,25 @@ func TestIgnoringAnItemSilencesItsSayEmoteAndTellForThatMemberOnly(t *testing.T)
 	if err := w.carol.Say(w.ctx, w.room.ID, "hello parrot"); err != nil {
 		t.Fatal(err)
 	}
-	// Alice sees the public lines; carol's own chat still reaches both.
-	waitFor(t, alice, "carol's chat", func(m service.WorldMessage) bool { return m.Username == "carol" })
-	if got := scriptBodies(alice, "parrot", 400*time.Millisecond); len(got) != 2 {
+	// Alice sees the public lines; carol's own chat still reaches everyone.
+	w.sync()
+	aliceSaw := drain(alice)
+	mustFind(t, aliceSaw, "carol's chat", func(m service.WorldMessage) bool { return m.Username == "carol" })
+	if got := scriptLines(aliceSaw, "parrot"); len(got) != 2 {
 		t.Fatalf("alice saw %q from the parrot, want its say and emote", got)
 	}
 	for name, sub := range map[string]service.WorldSubscription{"carol": carol, "carol's second session": carol2} {
-		if got := scriptBodies(sub, "parrot", 100*time.Millisecond); len(got) != 0 {
+		saw := drain(sub)
+		mustFind(t, saw, name+" hearing her own chat", func(m service.WorldMessage) bool { return m.Username == "carol" })
+		if got := scriptLines(saw, "parrot"); len(got) != 0 {
 			t.Fatalf("%s still sees the ignored parrot: %q", name, got)
 		}
 	}
 
 	// alice speaks: now the whisper goes to her, and carol still hears nothing.
 	w.say("hi")
-	if got := scriptBodies(alice, "parrot", 400*time.Millisecond); len(got) != 3 {
+	w.sync()
+	if got := scriptBodies(alice, "parrot"); len(got) != 3 {
 		t.Fatalf("alice saw %q, want say, emote and whisper", got)
 	}
 	// Human chat and presence still reach carol.
@@ -143,15 +149,18 @@ func TestIgnoringAnItemSilencesItsSayEmoteAndTellForThatMemberOnly(t *testing.T)
 	if err := w.bob.Say(w.ctx, w.room.ID, "bob here"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, carol, "bob's entry", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventEnter && m.Username == "bob" })
-	waitFor(t, carol, "bob's chat", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventSay && m.Username == "bob" })
 	bobSub.Cancel()
-	waitFor(t, carol, "bob's departure", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventLeave && m.Username == "bob" })
-	for _, m := range collect(carol, 100*time.Millisecond) {
+	w.sync()
+	carolSaw := drain(carol)
+	mustFind(t, carolSaw, "bob's entry", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventEnter && m.Username == "bob" })
+	mustFind(t, carolSaw, "bob's chat", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventSay && m.Username == "bob" })
+	mustFind(t, carolSaw, "bob's departure", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventLeave && m.Username == "bob" })
+	for _, m := range carolSaw {
 		if m.SourceItemID != 0 {
 			t.Fatalf("carol received script output after ignoring: %+v", m)
 		}
 	}
+	drain(carol2)
 
 	// Unignoring restores delivery for both of carol's sessions at once.
 	if err := w.carol.UnignoreItem(w.ctx, w.room.ID, "parrot"); err != nil {
@@ -163,8 +172,9 @@ func TestIgnoringAnItemSilencesItsSayEmoteAndTellForThatMemberOnly(t *testing.T)
 	if err := w.carol.Say(w.ctx, w.room.ID, "hello again"); err != nil {
 		t.Fatal(err)
 	}
+	w.sync()
 	for name, sub := range map[string]service.WorldSubscription{"carol": carol, "carol's second session": carol2} {
-		waitFor(t, sub, name+" hearing the parrot", fromScriptLine("[parrot]", "squawk"))
+		mustFind(t, drain(sub), name+" hearing the parrot", fromScriptLine("[parrot]", "squawk"))
 	}
 }
 
@@ -179,10 +189,11 @@ func TestIgnoreSurvivesRejoinAndANewService(t *testing.T) {
 	carol := w.join(w.carol)
 	alice := w.join(w.alice)
 	w.say("one")
-	if got := scriptBodies(alice, "parrot", 300*time.Millisecond); len(got) < 2 {
-		t.Fatalf("alice saw %q", got)
+	w.sync()
+	if got := scriptBodies(alice, "parrot"); len(got) != 3 {
+		t.Fatalf("alice saw %q, want say, emote and whisper", got)
 	}
-	if got := scriptBodies(carol, "parrot", 100*time.Millisecond); len(got) != 0 {
+	if got := scriptBodies(carol, "parrot"); len(got) != 0 {
 		t.Fatalf("carol saw the ignored parrot after joining: %q", got)
 	}
 
@@ -190,7 +201,8 @@ func TestIgnoreSurvivesRejoinAndANewService(t *testing.T) {
 	carol.Cancel()
 	carol = w.join(w.carol)
 	w.say("two")
-	if got := scriptBodies(carol, "parrot", 300*time.Millisecond); len(got) != 0 {
+	w.sync()
+	if got := scriptBodies(carol, "parrot"); len(got) != 0 {
 		t.Fatalf("the ignore did not survive leaving and rejoining: %q", got)
 	}
 
@@ -213,10 +225,11 @@ func TestIgnoreSurvivesRejoinAndANewService(t *testing.T) {
 	if err := a2.Say(w.ctx, w.room.ID, "three"); err != nil {
 		t.Fatal(err)
 	}
-	if got := scriptBodies(sa, "parrot", 400*time.Millisecond); len(got) < 2 {
-		t.Fatalf("alice saw %q on the new service", got)
+	syncWorld(t, w.ctx, world2)
+	if got := scriptBodies(sa, "parrot"); len(got) != 3 {
+		t.Fatalf("alice saw %q on the new service, want say, emote and whisper", got)
 	}
-	if got := scriptBodies(sc, "parrot", 100*time.Millisecond); len(got) != 0 {
+	if got := scriptBodies(sc, "parrot"); len(got) != 0 {
 		t.Fatalf("carol saw the ignored parrot after a restart: %q", got)
 	}
 }

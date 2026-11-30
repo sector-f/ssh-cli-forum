@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -94,6 +95,37 @@ func (w *scriptWorld) join(s *service.WorldSession) service.WorldSubscription {
 	return sub
 }
 
+// sync blocks until the script runtime has handled everything sent so far. See
+// service.WorldService.Sync for the guarantee.
+func (w *scriptWorld) sync() {
+	w.t.Helper()
+	syncWorld(w.t, w.ctx, w.world)
+}
+
+func syncWorld(t *testing.T, ctx context.Context, world *service.WorldService) {
+	t.Helper()
+	if err := world.Sync(ctx); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+}
+
+// drain returns, without blocking, everything currently queued on sub. After a
+// sync, that is everything the runtime produced for sub so far.
+func drain(sub service.WorldSubscription) []service.WorldMessage {
+	var got []service.WorldMessage
+	for {
+		select {
+		case m, ok := <-sub.Events:
+			if !ok {
+				return got
+			}
+			got = append(got, m)
+		default:
+			return got
+		}
+	}
+}
+
 // collect gathers events for d.
 func collect(sub service.WorldSubscription, d time.Duration) []service.WorldMessage {
 	var got []service.WorldMessage
@@ -128,6 +160,18 @@ func waitFor(t *testing.T, sub service.WorldSubscription, what string, match fun
 			t.Fatalf("timed out waiting for %s", what)
 		}
 	}
+}
+
+// mustFind returns the first message in msgs satisfying match, or fails.
+func mustFind(t *testing.T, msgs []service.WorldMessage, what string, match func(service.WorldMessage) bool) service.WorldMessage {
+	t.Helper()
+	for _, m := range msgs {
+		if match(m) {
+			return m
+		}
+	}
+	t.Fatalf("did not receive %s; got %+v", what, msgs)
+	return service.WorldMessage{}
 }
 
 func fromScriptLine(user, body string) func(service.WorldMessage) bool {
@@ -181,9 +225,11 @@ function on_leave(ev) room.emote("waves goodbye to " .. ev.actor) end
 `)
 	alice := w.join(w.alice)
 	bob := w.join(w.bob)
-	waitFor(t, alice, "the greeting for bob", fromScriptLine("[greeter]", "welcome bob"))
+	w.sync()
+	mustFind(t, drain(alice), "the greeting for bob", fromScriptLine("[greeter]", "welcome bob"))
 	bob.Cancel()
-	m := waitFor(t, alice, "the goodbye emote", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventEmote })
+	w.sync()
+	m := mustFind(t, drain(alice), "the goodbye emote", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventEmote })
 	if m.Body != "* greeter waves goodbye to bob" {
 		t.Fatalf("emote body = %q", m.Body)
 	}
@@ -215,7 +261,7 @@ verbs = {
 	if err := w.alice.UseItem(w.ctx, w.room.ID, "guestbook", "sign", []string{"hello", "there"}); err != nil {
 		t.Fatalf("UseItem: %v", err)
 	}
-	waitFor(t, alice, "the sign confirmation", fromScriptLine("[guestbook]", "signed by alice"))
+	mustFind(t, drain(alice), "the sign confirmation", fromScriptLine("[guestbook]", "signed by alice"))
 	if v, ok, err := w.store.GetWorldObjectState(w.ctx, service.WorldOwnerItem, item.ID, "entry"); err != nil || !ok || v != `"alice: hello there"` {
 		t.Fatalf("stored entry = %q, %v, %v", v, ok, err)
 	}
@@ -276,17 +322,20 @@ func TestScriptOutputBurstIsEnforcedAcrossEvents(t *testing.T) {
 	alice := w.join(w.alice)
 
 	w.say("one")
-	if got := scriptLines(collect(alice, 400*time.Millisecond), "chatty"); len(got) != 5 {
+	w.sync()
+	if got := scriptLines(drain(alice), "chatty"); len(got) != 5 {
 		t.Fatalf("first event produced %d lines, want the per-handler cap of 5: %q", len(got), got)
 	}
 	w.say("two")
 	w.say("three")
-	got := scriptLines(collect(alice, 400*time.Millisecond), "chatty")
+	w.sync()
+	got := scriptLines(drain(alice), "chatty")
 	if len(got) != 2 {
 		t.Fatalf("later events produced %d lines, want the 2 left in a burst of 7: %q", len(got), got)
 	}
-	// Dropped means gone: nothing arrives later either.
-	if late := scriptLines(collect(alice, 300*time.Millisecond), "chatty"); len(late) != 0 {
+	// Dropped means gone: the run loop is idle now, and nothing more is coming.
+	w.sync()
+	if late := scriptLines(drain(alice), "chatty"); len(late) != 0 {
 		t.Fatalf("throttled lines were delivered late: %q", late)
 	}
 	log := w.scriptLog("chatty")
@@ -311,8 +360,9 @@ func TestScriptOutputTellSharesTheBucketAndRefills(t *testing.T) {
 end`)
 	alice := w.join(w.alice)
 	w.say("hi")
+	w.sync()
 	// alice is the actor: she sees a, the whisper b and the emote c, but d is dropped.
-	got := scriptLines(collect(alice, 200*time.Millisecond), "whisperer")
+	got := scriptLines(drain(alice), "whisperer")
 	if len(got) != 3 {
 		t.Fatalf("got %q, want exactly three lines (say, tell, emote)", got)
 	}
@@ -371,7 +421,8 @@ end
 	if _, err := w.alice.ExamineItem(w.ctx, w.room.ID, "guestbook"); err != nil {
 		t.Fatal(err)
 	}
-	got := scriptLines(collect(alice, 400*time.Millisecond), "guestbook")
+	w.sync() // ExamineItem only queues the event
+	got := scriptLines(drain(alice), "guestbook")
 	want := "* guestbook whispers to you: Latest entries - alice: note4 | alice: note5 | alice: note6"
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("examine produced %q, want exactly [%q]", got, want)
@@ -450,7 +501,8 @@ func TestScriptRoomScriptRuns(t *testing.T) {
 	}
 	alice := w.join(w.alice)
 	w.join(w.bob)
-	waitFor(t, alice, "the room script", fromScriptLine("[Workshop]", "the room hums for bob"))
+	w.sync()
+	mustFind(t, drain(alice), "the room script", fromScriptLine("[Workshop]", "the room hums for bob"))
 }
 
 func TestScriptsStopWhenRoomEmptiesAndOnEdits(t *testing.T) {
@@ -490,7 +542,7 @@ function on_tick() self:set("n", (self:get("n") or 0) + 1) end
 	}
 
 	sub.Cancel()
-	time.Sleep(100 * time.Millisecond) // let the idle notice and any in-flight tick settle
+	w.sync() // the idle notice has been handled
 	settled := count()
 	time.Sleep(250 * time.Millisecond)
 	if got := count(); got != settled {
@@ -509,7 +561,7 @@ function on_tick() self:set("n", (self:get("n") or 0) + 1) end
 	if err := w.bob.DeleteItem(w.ctx, w.room.ID, "counter"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	w.sync() // the reload has been handled
 	settled = count()
 	time.Sleep(200 * time.Millisecond)
 	if got := count(); got != settled {
@@ -530,18 +582,10 @@ end
 	if err := w.alice.Say(w.ctx, w.room.ID, "anyone?"); err != nil {
 		t.Fatal(err)
 	}
-	var lines []string
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		var err error
-		lines, err = w.bob.ItemScriptLog(w.ctx, w.room.ID, "broken")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(strings.Join(lines, "\n"), "kaput") && strings.Contains(strings.Join(lines, "\n"), "memory is full") {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	w.sync()
+	lines, err := w.bob.ItemScriptLog(w.ctx, w.room.ID, "broken")
+	if err != nil {
+		t.Fatal(err)
 	}
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{"hello alice", "kaput", "memory is full"} {
@@ -566,7 +610,8 @@ function on_say(ev) room.say("said") room.emote("waves") end
 `)
 	carol := w.join(w.carol)
 	w.join(w.alice)
-	m := waitFor(t, carol, "the whisper", func(m service.WorldMessage) bool {
+	w.sync()
+	m := mustFind(t, drain(carol), "the whisper", func(m service.WorldMessage) bool {
 		return strings.Contains(m.Body, "whispers to you")
 	})
 	if !strings.HasPrefix(m.Body, "* ") {
@@ -575,8 +620,9 @@ function on_say(ev) room.say("said") room.emote("waves") end
 	if err := w.alice.Say(w.ctx, w.room.ID, "hi"); err != nil {
 		t.Fatal(err)
 	}
+	w.sync()
 	// Every script-originated line is "[name]: ..." (say) or begins with "* ".
-	for _, m := range collect(carol, 300*time.Millisecond) {
+	for _, m := range drain(carol) {
 		if m.Kind == service.WorldEventSay && m.Username == "alice" {
 			continue // the real member's own chat line
 		}
@@ -589,19 +635,6 @@ function on_say(ev) room.say("said") room.emote("waves") end
 	}
 }
 
-// eventually polls cond until it holds or a generous deadline passes.
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
 func (w *scriptWorld) scriptLog(slug string) string {
 	w.t.Helper()
 	lines, err := w.bob.ItemScriptLog(w.ctx, w.room.ID, slug)
@@ -609,6 +642,15 @@ func (w *scriptWorld) scriptLog(slug string) string {
 		w.t.Fatal(err)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// requireDisabled syncs and fails unless the item's script has been switched off.
+func (w *scriptWorld) requireDisabled(slug string) {
+	w.t.Helper()
+	w.sync()
+	if on, _ := w.scriptEnabled(slug); on {
+		w.t.Fatalf("%s is still enabled; log:\n%s", slug, w.scriptLog(slug))
+	}
 }
 
 // scriptEnabled reports the stored enabled flag and source of an item.
@@ -660,10 +702,7 @@ end
 	for i := 0; i < 3; i++ {
 		w.say("hello")
 	}
-	eventually(t, "the script to be disabled", func() bool {
-		on, _ := w.scriptEnabled("flaky")
-		return !on
-	})
+	w.requireDisabled("flaky")
 	if !strings.Contains(w.scriptLog("flaky"), "disabled automatically after 3 consecutive timeouts") {
 		t.Fatalf("log does not explain the shutdown:\n%s", w.scriptLog("flaky"))
 	}
@@ -680,7 +719,7 @@ end
 		w.say("again")
 	}
 	w.say("flush")
-	time.Sleep(100 * time.Millisecond)
+	w.sync()
 	if got := w.counter(item, "calls"); got != calls {
 		t.Fatalf("disabled script kept running: %d -> %d calls", calls, got)
 	}
@@ -688,10 +727,10 @@ end
 	// Leaving and re-entering the room reloads it; the script stays off because
 	// the database says so.
 	sub.Cancel()
-	time.Sleep(50 * time.Millisecond)
+	w.sync()
 	w.join(w.alice)
 	w.say("anyone?")
-	time.Sleep(100 * time.Millisecond)
+	w.sync()
 	if got := w.counter(item, "calls"); got != calls {
 		t.Fatalf("script came back after the room reactivated: %d -> %d calls", calls, got)
 	}
@@ -704,7 +743,10 @@ end
 		t.Fatal(err)
 	}
 	w.say("back")
-	eventually(t, "the re-enabled script to run", func() bool { return w.counter(item, "calls") > calls })
+	w.sync()
+	if got := w.counter(item, "calls"); got != calls+1 {
+		t.Fatalf("re-enabled script ran %d more times, want 1", got-calls)
+	}
 }
 
 func TestScriptTimeoutsTripTheBreaker(t *testing.T) {
@@ -716,10 +758,7 @@ func TestScriptTimeoutsTripTheBreaker(t *testing.T) {
 	w.join(w.alice)
 	w.say("one")
 	w.say("two")
-	eventually(t, "the spinner to be disabled", func() bool {
-		on, _ := w.scriptEnabled("spinner")
-		return !on
-	})
+	w.requireDisabled("spinner")
 	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 2 consecutive timeouts") {
 		t.Fatalf("log:\n%s", w.scriptLog("spinner"))
 	}
@@ -742,7 +781,10 @@ verbs = {
 		w.say("bad")
 		w.say("good")
 	}
-	eventually(t, "every event to be handled", func() bool { return w.counter(item, "calls") == 12 })
+	w.sync()
+	if got := w.counter(item, "calls"); got != 12 {
+		t.Fatalf("handled %d of 12 events", got)
+	}
 	for i := 0; i < 4; i++ {
 		if err := w.alice.UseItem(w.ctx, w.room.ID, "moody", "boom", nil); err != service.ErrScriptFailed {
 			t.Fatalf("boom = %v, want ErrScriptFailed", err)
@@ -773,10 +815,7 @@ verbs = { noop = function() end }
 `)
 	w.join(w.alice)
 	w.say("fill up")
-	eventually(t, "the hoarder to be disabled", func() bool {
-		on, _ := w.scriptEnabled("hoarder")
-		return !on
-	})
+	w.requireDisabled("hoarder")
 	if !strings.Contains(w.scriptLog("hoarder"), "exceeded memory limits") {
 		t.Fatalf("log:\n%s", w.scriptLog("hoarder"))
 	}
@@ -798,10 +837,11 @@ func TestRoomScriptBreakerPersists(t *testing.T) {
 	}
 	w.join(w.alice)
 	w.say("hi")
-	eventually(t, "the room script to be disabled", func() bool {
-		room, err := w.store.GetWorldRoomByID(w.ctx, w.room.ID)
-		return err == nil && !room.ScriptEnabled && room.Script != ""
-	})
+	w.sync()
+	room, err := w.store.GetWorldRoomByID(w.ctx, w.room.ID)
+	if err != nil || room.ScriptEnabled || room.Script == "" {
+		t.Fatalf("room after the breaker = enabled %v, script kept %v, err %v; want disabled with the source kept", room.ScriptEnabled, room.Script != "", err)
+	}
 }
 
 func TestScriptedItemCaps(t *testing.T) {
@@ -915,13 +955,14 @@ end
 	if err != nil || got.Name != "guestbook" || got.Description != "A scripted thing." || got.Script != "" {
 		t.Fatalf("ExamineItem = %+v, %v; want the description with the source hidden", got, err)
 	}
-	m := waitFor(t, alice, "the examine whisper", func(m service.WorldMessage) bool {
+	w.sync() // ExamineItem only queues the event
+	m := mustFind(t, drain(alice), "the examine whisper", func(m service.WorldMessage) bool {
 		return strings.Contains(m.Body, "whispers to you")
 	})
 	if want := "* guestbook whispers to you: The book is open to a page signed alice"; m.Body != want {
 		t.Fatalf("whisper = %q, want %q", m.Body, want)
 	}
-	for _, m := range collect(bob, 300*time.Millisecond) {
+	for _, m := range drain(bob) {
 		if strings.Contains(m.Body, "whispers to you") {
 			t.Fatalf("bob overheard the whisper meant for alice: %q", m.Body)
 		}
@@ -932,7 +973,7 @@ end
 	if got, err := w.carol.ExamineItem(w.ctx, w.room.ID, "guestbook"); err != nil || got.Description != "A scripted thing." {
 		t.Fatalf("ExamineItem while absent = %+v, %v", got, err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	w.sync()
 	if n := w.counter(item, "looks"); n != 1 {
 		t.Fatalf("on_examine ran %d times, want exactly 1 (the absent examiner must not trigger it)", n)
 	}
@@ -957,7 +998,8 @@ func TestScriptOutputThrottleSurvivesReload(t *testing.T) {
 
 	for i := 1; i <= 3; i++ {
 		w.say(fmt.Sprintf("m%d", i))
-		waitFor(t, alice, "echo", fromScriptLine("[echo]", fmt.Sprintf("echo m%d", i)))
+		w.sync()
+		mustFind(t, drain(alice), "echo", fromScriptLine("[echo]", fmt.Sprintf("echo m%d", i)))
 	}
 	// Re-saving reloads the room's scripts with fresh emitters; the object's
 	// token bucket must not be refilled by it.
@@ -965,7 +1007,8 @@ func TestScriptOutputThrottleSurvivesReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.say("after reload")
-	for _, m := range collect(alice, 300*time.Millisecond) {
+	w.sync()
+	for _, m := range drain(alice) {
 		if m.Username == "[echo]" {
 			t.Fatalf("object spoke again after a reload despite emptying its bucket: %q", m.Body)
 		}
@@ -998,7 +1041,7 @@ end }
 	if err := w.carol.UseItem(w.ctx, w.room.ID, "calc", "add", []string{"41"}); err != nil {
 		t.Fatalf("add 41 after the bad calls = %v, want success", err)
 	}
-	waitFor(t, carol, "the sum", fromScriptLine("[calc]", "sum 42"))
+	mustFind(t, drain(carol), "the sum", fromScriptLine("[calc]", "sum 42"))
 	log := w.scriptLog("calc")
 	if strings.Count(log, "verb handler failed") < 10 {
 		t.Fatalf("the author's log should show every error:\n%s", log)
@@ -1021,7 +1064,10 @@ end
 	for i := 0; i < events; i++ {
 		w.say("hello")
 	}
-	eventually(t, "every event to be handled", func() bool { return w.counter(item, "calls") == events })
+	w.sync()
+	if got := w.counter(item, "calls"); got != events {
+		t.Fatalf("handled %d of %d events", got, events)
+	}
 	if on, _ := w.scriptEnabled("grumpy"); !on {
 		t.Fatalf("plain errors disabled the script:\n%s", w.scriptLog("grumpy"))
 	}
@@ -1047,13 +1093,17 @@ func newTimeoutWorld(t *testing.T, limit int) *scriptWorld {
 	})
 }
 
-// sayAll sends the events and waits until the script has handled them all.
+// sayAll sends the events and, once the runtime has handled them all, checks
+// that the script saw exactly handled of them.
 func (w *scriptWorld) sayAll(item service.WorldItem, handled int, texts ...string) {
 	w.t.Helper()
 	for _, text := range texts {
 		w.say(text)
 	}
-	eventually(w.t, "the events to be handled", func() bool { return w.counter(item, "calls") >= handled })
+	w.sync()
+	if got := w.counter(item, "calls"); got != handled {
+		w.t.Fatalf("the script handled %d events, want %d", got, handled)
+	}
 }
 
 func TestConsecutiveTimeoutsTripAtExactlyTheLimit(t *testing.T) {
@@ -1065,10 +1115,7 @@ func TestConsecutiveTimeoutsTripAtExactlyTheLimit(t *testing.T) {
 		t.Fatalf("disabled after only 2 timeouts:\n%s", w.scriptLog("spinner"))
 	}
 	w.say("timeout")
-	eventually(t, "the script to be disabled", func() bool {
-		on, _ := w.scriptEnabled("spinner")
-		return !on
-	})
+	w.requireDisabled("spinner")
 	if !strings.Contains(w.scriptLog("spinner"), "disabled automatically after 3 consecutive timeouts") {
 		t.Fatalf("log does not explain the shutdown:\n%s", w.scriptLog("spinner"))
 	}
@@ -1076,7 +1123,7 @@ func TestConsecutiveTimeoutsTripAtExactlyTheLimit(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		w.say("ok")
 	}
-	time.Sleep(100 * time.Millisecond)
+	w.sync()
 	if got := w.counter(item, "calls"); got != 3 {
 		t.Fatalf("handler ran %d times, want 3 (no events after the trip)", got)
 	}
@@ -1093,10 +1140,7 @@ func TestPlainErrorsBetweenTimeoutsNeitherResetNorAdvance(t *testing.T) {
 	}
 	// ... and the third timeout trips it, so the errors did not reset the count.
 	w.say("timeout")
-	eventually(t, "the third timeout to trip the script", func() bool {
-		on, _ := w.scriptEnabled("mixed")
-		return !on
-	})
+	w.requireDisabled("mixed")
 }
 
 func TestSuccessBetweenTimeoutsResetsTheCount(t *testing.T) {
@@ -1109,10 +1153,7 @@ func TestSuccessBetweenTimeoutsResetsTheCount(t *testing.T) {
 	}
 	// Two more timeouts since the success: the next one is the third.
 	w.say("timeout")
-	eventually(t, "the script to be disabled", func() bool {
-		on, _ := w.scriptEnabled("recovering")
-		return !on
-	})
+	w.requireDisabled("recovering")
 }
 
 // If the author saves a corrected script at nearly the moment the old one trips,
@@ -1125,7 +1166,7 @@ func TestTripDoesNotDisableANewerSavedVersion(t *testing.T) {
 	w := newTimeoutWorld(t, 2)
 	item := w.item("racer", timeoutScript)
 	w.join(w.alice)
-	// Room activation is asynchronous: wait until the old version is live.
+	// Room activation is queued: syncing guarantees the old version is live.
 	w.sayAll(item, 1, "ok")
 	const fixed = "function on_say() end\n-- fixed version"
 	if _, err := w.store.db.ExecContext(w.ctx, "UPDATE world_items SET script = ?, script_enabled = 1 WHERE id = ?", fixed, item.ID); err != nil {
@@ -1133,9 +1174,10 @@ func TestTripDoesNotDisableANewerSavedVersion(t *testing.T) {
 	}
 	w.say("timeout")
 	w.say("timeout")
-	eventually(t, "the old version to trip", func() bool {
-		return strings.Contains(w.scriptLog("racer"), "disabled automatically after 2 consecutive timeouts")
-	})
+	w.sync()
+	if !strings.Contains(w.scriptLog("racer"), "disabled automatically after 2 consecutive timeouts") {
+		t.Fatalf("the old version did not trip:\n%s", w.scriptLog("racer"))
+	}
 	if on, source := w.scriptEnabled("racer"); !on || source != fixed {
 		t.Fatalf("after the old version tripped: enabled=%v, source kept=%v; want the new version still enabled", on, source == fixed)
 	}
@@ -1261,18 +1303,11 @@ func TestOwnerCPUBudgetIsolatesOwnersAndRefills(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// (2) B's echo answers every line, in good time, despite A's burners.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 1; i <= lines; i++ {
-			waitFor(t, carol, "echo", fromScriptLine("[echo]", fmt.Sprintf("echo line %d", i)))
-		}
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the echo did not answer every line: it is being held up by someone else's scripts")
+	// (2) B's echo answers every line despite A's burners.
+	w.sync()
+	heard := drain(carol)
+	for i := 1; i <= lines; i++ {
+		mustFind(t, heard, "the echo answering every line", fromScriptLine("[echo]", fmt.Sprintf("echo line %d", i)))
 	}
 
 	// (1) A's burners ran far fewer times than the 4*20 events they received.
@@ -1381,5 +1416,81 @@ function on_say(ev) self:set("n", (self:get("n") or 0) + 1) end
 	}
 	if !strings.Contains(w.itemLog(w.bob, "slowstart"), "owner CPU budget exhausted") {
 		t.Fatalf("the first event after an expensive load was not dropped:\n%s", w.itemLog(w.bob, "slowstart"))
+	}
+}
+
+// --- Sync -------------------------------------------------------------------
+
+// Everything sent before Sync has been handled when it returns: the counter is
+// exact, with no waiting.
+func TestSyncReturnsOnlyAfterEarlierEventsWereHandled(t *testing.T) {
+	w := newScriptWorld(t)
+	item := w.item("counter", `function on_say() self:set("n", (self:get("n") or 0) + 1) end`)
+	w.join(w.alice)
+	const n = 40
+	for i := 0; i < n; i++ {
+		w.say("tick")
+		if i%10 == 9 {
+			w.sync()
+			if got := w.counter(item, "n"); got != i+1 {
+				t.Fatalf("after %d events and a sync the handler had run %d times", i+1, got)
+			}
+		}
+	}
+	w.sync()
+	if got := w.counter(item, "n"); got != n {
+		t.Fatalf("handler ran %d times, want %d", got, n)
+	}
+}
+
+func TestSyncAfterCloseReportsTheRuntimeStopped(t *testing.T) {
+	w := newScriptWorld(t)
+	w.sync()
+	w.world.Close()
+	for i := 0; i < 20; i++ { // the inbox may still have room: it must never "succeed"
+		if err := w.world.Sync(w.ctx); !errors.Is(err, service.ErrScriptRuntimeStopped) {
+			t.Fatalf("Sync after Close = %v, want ErrScriptRuntimeStopped", err)
+		}
+	}
+}
+
+func TestSyncHonoursItsContext(t *testing.T) {
+	w := newScriptWorld(t)
+	ctx, cancel := context.WithCancel(w.ctx)
+	cancel()
+	if err := w.world.Sync(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sync with a cancelled context = %v", err)
+	}
+}
+
+func TestSyncIsSafeFromManyGoroutines(t *testing.T) {
+	w := newScriptWorld(t)
+	item := w.item("counter", `function on_say() self:set("n", (self:get("n") or 0) + 1) end`)
+	w.join(w.alice)
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if err := w.world.Sync(w.ctx); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	for i := 0; i < 50; i++ {
+		w.say("tick")
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("Sync from a goroutine: %v", err)
+	}
+	w.sync()
+	if got := w.counter(item, "n"); got != 50 {
+		t.Fatalf("handler ran %d times, want 50", got)
 	}
 }
