@@ -185,3 +185,51 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 	}
 	return s.runtime.UseItem(ctx, roomID, item.ID, user.Username, verb, args)
 }
+
+// IgnoreItem stops the caller (every session of theirs, at once) from seeing
+// what the item's script says. It works on any item the caller can see, scripted
+// or not; ignoring twice is fine. Room scripts cannot be ignored.
+func (s *WorldSession) IgnoreItem(ctx context.Context, roomID int, slug string) error {
+	return s.setIgnored(ctx, roomID, slug, true)
+}
+
+// UnignoreItem undoes IgnoreItem. It is not an error if the item was not ignored.
+func (s *WorldSession) UnignoreItem(ctx context.Context, roomID int, slug string) error {
+	return s.setIgnored(ctx, roomID, slug, false)
+}
+
+func (s *WorldSession) setIgnored(ctx context.Context, roomID int, slug string, ignored bool) error {
+	user, item, err := s.lookupItem(ctx, roomID, slug)
+	if err != nil {
+		return err
+	}
+	// Store and live list change together with respect to joins; see ignoreMu.
+	s.hub.ignoreMu.Lock()
+	defer s.hub.ignoreMu.Unlock()
+	if ignored {
+		err = s.store.AddWorldItemIgnore(ctx, user.ID, item.ID)
+	} else {
+		err = s.store.RemoveWorldItemIgnore(ctx, user.ID, item.ID)
+	}
+	if err != nil {
+		return err
+	}
+	s.hub.SetItemIgnored(user.ID, item.ID, ignored)
+	return nil
+}
+
+// IgnoredItems lists the items in the room that the caller ignores.
+func (s *WorldSession) IgnoredItems(ctx context.Context, roomID int) ([]WorldItem, error) {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.roomByID(ctx, roomID); err != nil {
+		return nil, err
+	}
+	items, err := s.store.ListIgnoredWorldItems(ctx, user.ID, roomID)
+	for i := range items {
+		items[i].Script = "" // source is only available through ItemScript
+	}
+	return items, err
+}

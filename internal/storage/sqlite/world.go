@@ -204,6 +204,57 @@ func (s *Store) DeleteWorldItem(ctx context.Context, roomID int, slug string) er
 	return tx.Commit()
 }
 
+// AddWorldItemIgnore records that userID ignores itemID. Doing it twice is fine.
+func (s *Store) AddWorldItemIgnore(ctx context.Context, userID, itemID int) error {
+	_, err := s.db.ExecContext(ctx, "INSERT OR IGNORE INTO world_item_ignores (user_id, item_id, created_at) VALUES (?, ?, ?)",
+		userID, itemID, nowText())
+	return err
+}
+
+// RemoveWorldItemIgnore undoes AddWorldItemIgnore. Removing an ignore that is
+// not there is not an error.
+func (s *Store) RemoveWorldItemIgnore(ctx context.Context, userID, itemID int) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM world_item_ignores WHERE user_id = ? AND item_id = ?", userID, itemID)
+	return err
+}
+
+// ListWorldItemIgnores returns the IDs of every item userID ignores, in any room.
+func (s *Store) ListWorldItemIgnores(ctx context.Context, userID int) ([]int, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT item_id FROM world_item_ignores WHERE user_id = ? ORDER BY item_id", userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ListIgnoredWorldItems returns the items in roomID that userID ignores.
+func (s *Store) ListIgnoredWorldItems(ctx context.Context, userID, roomID int) ([]service.WorldItem, error) {
+	rows, err := s.db.QueryContext(ctx, worldItemSelect+
+		" JOIN world_item_ignores g ON g.item_id = i.id WHERE g.user_id = ? AND i.room_id = ? ORDER BY i.name COLLATE NOCASE", userID, roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []service.WorldItem
+	for rows.Next() {
+		item, err := scanWorldItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func boolToInt(b bool) int {
 	if b {
 		return 1

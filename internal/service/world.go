@@ -120,6 +120,13 @@ type WorldStore interface {
 	// CountEnabledWorldItemScriptsByCreator is the same across all rooms for the
 	// items created by creatorID.
 	CountEnabledWorldItemScriptsByCreator(ctx context.Context, creatorID, excludeItemID int) (int, error)
+	// AddWorldItemIgnore and RemoveWorldItemIgnore are idempotent.
+	AddWorldItemIgnore(ctx context.Context, userID, itemID int) error
+	RemoveWorldItemIgnore(ctx context.Context, userID, itemID int) error
+	// ListWorldItemIgnores returns every item ID userID ignores, in any room.
+	ListWorldItemIgnores(ctx context.Context, userID int) ([]int, error)
+	// ListIgnoredWorldItems returns the items in roomID that userID ignores.
+	ListIgnoredWorldItems(ctx context.Context, userID, roomID int) ([]WorldItem, error)
 }
 
 // WorldAccess is the authenticated interface used by a terminal session.
@@ -132,6 +139,12 @@ type WorldAccess interface {
 	RoomScriptLog(ctx context.Context, roomID int) ([]string, error)
 	ItemVerbs(ctx context.Context, roomID int, slug string) ([]string, error)
 	UseItem(ctx context.Context, roomID int, slug, verb string, args []string) error
+	// IgnoreItem hides what an item's script says from the caller only (all of
+	// their sessions). UnignoreItem undoes it. Both are idempotent.
+	// IgnoredItems lists the caller's ignored items in a room.
+	IgnoreItem(ctx context.Context, roomID int, slug string) error
+	UnignoreItem(ctx context.Context, roomID int, slug string) error
+	IgnoredItems(ctx context.Context, roomID int) ([]WorldItem, error)
 
 	ListRooms(ctx context.Context) ([]WorldRoom, error)
 	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
@@ -411,6 +424,7 @@ func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) 
 	}
 	s.runtime.Reload(roomID)
 	s.runtime.Forget(WorldOwnerItem, item.ID)
+	s.hub.forgetItem(item.ID) // storage cascades its ignore rows; drop the live copies too
 	s.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: roomID, UserID: user.ID, Username: user.Username,
 		Body: user.Username + " removes " + item.Name + ".", Timestamp: time.Now()})
 	return nil
@@ -424,7 +438,16 @@ func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscript
 	if _, err := s.roomByID(ctx, roomID); err != nil {
 		return WorldSubscription{}, err
 	}
-	return s.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
+	// Load the member's ignore list and register the subscriber as one step with
+	// respect to ignore/unignore, so a concurrent change is never overwritten by a
+	// stale list.
+	s.hub.ignoreMu.Lock()
+	defer s.hub.ignoreMu.Unlock()
+	ignored, err := s.store.ListWorldItemIgnores(ctx, user.ID)
+	if err != nil {
+		return WorldSubscription{}, err
+	}
+	return s.hub.JoinIgnoring(ctx, roomID, s.sessionID, user.ID, user.Username, ignored), nil
 }
 
 func (s *WorldSession) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
@@ -497,6 +520,11 @@ type WorldMessage struct {
 	Body      string
 	Timestamp time.Time
 
+	// SourceItemID is the item whose script produced this line, or 0 for anything
+	// else (human chat, enter/leave, item placement, room scripts). The hub uses
+	// it to honour a member's ignore list.
+	SourceItemID int
+
 	// fromScript marks output produced by a world script. The runtime never
 	// feeds these back to scripts, which prevents feedback loops.
 	fromScript bool
@@ -520,6 +548,21 @@ type WorldHub struct {
 	nextID   uint64
 	rooms    map[int]map[uint64]worldSubscriber
 	observer WorldObserver
+
+	// ignores holds, for every user with at least one subscriber (in any room),
+	// the items whose script output that user does not want. Guarded by mu. An
+	// entry exists exactly as long as the user has subscribers, so it cannot leak.
+	ignores map[int]*ignoreSet
+	// ignoreMu serialises changes to a user's ignore list (store write plus hub
+	// update) against loading it when the user's first subscriber joins, so a
+	// join cannot install a list that a concurrent ignore/unignore has made stale.
+	// It is taken before mu, never while holding mu.
+	ignoreMu sync.Mutex
+}
+
+type ignoreSet struct {
+	items       map[int]struct{}
+	subscribers int
 }
 
 // WorldObserver is notified of room lifecycle and every published event. It is
@@ -545,12 +588,28 @@ func (h *WorldHub) currentObserver() WorldObserver {
 }
 
 func NewWorldHub() *WorldHub {
-	return &WorldHub{rooms: make(map[int]map[uint64]worldSubscriber)}
+	return &WorldHub{rooms: make(map[int]map[uint64]worldSubscriber), ignores: make(map[int]*ignoreSet)}
 }
 
 func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userID int, username string) WorldSubscription {
+	return h.JoinIgnoring(ctx, roomID, sessionID, userID, username, nil)
+}
+
+// JoinIgnoring is Join for a user whose persistent ignore list is ignored. The
+// list only takes effect if this is the user's first live subscriber: otherwise
+// the hub already holds a list that ignore/unignore calls have kept current.
+func (h *WorldHub) JoinIgnoring(ctx context.Context, roomID int, sessionID uint64, userID int, username string, ignored []int) WorldSubscription {
 	events := make(chan WorldMessage, worldEventBuffer)
 	h.mu.Lock()
+	set := h.ignores[userID]
+	if set == nil {
+		set = &ignoreSet{items: make(map[int]struct{}, len(ignored))}
+		for _, id := range ignored {
+			set.items[id] = struct{}{}
+		}
+		h.ignores[userID] = set
+	}
+	set.subscribers++
 	h.nextID++
 	subID := h.nextID
 	activated := false
@@ -581,6 +640,11 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 				if subscriber, ok := subscribers[subID]; ok {
 					delete(subscribers, subID)
 					close(subscriber.events)
+					if set := h.ignores[userID]; set != nil {
+						if set.subscribers--; set.subscribers <= 0 {
+							delete(h.ignores, userID)
+						}
+					}
 				}
 				stillPresent = h.userPresentLocked(roomID, userID)
 				if len(subscribers) == 0 {
@@ -680,9 +744,51 @@ func deliver(events chan WorldMessage, message WorldMessage) {
 	}
 }
 
+// SetItemIgnored updates a connected user's live ignore list. A user with no
+// subscribers has no list here: theirs is loaded from storage when they join.
+func (h *WorldHub) SetItemIgnored(userID, itemID int, ignored bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	set := h.ignores[userID]
+	if set == nil {
+		return
+	}
+	if ignored {
+		set.items[itemID] = struct{}{}
+	} else {
+		delete(set.items, itemID)
+	}
+}
+
+// forgetItem removes a deleted item from every connected user's ignore list.
+func (h *WorldHub) forgetItem(itemID int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, set := range h.ignores {
+		delete(set.items, itemID)
+	}
+}
+
+// ignoresLocked reports whether userID ignores the item that produced message.
+// It does nothing at all for the vast majority of messages (SourceItemID 0).
+func (h *WorldHub) ignoresLocked(userID int, message WorldMessage) bool {
+	if message.SourceItemID == 0 {
+		return false
+	}
+	set := h.ignores[userID]
+	if set == nil {
+		return false
+	}
+	_, ignored := set.items[message.SourceItemID]
+	return ignored
+}
+
 func (h *WorldHub) Publish(message WorldMessage) {
 	h.mu.RLock()
 	for _, subscriber := range h.rooms[message.RoomID] {
+		if h.ignoresLocked(subscriber.user.UserID, message) {
+			continue
+		}
 		deliver(subscriber.events, message)
 	}
 	observer := h.observer
@@ -697,7 +803,7 @@ func (h *WorldHub) Tell(roomID int, username string, message WorldMessage) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, subscriber := range h.rooms[roomID] {
-		if subscriber.user.Username == username {
+		if subscriber.user.Username == username && !h.ignoresLocked(subscriber.user.UserID, message) {
 			deliver(subscriber.events, message)
 		}
 	}

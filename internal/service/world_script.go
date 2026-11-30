@@ -357,6 +357,9 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 		rt.limits[key] = limit
 	}
 	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, out: limit}
+	if key.kind == WorldOwnerItem {
+		emitter.itemID = key.id // room scripts cannot be ignored: their lines carry no source item
+	}
 	// Loading runs the script's top level, which can be expensive, so it is
 	// charged to the owner like a handler: an expensive load starves the owner's
 	// later events instead of being free.
@@ -740,6 +743,7 @@ type objectEmitter struct {
 	name   string
 	log    *scriptLog
 	out    *outputState
+	itemID int // the item that owns this script; 0 for a room script
 }
 
 // outputState is an object's output throttle: a token bucket plus whether the
@@ -782,21 +786,21 @@ func (e *objectEmitter) line(text string) (string, bool) {
 func (e *objectEmitter) Say(text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Publish(WorldMessage{Kind: WorldEventSay, RoomID: e.roomID, Username: "[" + e.name + "]",
-			Body: text, Timestamp: time.Now(), fromScript: true})
+			Body: text, Timestamp: time.Now(), SourceItemID: e.itemID, fromScript: true})
 	}
 }
 
 func (e *objectEmitter) Emote(text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
-			Body: "* " + e.name + " " + text, Timestamp: time.Now(), fromScript: true})
+			Body: "* " + e.name + " " + text, Timestamp: time.Now(), SourceItemID: e.itemID, fromScript: true})
 	}
 }
 
 func (e *objectEmitter) Tell(actor, text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Tell(e.roomID, actor, WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
-			Body: "* " + e.name + " whispers to you: " + text, Timestamp: time.Now(), fromScript: true})
+			Body: "* " + e.name + " whispers to you: " + text, Timestamp: time.Now(), SourceItemID: e.itemID, fromScript: true})
 	}
 }
 
