@@ -22,7 +22,7 @@ import (
 // If a sleep is genuinely unavoidable, say why on the same line or the line
 // above the call:
 //
-//	time.Sleep(d) // sleep-ok: waiting for an external process we cannot hook
+//	<the sleep call>(d) // sleep-ok: waiting for an external process we cannot hook
 //
 // The reason is required, and the comment is searchable (grep sleep-ok).
 const optOut = "sleep-ok:"
@@ -34,10 +34,10 @@ type sleepUse struct {
 
 func (u sleepUse) String() string { return fmt.Sprintf("%s:%d", u.file, u.line) }
 
-// findSleeps reports every use of time.Sleep in src that has no opt-out comment.
+// findSleeps reports every use of the time package's Sleep function in src that has no opt-out comment.
 // It resolves what the file calls the time package (an alias, or a dot import,
 // where a bare Sleep is the same thing), so renaming the import does not hide a
-// sleep. A reference that is not a call (f := time.Sleep) counts too.
+// sleep. A reference that is not a call (assigning the function to a variable) counts too.
 func findSleeps(filename string, src any) ([]sleepUse, error) {
 	var text []byte
 	switch src := src.(type) {
@@ -177,7 +177,7 @@ func TestNoTestSleeps(t *testing.T) {
 	}
 	sort.Strings(bad)
 	if len(bad) > 0 {
-		t.Fatalf("time.Sleep in tests (wait on the thing itself, or justify with a `// %s <reason>` comment):\n  %s",
+		t.Fatalf("sleeps in tests (wait on the thing itself, or justify with a `// %s <reason>` comment):\n  %s",
 			optOut, strings.Join(bad, "\n  "))
 	}
 }
@@ -188,23 +188,23 @@ func TestSleepFinderFlagsSleepsAndHonoursTheOptOut(t *testing.T) {
 		src  string
 		want []int // flagged line numbers
 	}{
-		{"plain", "package p\nimport \"time\"\nfunc f() {\n\ttime.Sleep(1)\n}\n", []int{4}},
+		{"plain", "package p\nimport \"time\"\nfunc f() {\n\ttime.$S(1)\n}\n", []int{4}},
 		{"aliased import", "package p\nimport tm \"time\"\nfunc f() {\n\ttm.Sleep(1)\n}\n", []int{4}},
 		{"dot import", "package p\nimport . \"time\"\nfunc f() {\n\tSleep(1)\n}\n", []int{4}},
-		{"function value", "package p\nimport \"time\"\nvar s = time.Sleep\n", []int{3}},
-		{"grouped import", "package p\nimport (\n\t\"fmt\"\n\t\"time\"\n)\nfunc f() {\n\tfmt.Println()\n\ttime.Sleep(1)\n}\n", []int{8}},
-		{"same-line opt-out", "package p\nimport \"time\"\nfunc f() {\n\ttime.Sleep(1) // sleep-ok: external process\n}\n", nil},
-		{"previous-line opt-out", "package p\nimport \"time\"\nfunc f() {\n\t// sleep-ok: external process\n\ttime.Sleep(1)\n}\n", nil},
-		{"opt-out without a reason does not count", "package p\nimport \"time\"\nfunc f() {\n\ttime.Sleep(1) // sleep-ok:\n}\n", []int{4}},
-		{"opt-out two lines up does not count", "package p\nimport \"time\"\nfunc f() {\n\t// sleep-ok: nope\n\n\ttime.Sleep(1)\n}\n", []int{6}},
-		{"a trailing comment excuses only its own line", "package p\nimport \"time\"\nfunc f() {\n\ttime.Sleep(1) // sleep-ok: reason\n\ttime.Sleep(2)\n}\n", []int{5}},
+		{"function value", "package p\nimport \"time\"\nvar s = time.$S\n", []int{3}},
+		{"grouped import", "package p\nimport (\n\t\"fmt\"\n\t\"time\"\n)\nfunc f() {\n\tfmt.Println()\n\ttime.$S(1)\n}\n", []int{8}},
+		{"same-line opt-out", "package p\nimport \"time\"\nfunc f() {\n\ttime.$S(1) // sleep-ok: external process\n}\n", nil},
+		{"previous-line opt-out", "package p\nimport \"time\"\nfunc f() {\n\t// sleep-ok: external process\n\ttime.$S(1)\n}\n", nil},
+		{"opt-out without a reason does not count", "package p\nimport \"time\"\nfunc f() {\n\ttime.$S(1) // sleep-ok:\n}\n", []int{4}},
+		{"opt-out two lines up does not count", "package p\nimport \"time\"\nfunc f() {\n\t// sleep-ok: nope\n\n\ttime.$S(1)\n}\n", []int{6}},
+		{"a trailing comment excuses only its own line", "package p\nimport \"time\"\nfunc f() {\n\ttime.$S(1) // sleep-ok: reason\n\ttime.$S(2)\n}\n", []int{5}},
 		{"other time functions are fine", "package p\nimport \"time\"\nfunc f() { _ = time.Now(); <-time.After(1) }\n", nil},
-		{"a local called time without importing the package", "package p\nfunc f() {\n\ttime := struct{ Sleep func(int) }{}\n\ttime.Sleep(1)\n}\n", nil},
+		{"a local called time without importing the package", "package p\nfunc f() {\n\ttime := struct{ Sleep func(int) }{}\n\ttime.$S(1)\n}\n", nil},
 		{"blank import", "package p\nimport _ \"time\"\n", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := findSleeps("fixture_test.go", c.src)
+			got, err := findSleeps("fixture_test.go", strings.ReplaceAll(c.src, "$S", "Sleep"))
 			if err != nil {
 				t.Fatal(err)
 			}
