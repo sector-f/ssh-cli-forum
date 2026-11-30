@@ -107,6 +107,10 @@ var (
 
 	_ displayable = (*topicObject)(nil)
 
+	_ directory   = (*messagesDirectory)(nil)
+	_ displayable = (*messagesDirectory)(nil)
+	_ displayable = (*conversationObject)(nil)
+
 	_ directory = (*usersDirectory)(nil)
 
 	_ directory   = (*userObject)(nil)
@@ -157,14 +161,18 @@ type userObject struct {
 func (u userObject) Commands() []command { return nil }
 
 func (u userObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	if name != "room" {
+	switch name {
+	case "room":
+		room, err := u.room(fs)
+		if err != nil {
+			return nil, err
+		}
+		return room.object, nil
+	case "messages":
+		return messagesDirectory{owner: u.username}, nil
+	default:
 		return nil, errNoEnt
 	}
-	room, err := u.room(fs)
-	if err != nil {
-		return nil, err
-	}
-	return room.object, nil
 }
 
 func (u userObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
@@ -172,7 +180,7 @@ func (u userObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []filesystemEntry{room}, nil
+	return []filesystemEntry{room, {name: "messages", object: messagesDirectory{owner: u.username}}}, nil
 }
 
 func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
@@ -255,6 +263,13 @@ func (fs virtualFilesystem) worldSession() (service.WorldAccess, error) {
 		return nil, fmt.Errorf("world service is unavailable")
 	}
 	return fs.model.world, nil
+}
+
+func (fs virtualFilesystem) conversationSession() (service.ConversationAccess, error) {
+	if fs.model == nil || fs.model.conversations == nil {
+		return nil, fmt.Errorf("conversation service is unavailable")
+	}
+	return fs.model.conversations, nil
 }
 
 func (fs virtualFilesystem) userSession() (service.UserSession, error) {
@@ -644,6 +659,146 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
+// messagesDirectory holds a member's conversations, named by the viewer's own
+// display IDs. In your own directory it lists every conversation you have; in
+// someone else's it lists only the ones you share with them, so nothing about
+// their other conversations is revealed.
+type messagesDirectory struct {
+	owner string
+}
+
+func (messagesDirectory) Commands() []command { return messagesDirectoryCommands() }
+
+func (d messagesDirectory) isOwnedByViewer(fs virtualFilesystem) bool {
+	return strings.EqualFold(d.owner, fs.model.user.Username)
+}
+
+func (d messagesDirectory) listings(fs virtualFilesystem) ([]service.ConversationListing, error) {
+	conversations, err := fs.conversationSession()
+	if err != nil {
+		return nil, err
+	}
+	if d.isOwnedByViewer(fs) {
+		return conversations.ListConversations(fs.model.ctx)
+	}
+	return conversations.ListConversationsWith(fs.model.ctx, d.owner)
+}
+
+// Display lists the conversations as a table, most recently active first.
+func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
+	listings, err := d.listings(fs)
+	if err != nil {
+		return "", err
+	}
+	if len(listings) == 0 {
+		return "No conversations.", nil
+	}
+	var content strings.Builder
+	content.WriteString("ID   WITH            MESSAGES  LAST ACTIVITY     SUBJECT\n")
+	for _, listing := range listings {
+		fmt.Fprintf(&content, "%-4d %-15s %-9d %-17s %s\n",
+			listing.DisplayID, listing.OtherUsername, listing.MessageCount,
+			listing.LastActivityAt.Format("2006-01-02 15:04"), listing.Subject)
+	}
+	return strings.TrimRight(content.String(), "\n"), nil
+}
+
+func (d messagesDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	listings, err := d.listings(fs)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]filesystemEntry, 0, len(listings))
+	for _, listing := range listings {
+		entries = append(entries, filesystemEntry{
+			name:   strconv.Itoa(listing.DisplayID),
+			object: conversationObject{displayID: listing.DisplayID},
+		})
+	}
+	return entries, nil
+}
+
+func (d messagesDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	displayID, err := strconv.Atoi(name)
+	if err != nil || displayID < 1 {
+		return nil, errNoEnt
+	}
+	// In your own directory any conversation you are a member of exists. In
+	// someone else's, it must also be one you share with them.
+	if d.isOwnedByViewer(fs) {
+		conversations, err := fs.conversationSession()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := conversations.GetConversation(fs.model.ctx, displayID); err != nil {
+			return nil, err
+		}
+		return conversationObject{displayID: displayID}, nil
+	}
+	listings, err := d.listings(fs)
+	if err != nil {
+		return nil, err
+	}
+	for _, listing := range listings {
+		if listing.DisplayID == displayID {
+			return conversationObject{displayID: displayID}, nil
+		}
+	}
+	return nil, errNoEnt
+}
+
+// conversationObject is one conversation, identified by the viewer's display ID.
+type conversationObject struct {
+	displayID int
+}
+
+func (conversationObject) Commands() []command { return conversationCommands() }
+
+// Display returns the subject and every message. Messages are read in bounded
+// pages so the displayed content is not silently truncated.
+func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
+	conversations, err := fs.conversationSession()
+	if err != nil {
+		return "", err
+	}
+	conversation, err := conversations.GetConversation(fs.model.ctx, c.displayID)
+	if err != nil {
+		return "", err
+	}
+
+	const pageSize = 100
+	messages, total, err := conversations.ListMessages(fs.model.ctx, c.displayID, 1, pageSize)
+	if err != nil {
+		return "", err
+	}
+	for page := 2; len(messages) < total; page++ {
+		nextPage, updatedTotal, err := conversations.ListMessages(fs.model.ctx, c.displayID, page, pageSize)
+		if err != nil {
+			return "", err
+		}
+		if updatedTotal > total {
+			total = updatedTotal
+		}
+		if len(nextPage) == 0 {
+			break
+		}
+		messages = append(messages, nextPage...)
+	}
+
+	var content strings.Builder
+	separator := strings.Repeat("-", 72)
+	fmt.Fprintf(&content, "[%d] %s\n", conversation.DisplayID, conversation.Subject)
+	fmt.Fprintf(&content, "Started by %s · %s · %d messages\n",
+		conversation.StartedBy.Username, conversation.CreatedAt.Format("2006-01-02 15:04"), total)
+	fmt.Fprintf(&content, "%s\n", separator)
+	for _, message := range messages {
+		fmt.Fprintf(&content, "%s · %s\n", message.Author.Username, message.PostedAt.Format("2006-01-02 15:04"))
+		fmt.Fprintf(&content, "%s\n", message.Body)
+		fmt.Fprintf(&content, "%s\n", separator)
+	}
+	return strings.TrimRight(content.String(), "\n"), nil
+}
+
 // Resolve interprets paths by traversing directory-provided lookups. Relative
 // paths are anchored at the supplied path node; absolute paths start at root.
 
@@ -753,6 +908,7 @@ func isNotFound(err error) bool {
 	for _, notFound := range []error{
 		errNoEnt, service.ErrBoardNotFound, service.ErrThreadNotFound,
 		service.ErrRoomNotFound, service.ErrItemNotFound, service.ErrUserNotFound,
+		service.ErrConversationNotFound,
 	} {
 		if errors.Is(err, notFound) {
 			return true

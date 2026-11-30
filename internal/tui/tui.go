@@ -22,15 +22,19 @@ const (
 	composeNewTitle
 	composeNewBody
 	composeReplyBody
+	composeDMSubject
+	composeDMBody
+	composeDMReplyBody
 )
 
 type sessionModel struct {
-	session ssh.Session
-	ctx     context.Context
-	users   service.UserSession
-	boards  service.BoardSession
-	world   service.WorldAccess
-	user    service.User
+	session       ssh.Session
+	ctx           context.Context
+	users         service.UserSession
+	boards        service.BoardSession
+	world         service.WorldAccess
+	conversations service.ConversationAccess
+	user          service.User
 
 	location       *pathNode
 	filesystemRoot *pathNode
@@ -41,10 +45,13 @@ type sessionModel struct {
 	historyIndex   int
 	historyDraft   string
 
-	compose       composeState
-	draftTitle    string
-	draftLines    []string
-	draftThreadID int
+	compose          composeState
+	draftTitle       string
+	draftLines       []string
+	draftThreadID    int
+	draftDMRecipient string
+
+	draftConversationID int
 
 	worldRoomID     int
 	worldEvents     <-chan service.WorldMessage
@@ -56,7 +63,7 @@ type sessionModel struct {
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, worldService *service.WorldService) (*tea.Program, error) {
+func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
 	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
@@ -75,9 +82,13 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	if worldService != nil {
 		worldAccess = worldService.NewSession(user.ID)
 	}
+	var conversationAccess service.ConversationAccess
+	if conversationService != nil {
+		conversationAccess = conversationService.NewSession(user.ID)
+	}
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	m := &sessionModel{
-		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, user: user,
+		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, conversations: conversationAccess, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
@@ -93,9 +104,9 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
-func Handler(userService service.UserService, boardService service.BoardService, worldService *service.WorldService) bubbletea.ProgramHandler {
+func Handler(userService service.UserService, boardService service.BoardService, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, userService, boardService, worldService)
+		program, err := NewProgram(sess, userService, boardService, worldService, conversationService)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil
@@ -273,7 +284,9 @@ func (m *sessionModel) currentPrompt() string {
 	switch m.compose {
 	case composeNewTitle:
 		return "Topic title: "
-	case composeNewBody, composeReplyBody:
+	case composeDMSubject:
+		return "Subject: "
+	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
 		return "| "
 	default:
 		return m.prompt()
@@ -647,7 +660,15 @@ func (m *sessionModel) handleComposition(line string) {
 		m.draftTitle = strings.TrimSpace(line)
 		m.compose = composeNewBody
 		m.addOutput("Topic body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	case composeNewBody, composeReplyBody:
+	case composeDMSubject:
+		if strings.TrimSpace(line) == "" {
+			m.addOutput("A subject is required.")
+			return
+		}
+		m.draftTitle = strings.TrimSpace(line)
+		m.compose = composeDMBody
+		m.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
+	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
 		if line == "." {
 			m.finishComposition()
 			return
@@ -664,6 +685,8 @@ func (m *sessionModel) handleComposition(line string) {
 func (m *sessionModel) finishComposition() {
 	body := strings.Join(m.draftLines, "\n")
 	switch m.compose {
+	case composeDMBody, composeDMReplyBody:
+		m.finishDMComposition(body)
 	case composeNewBody:
 		board, ok := m.currentBoard()
 		if !ok {
@@ -701,7 +724,7 @@ func (m *sessionModel) finishComposition() {
 
 func (m *sessionModel) resetComposition() {
 	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
-	m.draftThreadID = 0
+	m.draftThreadID, m.draftDMRecipient, m.draftConversationID = 0, "", 0
 	m.input.Prompt = m.currentPrompt()
 }
 
