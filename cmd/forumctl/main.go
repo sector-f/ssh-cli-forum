@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -27,17 +28,32 @@ func main() {
 	}
 	defer logger.Sync()
 
-	if err := newRootCommand().Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+	code := execute(os.Args[1:], os.Stdout, os.Stderr)
+	logger.Sync()
+	os.Exit(code)
+}
+
+// execute runs forumctl with args and returns the process exit code. A failing
+// command's error is printed exactly once, here: the root command is silenced so
+// that cobra does not print it as well.
+func execute(args []string, stdout, stderr io.Writer) int {
+	root := newRootCommand()
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	root.SetArgs(args)
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(stderr, "Error:", err)
+		return 1
 	}
+	return 0
 }
 
 func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
-		Use:          "forumctl",
-		Short:        "Manage the SSH community forum database",
-		SilenceUsage: true,
+		Use:           "forumctl",
+		Short:         "Manage the SSH community forum database",
+		SilenceUsage:  true,
+		SilenceErrors: true, // execute prints the error, once
 	}
 	root.PersistentFlags().StringVar(&dbPath, "db", "./forum.db", "Path to the SQLite database")
 
