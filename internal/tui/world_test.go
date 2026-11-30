@@ -63,8 +63,8 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.name)
 	}
-	if strings.Join(names, " ") != "boards users chat" {
-		t.Fatalf("root lists %v, want boards users chat", names)
+	if strings.Join(names, " ") != "boards users chat self" {
+		t.Fatalf("root lists %v, want boards users chat self", names)
 	}
 }
 

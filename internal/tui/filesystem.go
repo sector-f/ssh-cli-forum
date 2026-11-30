@@ -297,15 +297,18 @@ func childEntries(fs virtualFilesystem, object filesystemObject) ([]filesystemEn
 	}
 }
 
-type rootDirectory struct{}
+type rootDirectory struct {
+	currentUsername string
+}
 
 func (rootDirectory) Commands() []command { return nil }
 
-func (rootDirectory) Children() []filesystemEntry {
+func (r rootDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
 		{name: "chat", object: roomObject{id: service.WorldCommonsID}},
+		{name: "self", object: userObject{username: r.currentUsername}},
 	}
 }
 
@@ -669,7 +672,7 @@ func (m *sessionModel) currentTopic() (topicObject, bool) {
 
 func (m *sessionModel) filesystem() virtualFilesystem {
 	if m.filesystemRoot == nil {
-		m.filesystemRoot = &pathNode{object: rootDirectory{}}
+		m.filesystemRoot = &pathNode{object: rootDirectory{currentUsername: m.user.Username}}
 	}
 	return virtualFilesystem{model: m, root: m.filesystemRoot}
 }
@@ -678,7 +681,13 @@ func (fs virtualFilesystem) Root() *pathNode {
 	if fs.root != nil {
 		return fs.root
 	}
-	return &pathNode{object: rootDirectory{}}
+
+	var username string
+	if fs.model != nil {
+		username = fs.model.user.Username
+	}
+
+	return &pathNode{object: rootDirectory{currentUsername: username}}
 }
 
 func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, error) {

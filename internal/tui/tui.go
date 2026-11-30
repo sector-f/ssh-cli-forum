@@ -75,7 +75,7 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	if worldService != nil {
 		worldAccess = worldService.NewSession(user.ID)
 	}
-	filesystemRoot := &pathNode{object: rootDirectory{}}
+	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	m := &sessionModel{
 		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
