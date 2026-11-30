@@ -6,3 +6,5 @@ cmd/forumctl/forumctl
 cmd/server/server
 
 id_*
+
+report.md
