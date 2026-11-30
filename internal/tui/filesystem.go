@@ -393,7 +393,7 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		content.WriteString("  (none)\n")
 	} else {
 		for _, item := range items {
-			fmt.Fprintf(&content, "  %s\n", item.Name)
+			fmt.Fprintf(&content, "  %s\n", itemLine(item))
 		}
 	}
 	content.WriteString("Doors:\n")
@@ -417,6 +417,18 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		fmt.Fprintf(&content, "\nScripts: %s", service.ScriptPolicyLabel(room.ScriptPolicy))
 	}
 	return strings.TrimRight(content.String(), "\n"), nil
+}
+
+// itemLine is how look lists an item: its name, and for a scripted item the
+// verbs it answers to ("Guestbook — sign, read") or just "(scripted)".
+func itemLine(item service.WorldItem) string {
+	if !item.ScriptEnabled {
+		return item.Name
+	}
+	if len(item.Verbs) == 0 {
+		return item.Name + " (scripted)"
+	}
+	return item.Name + " — " + strings.Join(item.Verbs, ", ")
 }
 
 type itemsDirectory struct {

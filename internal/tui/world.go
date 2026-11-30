@@ -94,7 +94,7 @@ func roomCommands() []command {
 			Description: "Invoke a verb on an item, e.g. `use guestbook sign hello`.",
 			Arguments: []commandArgument{
 				argument("item", "Item to use.").completedBy(completeCurrentRoomDirectory("items")),
-				argument("verb", "Verb to invoke."),
+				argument("verb", "Verb to invoke. You can also type the verb first, 'sign guestbook hello', when the room has such an item; real commands always win, so a verb named like one (say, look) is only reachable through use."),
 				optionalVariadicArgument("args", "Arguments for the verb."),
 			},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.useItem(args) }),
@@ -756,6 +756,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput(item.Description)
 	m.addOutput("Placed by " + item.Creator + ".")
 	if item.ScriptEnabled {
+		hasVerbs := item.VerbsKnown && len(item.Verbs) > 0
 		if item.VerbsKnown {
 			if len(item.Verbs) == 0 {
 				m.addOutput("Verbs: none")
@@ -772,7 +773,10 @@ func (m *sessionModel) examineWorldItem(args []string) {
 			by += ", last edited " + item.ScriptUpdatedAt.UTC().Format("2006-01-02")
 		}
 		m.addOutput(by + ". Read it with 'script show " + item.Slug + "'.")
-		m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'. If it gets noisy, 'ignore " + item.Slug + "' silences it for you.")
+		if hasVerbs {
+			m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'.")
+		}
+		m.addOutput("If it gets noisy, 'ignore " + item.Slug + "' silences it for you.")
 	}
 }
 
@@ -816,4 +820,30 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	m.worldEvents = subscription.Events
 	m.worldCancel = subscription.Cancel
 	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
+}
+
+// tryVerbFirst handles a command that is not a command: "<verb> <item> [args...]"
+// where the room has an item whose stored verbs include the verb means
+// "use <item> <verb> [args...]". It costs one lookup, only on the unknown-command
+// path, only in a room and only with at least two words; real commands always win
+// because they are resolved first. It reports whether it ran the verb.
+func (m *sessionModel) tryVerbFirst(args []string) bool {
+	if len(args) < 2 || m.world == nil {
+		return false
+	}
+	room, ok := m.currentWorldRoom()
+	if !ok {
+		return false
+	}
+	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[1])
+	if err != nil || !item.ScriptEnabled || !item.VerbsKnown {
+		return false
+	}
+	for _, verb := range item.Verbs {
+		if verb == args[0] {
+			m.useItem(append([]string{args[1], args[0]}, args[2:]...))
+			return true
+		}
+	}
+	return false
 }

@@ -201,7 +201,7 @@ Leave the `[item]` out to act on the room's own script instead of an item's. `he
 
 | `notices` | Show new notices about your scripts (for example that one was switched off, and why). Unread notices are also shown when you log in, and at once if you are connected when it happens. |
 | `verbs <item>` | List the custom verbs an item supports. |
-| `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
+| `use <item> <verb> [args...]` | Invoke one of an item's verbs. You can also type the verb first: `sign guestbook hello` does the same when the room has an item `guestbook` with a `sign` verb. Real commands always win, so a verb named like one (`say`, `look`) is only reachable through `use`. `look` lists scripted items with their verbs (`Guestbook — sign, read`). |
 | `ignore <item>` | Stop seeing what an item's script says (its `say`, `emote` and `tell` lines). Only you are affected, in every session you have open, and it is remembered. |
 | `unignore <item>` | Hear the item's script again. Says so ("You were not ignoring <item>.") if you were not ignoring it. |
 | `ignored` | List the items you are ignoring in the current room. |

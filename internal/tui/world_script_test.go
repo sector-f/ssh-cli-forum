@@ -45,6 +45,8 @@ type scriptWorld struct {
 	reads  []string // the script reads that were made, in order, as "ItemScript slug" etc.
 	logErr error
 
+	itemLookups []string // slugs asked of GetItemBySlug
+	said        []string
 	policyCalls []string
 	policyErr   error
 	adminCalls  []string
@@ -166,6 +168,22 @@ func (w *scriptWorld) ScriptBans(context.Context) ([]service.ScriptBan, error) {
 func (w *scriptWorld) SetScriptPolicy(_ context.Context, roomID int, policy string) error {
 	w.policyCalls = append(w.policyCalls, fmt.Sprintf("%d:%s", roomID, policy))
 	return w.policyErr
+}
+
+// GetItemBySlug finds one of the fake room's items, counting the lookups.
+func (w *scriptWorld) GetItemBySlug(_ context.Context, _ int, slug string) (service.WorldItem, error) {
+	w.itemLookups = append(w.itemLookups, slug)
+	for _, item := range w.items {
+		if item.Slug == slug {
+			return item, nil
+		}
+	}
+	return service.WorldItem{}, service.ErrItemNotFound
+}
+
+func (w *scriptWorld) Say(_ context.Context, _ int, body string) error {
+	w.said = append(w.said, body)
+	return nil
 }
 
 func newScriptModel(world *scriptWorld) *sessionModel {
@@ -1152,5 +1170,182 @@ func TestScriptShowMentionsThePolicyThatKeepsAScriptQuiet(t *testing.T) {
 	m.execute("script show parrot")
 	if strings.Contains(m.outputText(), "policy") {
 		t.Fatalf("an open room's script shows a policy line: %q", m.outputText())
+	}
+}
+
+// verbItems is a room with a guestbook that answers to sign, read and say, a parrot
+// with no verbs, a plain rock, a disabled clock and a legacy item whose verbs are unknown.
+func verbItems() []service.WorldItem {
+	return []service.WorldItem{
+		{ID: 1, Slug: "guestbook", Name: "Guestbook", ScriptEnabled: true, VerbsKnown: true, Verbs: []string{"read", "say", "sign"}},
+		{ID: 2, Slug: "parrot", Name: "Parrot", ScriptEnabled: true, VerbsKnown: true},
+		{ID: 3, Slug: "rock", Name: "Rock"},
+		{ID: 4, Slug: "clock", Name: "Clock", VerbsKnown: true, Verbs: []string{"wind"}}, // disabled
+		{ID: 5, Slug: "legacy", Name: "Legacy", ScriptEnabled: true},                     // verbs not recorded
+	}
+}
+
+func TestVerbFirstRunsTheVerbOnTheItem(t *testing.T) {
+	w := &scriptWorld{items: verbItems()}
+	m := newScriptModel(w)
+	m.execute("sign guestbook hello there")
+	if w.usedSlug != "guestbook" || w.usedVerb != "sign" || !reflect.DeepEqual(w.usedArgs, []string{"hello", "there"}) {
+		t.Fatalf("UseItem(%q, %q, %q)", w.usedSlug, w.usedVerb, w.usedArgs)
+	}
+	if len(m.output) != 0 { // execute does not echo the prompt (Update does)
+		t.Fatalf("verb-first printed %q, want nothing (output arrives as world events)", m.output)
+	}
+
+	// With no arguments, with quoted arguments, and with the item named loosely.
+	w = &scriptWorld{items: verbItems()}
+	m = newScriptModel(w)
+	m.execute("read guestbook")
+	if w.usedVerb != "read" || len(w.usedArgs) != 0 {
+		t.Fatalf("read guestbook -> %q %q", w.usedVerb, w.usedArgs)
+	}
+	m.execute(`sign guestbook "a quoted note" two`)
+	if !reflect.DeepEqual(w.usedArgs, []string{"a quoted note", "two"}) {
+		t.Fatalf("quoted arguments = %q", w.usedArgs)
+	}
+
+	// An error from use is shown exactly as for `use`.
+	w = &scriptWorld{items: verbItems(), useErr: service.ErrScriptBusy}
+	m = newScriptModel(w)
+	m.execute("sign guestbook hi")
+	if got, want := m.outputText(), "Error: "+service.ErrScriptBusy.Error(); got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+// Real commands win: a verb named like one is reachable only through use.
+func TestVerbFirstNeverShadowsARealCommand(t *testing.T) {
+	w := &scriptWorld{items: verbItems()}
+	m := newScriptModel(w)
+	m.execute("say guestbook hi") // the guestbook has a "say" verb
+	if w.usedVerb != "" {
+		t.Fatalf("the verb shadowed the say command: UseItem(%q, %q)", w.usedSlug, w.usedVerb)
+	}
+	if !reflect.DeepEqual(w.said, []string{"guestbook hi"}) {
+		t.Fatalf("say was not run as the real command: %q", w.said)
+	}
+	if len(w.itemLookups) != 0 {
+		t.Fatalf("a real command cost %d item lookups", len(w.itemLookups))
+	}
+	// Through use it is reachable.
+	m.execute("use guestbook say hello")
+	if w.usedSlug != "guestbook" || w.usedVerb != "say" {
+		t.Fatalf("use guestbook say -> %q %q", w.usedSlug, w.usedVerb)
+	}
+	// A real command given the wrong arguments is still that command's problem.
+	w = &scriptWorld{items: verbItems()}
+	m = newScriptModel(w)
+	m.execute("look guestbook")
+	if !strings.Contains(m.outputText(), "too many arguments") || w.usedVerb != "" {
+		t.Fatalf("look guestbook printed %q (verb %q)", m.outputText(), w.usedVerb)
+	}
+}
+
+func TestVerbFirstFallsBackToUnknownCommand(t *testing.T) {
+	cases := []struct{ line, why string }{
+		{"dance guestbook", "the item has no such verb"},
+		{"sign nothing", "no such item"},
+		{"sign rock", "the item is not scripted"},
+		{"wind clock", "its script is disabled"},
+		{"sign parrot", "the item has no verbs"},
+		{"sign legacy", "its verbs are not known"},
+		{"sign", "a single word"},
+	}
+	for _, tc := range cases {
+		w := &scriptWorld{items: verbItems()}
+		m := newScriptModel(w)
+		m.execute(tc.line)
+		verb := strings.Fields(tc.line)[0]
+		if got, want := m.outputText(), "Unknown command: "+verb+". Type 'help' for commands."; got != want {
+			t.Errorf("%q (%s) printed %q, want %q", tc.line, tc.why, got, want)
+		}
+		if w.usedVerb != "" {
+			t.Errorf("%q (%s) ran a verb", tc.line, tc.why)
+		}
+	}
+
+	// A single mistyped word costs no lookup at all.
+	w := &scriptWorld{items: verbItems()}
+	m := newScriptModel(w)
+	m.execute("sing")
+	if len(w.itemLookups) != 0 {
+		t.Fatalf("a one-word typo made %d lookups: %v", len(w.itemLookups), w.itemLookups)
+	}
+	// Exactly one with two words.
+	m.execute("sign guestbook")
+	if len(w.itemLookups) != 1 {
+		t.Fatalf("verb-first made %d lookups, want 1", len(w.itemLookups))
+	}
+
+	// Outside a room there are no items to look in.
+	w = &scriptWorld{items: verbItems()}
+	atRoot := &sessionModel{ctx: context.Background(), world: w, user: service.User{Role: service.RoleMember}, location: rootNode(), input: textinput.New()}
+	atRoot.execute("sign guestbook hi")
+	if got := atRoot.outputText(); !strings.HasPrefix(got, "Unknown command: sign") || len(w.itemLookups) != 0 || w.usedVerb != "" {
+		t.Fatalf("outside a room: %q, %d lookups", got, len(w.itemLookups))
+	}
+}
+
+func TestHelpUseExplainsVerbFirstAndPrecedence(t *testing.T) {
+	m := newScriptModel(&scriptWorld{})
+	m.help([]string{"use"})
+	out := m.outputText()
+	for _, want := range []string{"Usage: use <item> <verb> [args...]", "type the verb first", "real commands always win", "only reachable through use"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help use lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestLookListsScriptedItemsWithTheirVerbs(t *testing.T) {
+	m := newScriptModel(&scriptWorld{
+		room:  service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop", Owner: "alice"},
+		items: verbItems(),
+	})
+	m.execute("look")
+	out := m.outputText()
+	for _, want := range []string{
+		"  Guestbook — read, say, sign\n", "  Parrot (scripted)\n", "  Rock\n", "  Clock\n", "  Legacy (scripted)\n",
+	} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("look lacks the line %q:\n%s", strings.TrimRight(want, "\n"), out)
+		}
+	}
+	if strings.Contains(out, "Rock (") || strings.Contains(out, "Clock (") || strings.Contains(out, "Clock —") {
+		t.Errorf("an unscripted or disabled item is shown as scripted:\n%s", out)
+	}
+}
+
+func TestExamineHintsDependOnTheItemHavingVerbs(t *testing.T) {
+	examine := func(item service.WorldItem) string {
+		item.Name, item.Slug, item.Description, item.Creator = "Thing", "thing", "A thing.", "alice"
+		m := newScriptModel(&scriptWorld{examineItem: item})
+		m.execute("examine thing")
+		return m.outputText()
+	}
+	withVerbs := examine(service.WorldItem{ScriptEnabled: true, VerbsKnown: true, Verbs: []string{"sign"}})
+	for _, want := range []string{"It seems to respond to commands; try 'verbs thing'.", "'ignore thing'"} {
+		if !strings.Contains(withVerbs, want) {
+			t.Errorf("an item with verbs: examine lacks %q:\n%s", want, withVerbs)
+		}
+	}
+	noVerbs := examine(service.WorldItem{ScriptEnabled: true, VerbsKnown: true})
+	if strings.Contains(noVerbs, "respond to commands") || strings.Contains(noVerbs, "try 'verbs") {
+		t.Errorf("an item with no verbs gets the verbs hint:\n%s", noVerbs)
+	}
+	if !strings.Contains(noVerbs, "'ignore thing'") || !strings.Contains(noVerbs, "Verbs: none") {
+		t.Errorf("an item with no verbs lost its ignore hint or Verbs line:\n%s", noVerbs)
+	}
+	legacy := examine(service.WorldItem{ScriptEnabled: true})
+	if strings.Contains(legacy, "respond to commands") {
+		t.Errorf("an item whose verbs are unknown gets the verbs hint:\n%s", legacy)
+	}
+	plain := examine(service.WorldItem{})
+	if strings.Contains(plain, "ignore") || strings.Contains(plain, "verbs") {
+		t.Errorf("a plain item's examine has hints:\n%s", plain)
 	}
 }

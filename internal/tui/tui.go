@@ -320,6 +320,9 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 
 	cmd, ok := m.lookupContextCommand(args[0])
 	if !ok {
+		if m.tryVerbFirst(args) {
+			return false, nil
+		}
 		m.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
 		return false, nil
 	}
