@@ -206,6 +206,8 @@ Leave the `[item]` out to act on the room's own script instead of an item's. `he
 | `unignore <item>` | Hear the item's script again. Says so ("You were not ignoring <item>.") if you were not ignoring it. |
 | `ignored` | List the items you are ignoring in the current room. |
 
+`help scripting` prints a compact reference (the commands, handlers, API, limits and three small worked examples) inside the SSH session; the numbers in it come from the same defaults the server uses.
+
 Script API: globals `self` (`name`, `room`, `self:get(key)`, `self:set(key, value)` for JSON-able values), `room` (`room.say(text)`, `room.emote(text)`, `room.tell(member, text)`, `room.occupants()`), and `log(text)`. Define handlers `on_enter`, `on_leave`, `on_say`, `on_examine`, `on_tick` (each receives an event table with `kind`, `actor`, `text`, `now`; `on_examine` runs when a member who is in the room uses `examine` on the item), set `tick = <seconds>` (minimum 10), and declare verbs as `verbs = { sign = function(ev) ... end }` (`ev.args` holds the arguments). Verbs must be declared at the top level of the script: the list is recorded when the script is saved, and that stored list is what `verbs` advertises and what `use` accepts.
 
 Scripts are sandboxed: there is no `os`, `io`, `require`, `load` or `print`, and no Lua pattern matching. `string.find(s, text)` is a literal search, `string.replace(s, old, new)` replaces every literal occurrence, and `string.match`, `string.gmatch` and `string.gsub` do not exist (patterns can be made to run for minutes in a way the time limit cannot interrupt). Strings built by `string.rep`, `string.replace` or `table.concat` are limited to 64 KB. `string.format` accepts at most 32 conversions, widths and precisions up to 99, no `*` or `[n]`, a format string of at most 64 KB, and only string (at most 64 KB each), number, boolean and nil arguments, so pass tables through `tostring()` first.
@@ -298,3 +300,5 @@ Run the test suite and static analysis from the repository directory:
 go test ./...
 go vet ./...
 ```
+
+Tests are layered, and each behaviour is tested in the lowest layer that can show it: the Lua engine (`internal/script`), the script runtime and sessions on deterministic fakes with a fake clock (`internal/service`), SQL and persistence rules on a real database but without the runtime (`internal/storage/sqlite`), a small real-stack suite (`internal/e2e`), and the terminal (`internal/tui`). No test sleeps, and two guards in `internal/testhygiene` enforce that and the layering. See section 10 of [`internal/script/README.md`](internal/script/README.md).

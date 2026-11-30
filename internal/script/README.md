@@ -403,10 +403,42 @@ characters, so one message cannot become two lines or carry terminal escapes
 ### Persistence of source
 
 Scripts live in the `script` and `script_enabled` columns of `world_items` and
-`world_rooms` (migration `00004_world_scripts.sql`); memory in
-`world_object_state`; per-member ignores in `world_item_ignores`
-(`00005_world_item_ignores.sql`). The author log is **in memory only** (50 lines
-per object, 500 bytes each) and resets on restart.
+`world_rooms` (migration `00004`); memory in `world_object_state`; per-member
+ignores in `world_item_ignores` (`00005`). Later migrations add, in order:
+
+| Migration | Adds |
+| --- | --- |
+| `00006_world_script_provenance` | `script_author_id` (0 = unknown), `script_updated_at`, `script_disabled_reason` on items and rooms: who last saved a script, when, and why it is off (`disabled by <user>`, `disabled automatically: ...`, `disabled by an administrator: ...`, `scripting suspended by an administrator: ...`). Enabling records author and time and clears the reason; disabling keeps the author and time. |
+| `00007_world_script_verbs` | `world_items.script_verbs`: NULL = not known yet, `'[]'` = none, else a JSON array. Written at save; backfilled (source-conditionally) when the runtime loads a legacy script. |
+| `00008_world_script_notices` | `world_script_notices` (per member, `read_at` NULL = unread, newest 50 kept, cascades with the member). |
+| `00009_world_settings` | `world_settings(key, value)`: `scripting_enabled` (`1`/`0`, absent = on) and `script_epoch` (integer, absent = 0). |
+| `00010_world_script_bans` | `world_script_bans` (deny list; cascades with the member). |
+| `00011_world_room_script_policy` | `world_rooms.script_policy` (`open`/`owner`/`off`, CHECK constrained). |
+
+The author log is **in memory only** (50 lines per object, 500 bytes each) and
+resets on restart; what a restart does not lose is the disabled reason, the notice
+and everything above.
+
+### Notices, bans and the settings table
+
+- **Notices.** When `trip` switches a script off (and the source-conditional
+  disable actually changed a row) the runtime stores a notice for the script's last
+  editor, else the item's creator, else the room's owner, and `hub.NotifyUser`
+  shows it at once, one `* [notice] ...` line per connected session, marking it
+  read. Otherwise it waits: `tui.NewProgram` adds unread notices to the welcome
+  text and the `notices` command prints them; each is shown once. Administrator
+  actions create notices the same way (a ban sends one, listing the scripts).
+- **Bans.** A deny list: new members script at once. `ScriptAdmin.Ban` inserts the
+  ban, switches off every enabled script the member last edited, notifies them and
+  bumps the epoch; `setScript` refuses `enabled = true` from a banned member with
+  `ErrScriptingSuspended` (switching off is allowed). `Unban` leaves their scripts
+  off.
+- **Settings.** `scripting_enabled` and `script_epoch` are read by the runtime's
+  poll (see "The control record" above). Anything that changes script state out
+  of process bumps the epoch; `service.ScriptAdmin`, built over the narrow
+  `ScriptAdminStore`, is the one implementation used by `forumctl world scripts
+  ...` and by the in-app `script-admin` commands (whose `WorldSession` methods
+  re-check the admin capability and call `rt.Refresh()`).
 
 ### Authoring flow
 
@@ -494,7 +526,7 @@ unless noted.
 | Per-handler output cap | 5 calls (`MaxEmits`) | `Script.emitText` | Extra calls ignored; one log line. |
 | Per-item output token bucket (ambient) | burst 5, one token per 5 s (`OutputBurst`, `OutputInterval`) | `objectEmitter.allow`, state in `rt.limits` (survives reload and idle) | Line dropped, never queued; log line on first drop and again only after recovery. `say`, `emote` and `tell` each take a token; invalid lines take none. Used for output during `tick`, `enter`, `leave` and `say` events. |
 | Per-item reply token bucket | burst 5, one token per 1 s (`ReplyBurst`, `ReplyInterval`) | `objectEmitter.allow` (same state, second bucket) | Same rules, its own log line ("reply output throttled"). Used for any `say`, `emote` or `tell` emitted while a `verb` or `examine` event is handled. Independent of the ambient bucket in both directions; the per-handler cap and the owner CPU budget still apply. |
-| Per-owner CPU budget | earns 50 ms/s, holds 500 ms, starts full (`OwnerCPUPerSecond`, `OwnerCPUBurst`) | `WorldScriptRuntime.dispatch` / `charge`, buckets in `rt.owners` | Events for that owner's objects are dropped (not queued) while the budget is at or below zero; `use` returns `ErrScriptBusy`; not a breaker failure. Load time is charged too. |
+| Per-owner CPU budget | earns 50 ms/s, holds 500 ms, starts full (`OwnerCPUPerSecond`, `OwnerCPUBurst`) | `WorldScriptRuntime.dispatch` / `charge`, buckets in `rt.owners` | Events for that owner's objects are dropped (not queued) while the budget is at or below zero; the invoker of a verb is told "* <item> is busy right now; try again in a moment."; not a breaker failure. Load time is charged too. |
 | Circuit breaker: timeouts | 5 in a row (`MaxConsecutiveTimeouts`) | `dispatch` / `trip` | Script closed, removed, `script_enabled` cleared in the database (only if the stored source is still the failing one). A success resets the count. |
 | Circuit breaker: memory | first violation | `dispatch` / `trip` | Same, immediately. |
 | Scripted items per room | 10 enabled (`MaxScriptedItemsPerRoom`) | `WorldSession.checkScriptCaps` (save time) | Save refused with `ErrTooManyScripts`. Room scripts are not counted. |
@@ -615,9 +647,9 @@ bounded; these are the known gaps.
    must not be fed back.
 3. Decide how a refused event behaves under the owner budget (it is dropped by
    `dispatch`) and whether a caller needs a result.
-4. Tests in `script_test.go` (engine), deterministic runtime tests on the kit in
-   `internal/service` (see section 10), and an integration test in
-   `internal/storage/sqlite/world_script_test.go`; docs in the top-level README
+4. Tests in `script_test.go` (engine) and deterministic runtime tests on the kit
+   in `internal/service` (see section 10); only add to `internal/e2e` if the
+   behaviour needs real Lua and real SQLite together. Docs in the top-level README
    and this file.
 
 ### Add or expose a builtin
@@ -658,15 +690,24 @@ searchable comment with a reason, on the same line or the line above:
 `time.Sleep(d) // sleep-ok: <reason>`. There are none. The tools below exist so
 you never need one.
 
+There are four layers, and a test belongs in the lowest one that can show the
+behaviour:
+
 | Where | What it covers |
 | --- | --- |
 | `internal/script/script_test.go` | Engine: sandbox contents, bounded builtins, timeouts, allocation budget, retained state, memory/JSON, verbs, ticks. Helpers: `memStore`, `recorder` (captures `says`, `emotes`, `tells`, `logs`), `mustNew`, `newWith` (custom options), `newUnclosed` + `dispatchWithin` (fail fast if a builtin wedges), `runTick`. |
 | `internal/clock/clock_test.go` | `clock.Fake`: tick order, `Advance` vs `Elapse`, stopped tickers, concurrency. |
-| `internal/service/token_bucket_test.go` | The bucket with explicit times (a fixed `epoch` plus offsets). |
-| `internal/service/world_script_kit_test.go` and the `world_script_{cpu,breaker,throttle,ticks,lifecycle}_test.go` files | **Runtime logic**, with no Lua, SQLite, clock or goroutine: owner budget, circuit breaker, output throttle, tick scheduling, activation/idle/reload, `Examine`, `UseItem`, `ItemVerbs`, `CheckSource`. See "The service test kit" below. |
-| `internal/service/world_script_budget_test.go`, `world_script_prune_test.go`, `world_hub_ignore_test.go` | White-box tests on a bare runtime struct or hub: owner buckets and sweep, dropped events not counting against the breaker, prune not allocating, the ignore filter. |
-| `internal/storage/sqlite/world_script_test.go`, `world_ignore_test.go` | **End to end** through the real stack (SQLite store, hub, runtime, Lua): what only the real stack can show (real engine timeouts and memory violations and their database persistence, the engine's per-handler emit cap, permissions and validation, whisper forgery, the guestbook and parrot examples, ignores). Helpers below. |
-| `internal/tui/world_script_test.go` | Terminal commands against a fake `WorldAccess` (`scriptWorld`). |
+| `internal/service/*_test.go` (the **service kit**) | **All runtime and session logic**, with no Lua, SQLite or sleeping: `world_script_kit_test.go` is the kit; the `world_script_{cpu,breaker,throttle,ticks,lifecycle,reply,verbs,control,notice,policy}_test.go` files cover the owner budget, circuit breaker, throttles, ticks, activation, verbs, the control record, notices and policy; `world_script_session_test.go` covers who may read, change and administer scripts (strangers, creators, owners, administrators, bans, targets, caps, ignores) on a `WorldSession`; `world_script_responsive_test.go` and `world_script_runtime_test.go` cover the "nothing waits on the loop" invariant and `Sync` on a started runtime. Also `token_bucket_test.go`, and the white-box `world_script_budget_test.go`, `world_script_prune_test.go`, `world_hub_ignore_test.go`. See "The service test kit". |
+| `internal/storage/sqlite/*_test.go` | **The store only**: SQL and persistence rules of `*Store` methods, seeded through the store's own exported methods (`world_store_{scripts,admin,ignores}_test.go` and `world_store_helpers_test.go`): provenance columns, the source-conditional disable and verb backfill, `script_verbs` NULL vs `[]`, control record and epoch, bans, notices (insert, prune, cascade), the policy CHECK, enabled-script counts, ignore rows and cascades, migrations. They never build a `WorldService`. |
+| `internal/e2e/*_test.go` | **The small real-stack suite** (about a dozen tests): real Lua, real SQLite, hub and runtime behind real `WorldSession`s, using only exported APIs: what no fake can show (a hostile item name cannot forge a chat line, a real timeout or memory violation trips the breaker and the database remembers, a second service on the same file after a "restart", a change through a second database handle reaching the running service, policy and ban through real sessions). Keep it small. |
+| `internal/tui/*_test.go` | Terminal commands against a fake `WorldAccess` (`scriptWorld`): commands, completion, help (including that every example in `help scripting` compiles and behaves and every command it names exists). |
+
+Two guards in `internal/testhygiene` keep the layout honest, both ordinary tests
+that parse every `_test.go` with `go/ast`: the **sleep guard** above, and the
+**layering guard**, which fails if a test in `internal/storage/sqlite` references
+`NewWorldService` or `NewWorldServiceWithConfig` (the exception list, with
+`world_test.go` and `world_authorization_test.go`, is pre-existing debt to rehome;
+the guard also fails if a listed file stops needing the exemption).
 
 ### Waiting for the runtime: `WorldService.Sync`
 
@@ -679,12 +720,12 @@ in subscribers' buffered `Events` channels (delivery is synchronous). It does no
 cover ticks (those come from the clock, below) or events dropped because the
 inbox was full. Production code never calls it.
 
-In `internal/storage/sqlite`, `w.sync()` wraps it and `drain(sub)` returns,
-without blocking, whatever is queued on a subscription. The idiom replaces every
-"sleep and hope" and every timed collection window:
+In `internal/e2e`, `w.sync()` wraps it and `drain(sub)` returns, without
+blocking, whatever is queued on a subscription. The idiom replaces every "sleep
+and hope" and every timed collection window:
 
 ```go
-w.say("anyone?")
+w.say(w.alice, "anyone?")
 w.sync()                                    // the runtime has handled the say
 if got := scriptLines(drain(alice), "bot"); len(got) != 0 { t.Fatalf(...) }
 if n := w.counter(item, "calls"); n != 1 { t.Fatalf(...) }   // exact, not ">= 1"
@@ -692,10 +733,12 @@ if n := w.counter(item, "calls"); n != 1 { t.Fatalf(...) }   // exact, not ">= 1
 
 "Nothing happens" is now a real assertion: after the barrier there is nothing
 left that could still be about to happen. `mustFind(t, msgs, what, match)` is the
-positive counterpart. Test helpers: `newScriptWorld` / `newScriptWorldWith(t,
-tweak)` (a room owned by alice with members alice, bob and carol), `w.item(name,
-src)` (as bob) and `w.itemAs(session, ...)`, `w.join(session)`, `w.say`,
-`w.scriptLog`, `w.counter`, `w.requireDisabled`, `scriptLines`.
+positive counterpart. Harness (`internal/e2e/harness_test.go`): `newWorld(t,
+tweak...)` (a room owned by alice with members alice, bob, carol and the
+administrator dave, seeded through `Store.CreateInvite`/`CreateUser`), `w.item(name,
+src)` (as bob), `w.itemAs(session, ...)`, `w.join(session)`, `w.say(session, text)`,
+`w.scriptLog`, `w.counter`, `w.startService()` (a second service on the same
+database, as after a restart), `scriptLines`.
 
 ### Time: `internal/clock`
 
@@ -712,7 +755,7 @@ confused:
   blocking, unbuffered send, so when it returns the run loop has received every
   tick and a following `Sync` is ordered after them. `Now` is constant during the
   step (see the type comment for why). Never call it from the goroutine that
-  receives the ticks. In the sqlite tests, `w.advance(d)` is `sync`, `Advance`,
+  receives the ticks. In the e2e tests, `w.advance(d)` is `sync`, `Advance`,
   `sync`: the first sync makes sure a freshly loaded script scheduled its first
   tick from the time the test sees.
 - `fake.Elapse(d)` is time passing *inside* an operation. It moves `Now`, never
@@ -721,7 +764,7 @@ confused:
   crossed are delivered by the next `Advance`.
 
 ```go
-w := newScriptWorld(t)                      // a fake clock; w.clock is the *clock.Fake
+w := newWorld(t)                            // a fake clock; w.clock is the *clock.Fake
 w.item("counter", `tick = 1  function on_tick() self:set("n", (self:get("n") or 0) + 1) end`)
 w.join(w.alice)
 w.advance(3 * time.Second)                  // three ticks, instantly
@@ -781,7 +824,7 @@ production behaviour (skip the budget check, make a plain error count as a
 timeout, make the throttle never refill) and watch the test go red before you
 trust it.
 
-**Integration tests** that remain in `internal/storage/sqlite` use the fake
+**End-to-end tests** in `internal/e2e` use the fake
 clock by default (`w.clock`); a test that needs real time installs its own via
 `tweak` (`c.Clock = clock.Real{}`) and then must not wait for it. Shrink limits
 through `WorldScriptConfig` (`Timeout`, `OutputBurst`, `MaxConsecutiveTimeouts`,
@@ -813,5 +856,5 @@ Run:
 ```sh
 go build ./... && go vet ./... && go test ./... && gofmt -l internal cmd   # gofmt must print nothing
 go test -race ./...
-go test -race -count=3 ./internal/storage/sqlite/ ./internal/script/ ./internal/service/ ./internal/clock/ ./internal/tui/
+go test -race -count=3 ./internal/storage/sqlite/ ./internal/script/ ./internal/service/ ./internal/clock/ ./internal/tui/ ./internal/e2e/
 ```
