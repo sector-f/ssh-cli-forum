@@ -30,8 +30,13 @@ type scriptWorld struct {
 	usedVerb    string
 	usedArgs    []string
 	useErr      error
-	setCalls    []scriptSave
-	roomSaves   []scriptSave
+
+	ignoredSlugs   []string // calls to IgnoreItem, in order
+	unignoredSlugs []string
+	ignoredItems   []service.WorldItem
+	ignoreErr      error
+	setCalls       []scriptSave
+	roomSaves      []scriptSave
 }
 
 type scriptSave struct {
@@ -57,6 +62,17 @@ func (w *scriptWorld) ItemVerbs(context.Context, int, string) ([]string, error) 
 func (w *scriptWorld) UseItem(_ context.Context, _ int, slug, verb string, args []string) error {
 	w.usedSlug, w.usedVerb, w.usedArgs = slug, verb, args
 	return w.useErr
+}
+func (w *scriptWorld) IgnoreItem(_ context.Context, _ int, slug string) error {
+	w.ignoredSlugs = append(w.ignoredSlugs, slug)
+	return w.ignoreErr
+}
+func (w *scriptWorld) UnignoreItem(_ context.Context, _ int, slug string) error {
+	w.unignoredSlugs = append(w.unignoredSlugs, slug)
+	return w.ignoreErr
+}
+func (w *scriptWorld) IgnoredItems(context.Context, int) ([]service.WorldItem, error) {
+	return w.ignoredItems, w.ignoreErr
 }
 func (w *scriptWorld) ItemScript(context.Context, int, string) (string, bool, error) {
 	return w.source, w.enabled, nil
@@ -220,14 +236,22 @@ func TestScriptCommandsAreRoomScopedAndComplete(t *testing.T) {
 	})
 	names := commandNamesForContext(m)
 	for _, name := range []string{"verbs", "use", "program", "program-room", "unprogram", "show-script", "script-log",
-		"edit-script", "edit-room-script", "enable-script", "enable-room-script"} {
+		"edit-script", "edit-room-script", "enable-script", "enable-room-script", "ignore", "unignore", "ignored"} {
 		if !contains(names, name) {
 			t.Errorf("room commands are missing %q", name)
 		}
 	}
 	atRoot := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	if contains(commandNamesForContext(atRoot), "program") {
-		t.Error("program is available outside a room")
+	for _, name := range []string{"program", "ignore", "unignore", "ignored"} {
+		if contains(commandNamesForContext(atRoot), name) {
+			t.Errorf("%s is available outside a room", name)
+		}
+	}
+	for _, name := range []string{"ignore", "unignore"} {
+		cmd, ok := m.lookupContextCommand(name)
+		if !ok || len(cmd.Arguments) != 1 || cmd.Arguments[0].Completer == nil {
+			t.Errorf("%s's item argument has no completion provider: %+v", name, cmd.Arguments)
+		}
 	}
 
 	cmd, ok := m.lookupContextCommand("program")
@@ -240,6 +264,54 @@ func TestScriptCommandsAreRoomScopedAndComplete(t *testing.T) {
 	}
 }
 
+func TestIgnoreAndUnignoreCallTheService(t *testing.T) {
+	w := &scriptWorld{}
+	m := newScriptModel(w)
+	m.execute("ignore parrot")
+	if !reflect.DeepEqual(w.ignoredSlugs, []string{"parrot"}) {
+		t.Fatalf("IgnoreItem calls = %v", w.ignoredSlugs)
+	}
+	if want := "Ignoring parrot. Use 'unignore parrot' to hear it again."; m.outputText() != want {
+		t.Fatalf("ignore output = %q, want %q", m.outputText(), want)
+	}
+	m = newScriptModel(w)
+	m.execute("unignore parrot")
+	if !reflect.DeepEqual(w.unignoredSlugs, []string{"parrot"}) {
+		t.Fatalf("UnignoreItem calls = %v", w.unignoredSlugs)
+	}
+	if !strings.Contains(m.outputText(), "No longer ignoring parrot.") {
+		t.Fatalf("unignore output = %q", m.output)
+	}
+}
+
+func TestIgnoreCommandsSurfaceErrors(t *testing.T) {
+	for _, line := range []string{"ignore parrot", "unignore parrot", "ignored"} {
+		m := newScriptModel(&scriptWorld{ignoreErr: service.ErrItemNotFound})
+		m.execute(line)
+		if got, want := m.outputText(), "Error: "+service.ErrItemNotFound.Error(); got != want {
+			t.Errorf("%q printed %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestIgnoredCommandListsItems(t *testing.T) {
+	m := newScriptModel(&scriptWorld{})
+	m.execute("ignored")
+	if got, want := m.outputText(), "You are not ignoring anything in this room."; got != want {
+		t.Fatalf("empty list printed %q, want %q", got, want)
+	}
+	m = newScriptModel(&scriptWorld{ignoredItems: []service.WorldItem{
+		{Slug: "parrot", Name: "Parrot"}, {Slug: "old-clock", Name: "Old Clock"},
+	}})
+	m.execute("ignored")
+	out := m.outputText()
+	for _, want := range []string{"parrot (Parrot)", "old-clock (Old Clock)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("ignored output missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestExamineCommandUsesExamineItem(t *testing.T) {
 	w := &scriptWorld{examineItem: service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "bob", ScriptEnabled: true}}
 	m := newScriptModel(w)
@@ -248,7 +320,7 @@ func TestExamineCommandUsesExamineItem(t *testing.T) {
 		t.Fatalf("ExamineItem calls = %v", w.examined)
 	}
 	out := m.outputText()
-	for _, want := range []string{"Guestbook", "A big book.", "Placed by bob."} {
+	for _, want := range []string{"Guestbook", "A big book.", "Placed by bob.", "'ignore guestbook'"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("examine output missing %q:\n%s", want, out)
 		}

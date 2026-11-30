@@ -197,6 +197,9 @@ End the script with a single `.` on its own line (`..` types a literal `.`), or 
 | `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (authors only; cleared on restart). |
 | `verbs <item>` | List the custom verbs an item supports. |
 | `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
+| `ignore <item>` | Stop seeing what an item's script says (its `say`, `emote` and `tell` lines). Only you are affected, in every session you have open, and it is remembered. |
+| `unignore <item>` | Hear the item's script again. |
+| `ignored` | List the items you are ignoring in the current room. |
 
 Script API: globals `self` (`name`, `room`, `self:get(key)`, `self:set(key, value)` for JSON-able values), `room` (`room.say(text)`, `room.emote(text)`, `room.tell(member, text)`, `room.occupants()`), and `log(text)`. Define handlers `on_enter`, `on_leave`, `on_say`, `on_examine`, `on_tick` (each receives an event table with `kind`, `actor`, `text`, `now`; `on_examine` runs when a member who is in the room uses `examine` on the item), set `tick = <seconds>` (minimum 10), and declare verbs as `verbs = { sign = function(ev) ... end }` (`ev.args` holds the arguments).
 
@@ -205,6 +208,8 @@ Scripts are sandboxed: there is no `os`, `io`, `require`, `load` or `print`, and
 Limits: 100ms per handler, 64 MB allocated per handler, about 4 MB of data kept in a script's variables, at most 5 lines of output per event, and 64 memory keys. Each item's output is also throttled: it may say one line per 5 seconds, with a burst of 5 lines available at the start; extra lines are dropped, never delayed or queued, and the count belongs to the item, so reloading its script or emptying the room does not reset it (`room.say`, `room.emote` and `room.tell` each use one). A script that has several things to say should send one line, not one line per entry.
 
 Run time is shared fairly between members. Each member earns a fixed amount of script run time (50 ms per second, saved up to 500 ms) and all the scripts they own use it together: an item's script is paid for by the member who created the item, and a room's script by the room's owner. Loading a script and running its handlers both count, and the time is measured on the clock, including time spent waiting on the database. When a member's time runs out, their scripts skip events (nothing is queued or replayed) until it builds up again, `script-log` says so, and `use` on one of their items answers "that item is busy right now; try again in a moment". Other members' scripts are not affected, and a script that stays within its owner's budget is never throttled. Events skipped this way do not count towards the automatic disabling described above. Ordinary errors (including bad input from other members) are only written to `script-log`. A script whose handlers time out five times in a row, or that exceeds a memory limit, is disabled automatically: the reason appears in `script-log`, it stays off after a restart, and the author turns it back on by saving it again or with `enable-script`. A room can hold at most 10 enabled scripted items, and one member can be the creator of at most 20 across all rooms; saving a script beyond either limit is refused.
+
+Any member can `ignore` any item to silence its script for themselves; a room's own script cannot be ignored. Ignoring never changes what anyone else sees, and chat, arrivals and departures from members are never hidden by it.
 
 Script output is labelled with the object's name (`[parrot]: ...`; emotes and whispers begin with `* `) and scripts never hear other scripts.
 

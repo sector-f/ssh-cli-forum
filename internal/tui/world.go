@@ -100,6 +100,23 @@ func roomCommands() []command {
 			Handler: commandCall(func(m *sessionModel, args []string) { m.useItem(args) }),
 		},
 		{
+			Name: "ignore", Group: "World",
+			Description: "Stop seeing what an item's script says (only you are affected).",
+			Arguments:   []commandArgument{argument("item", "Item to ignore.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.ignoreItem(args[0], true) }),
+		},
+		{
+			Name: "unignore", Group: "World",
+			Description: "Hear an ignored item's script again.",
+			Arguments:   []commandArgument{argument("item", "Item to stop ignoring.").completedBy(completeCurrentRoomDirectory("items"))},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.ignoreItem(args[0], false) }),
+		},
+		{
+			Name: "ignored", Group: "World",
+			Description: "List the items you are ignoring in this room.",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listIgnoredItems() }),
+		},
+		{
 			Name: "program", Group: "World",
 			Description: "Write or replace an item's Lua script (item creator or room owner).",
 			Arguments:   []commandArgument{argument("item", "Item to program.").completedBy(completeCurrentRoomDirectory("items"))},
@@ -181,6 +198,48 @@ func (t scriptTarget) label() string {
 		return "the room"
 	}
 	return t.slug
+}
+
+// ignoreItem hides (or, with ignore false, restores) an item's script output for
+// this member. The service applies it to all of the member's sessions.
+func (m *sessionModel) ignoreItem(slug string, ignore bool) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	if !ignore {
+		if err := m.world.UnignoreItem(m.ctx, room.id, slug); err != nil {
+			m.fail(err)
+			return
+		}
+		m.addOutput("No longer ignoring " + slug + ".")
+		return
+	}
+	if err := m.world.IgnoreItem(m.ctx, room.id, slug); err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput("Ignoring " + slug + ". Use 'unignore " + slug + "' to hear it again.")
+}
+
+func (m *sessionModel) listIgnoredItems() {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	items, err := m.world.IgnoredItems(m.ctx, room.id)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	if len(items) == 0 {
+		m.addOutput("You are not ignoring anything in this room.")
+		return
+	}
+	m.addOutput("Ignoring:")
+	for _, item := range items {
+		m.addOutput("  " + item.Slug + " (" + item.Name + ")")
+	}
 }
 
 func (m *sessionModel) listItemVerbs(args []string) {
@@ -568,7 +627,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput(item.Description)
 	m.addOutput("Placed by " + item.Creator + ".")
 	if item.ScriptEnabled {
-		m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'.")
+		m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'. If it gets noisy, 'ignore " + item.Slug + "' silences it for you.")
 	}
 }
 
