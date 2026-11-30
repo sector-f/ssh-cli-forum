@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"strconv"
@@ -8,6 +9,13 @@ import (
 	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
+)
+
+// The virtual filesystem reports path problems with these, in the style of Unix
+// ENOENT and ENOTDIR, so callers can test them with errors.Is.
+var (
+	errNoEnt  = errors.New("no such file or directory") // ENOENT
+	errNotDir = errors.New("not a directory")           // ENOTDIR
 )
 
 // filesystemObject is anything exposed in the virtual filesystem — a directory,
@@ -32,7 +40,7 @@ type filesystemObject interface {
 type directory interface {
 	filesystemObject
 	// Lookup resolves one child by its exact name and returns the object exposed
-	// under it, or an error (such as "no such entry") when there is none. It runs
+	// under it, or an error (such as errNoEnt) when there is none. It runs
 	// once per path component while navigating, so it should fetch just the named
 	// child rather than enumerating every child.
 	Lookup(virtualFilesystem, string) (filesystemObject, error)
@@ -150,7 +158,7 @@ func (u userObject) Commands() []command { return nil }
 
 func (u userObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
 	if name != "room" {
-		return nil, fmt.Errorf("no such entry: %s", name)
+		return nil, errNoEnt
 	}
 	room, err := u.room(fs)
 	if err != nil {
@@ -270,9 +278,9 @@ func lookupChild(fs virtualFilesystem, object filesystemObject, name string) (fi
 				return child.object, nil
 			}
 		}
-		return nil, fmt.Errorf("no such entry: %s", name)
+		return nil, errNoEnt
 	default:
-		return nil, fmt.Errorf("not a directory")
+		return nil, errNotDir
 	}
 }
 
@@ -285,7 +293,7 @@ func childEntries(fs virtualFilesystem, object filesystemObject) ([]filesystemEn
 	case staticDirectory:
 		return dir.Children(), nil
 	default:
-		return nil, fmt.Errorf("not a directory")
+		return nil, errNotDir
 	}
 }
 
@@ -695,9 +703,12 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 			}
 		default:
 			if !isDirectory(current.object) {
-				return nil, fmt.Errorf("%s is not a directory", current.Path())
+				return nil, fmt.Errorf("%s: %w", current.Path(), errNotDir)
 			}
 			object, err := lookupChild(fs, current.object, component)
+			if isNotFound(err) {
+				return nil, fmt.Errorf("%s: %w", path.Join(current.Path(), component), errNoEnt)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -712,7 +723,7 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 
 func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
 	if !isDirectory(parent.object) {
-		return nil, fmt.Errorf("%s is not a directory", parent.Path())
+		return nil, fmt.Errorf("%s: %w", parent.Path(), errNotDir)
 	}
 	entries, err := childEntries(fs, parent.object)
 	if err != nil {
@@ -725,6 +736,20 @@ func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
 		})
 	}
 	return children, nil
+}
+
+// isNotFound reports whether a Lookup failed because the thing does not exist, as
+// opposed to a real failure such as a database error.
+func isNotFound(err error) bool {
+	for _, notFound := range []error{
+		errNoEnt, service.ErrBoardNotFound, service.ErrThreadNotFound,
+		service.ErrRoomNotFound, service.ErrItemNotFound, service.ErrUserNotFound,
+	} {
+		if errors.Is(err, notFound) {
+			return true
+		}
+	}
+	return false
 }
 
 // isDirectory reports whether object can be navigated into, i.e. it implements
