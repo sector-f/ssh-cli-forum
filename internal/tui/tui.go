@@ -25,12 +25,13 @@ const (
 )
 
 type sessionModel struct {
-	session ssh.Session
-	ctx     context.Context
-	users   service.UserSession
-	boards  service.BoardSession
-	world   service.WorldAccess
-	user    service.User
+	session       ssh.Session
+	ctx           context.Context
+	users         service.UserSession
+	boards        service.BoardSession
+	world         service.WorldAccess
+	conversations service.ConversationAccess
+	user          service.User
 
 	location       *pathNode
 	filesystemRoot *pathNode
@@ -56,7 +57,7 @@ type sessionModel struct {
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, worldService *service.WorldService) (*tea.Program, error) {
+func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
 	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
@@ -75,9 +76,13 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	if worldService != nil {
 		worldAccess = worldService.NewSession(user.ID)
 	}
+	var conversationAccess service.ConversationAccess
+	if conversationService != nil {
+		conversationAccess = conversationService.NewSession(user.ID)
+	}
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	m := &sessionModel{
-		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, user: user,
+		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, conversations: conversationAccess, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
@@ -93,9 +98,9 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
-func Handler(userService service.UserService, boardService service.BoardService, worldService *service.WorldService) bubbletea.ProgramHandler {
+func Handler(userService service.UserService, boardService service.BoardService, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, userService, boardService, worldService)
+		program, err := NewProgram(sess, userService, boardService, worldService, conversationService)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil
