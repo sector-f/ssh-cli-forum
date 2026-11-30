@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strconv"
@@ -195,6 +196,19 @@ type testWorldAccess struct {
 	service.WorldAccess
 	room     service.WorldRoom
 	userRoom service.WorldRoom
+	// itemErr, when set, is what GetItemBySlug fails with instead of "not found".
+	itemErr error
+}
+
+// GetItemBySlug knows one item, "lamp".
+func (w *testWorldAccess) GetItemBySlug(_ context.Context, roomID int, slug string) (service.WorldItem, error) {
+	if w.itemErr != nil {
+		return service.WorldItem{}, w.itemErr
+	}
+	if slug == "lamp" {
+		return service.WorldItem{RoomID: roomID, Slug: "lamp", Name: "Lamp"}, nil
+	}
+	return service.WorldItem{}, service.ErrItemNotFound
 }
 
 func (w *testWorldAccess) Room(context.Context, int) (service.WorldRoom, error) {
@@ -510,5 +524,68 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 		if strings.Contains(content, private) {
 			t.Errorf("profile display unexpectedly contains private field %q:\\n%s", private, content)
 		}
+	}
+}
+
+func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
+	dbDown := errors.New("db down")
+	newFS := func(itemErr error) virtualFilesystem {
+		model := &sessionModel{
+			ctx:    context.Background(),
+			boards: &testBoardService{},
+			users:  &testUserSession{profiles: []service.UserProfile{{Username: "alice"}}},
+			world:  &testWorldAccess{itemErr: itemErr},
+		}
+		return virtualFilesystem{model: model, root: rootNode()}
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		itemErr error
+		want    error
+		message string // exact text; empty means "not checked"
+	}{
+		{name: "missing static child", path: "/nope", want: errNoEnt, message: "/nope: no such file or directory"},
+		{name: "missing board", path: "/boards/missing", want: errNoEnt, message: "/boards/missing: no such file or directory"},
+		{name: "missing user", path: "/users/missing", want: errNoEnt},
+		{name: "missing child of a member", path: "/users/alice/nope", want: errNoEnt},
+		{name: "missing item", path: "/chat/items/missing", want: errNoEnt},
+		{name: "through a leaf", path: "/chat/items/lamp/x", want: errNotDir, message: "/chat/items/lamp: not a directory"},
+		{name: "other lookup error", path: "/chat/items/lamp", itemErr: dbDown, want: dbDown},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fs := newFS(test.itemErr)
+			_, err := fs.Resolve(fs.root, test.path)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("Resolve(%q) error = %v, want %v", test.path, err, test.want)
+			}
+			if test.message != "" && err.Error() != test.message {
+				t.Fatalf("Resolve(%q) message = %q, want %q", test.path, err.Error(), test.message)
+			}
+			if test.want == dbDown && errors.Is(err, errNoEnt) {
+				t.Fatalf("a real lookup failure was reported as ENOENT: %v", err)
+			}
+		})
+	}
+
+	t.Run("children of a leaf", func(t *testing.T) {
+		fs := newFS(nil)
+		leaf, err := fs.Resolve(fs.root, "/chat/items/lamp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fs.Children(leaf); !errors.Is(err, errNotDir) {
+			t.Fatalf("Children(leaf) error = %v, want %v", err, errNotDir)
+		}
+	})
+}
+
+func TestCdToMissingPathReportsENOENT(t *testing.T) {
+	m := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	m.execute("cd /nope")
+	if got := strings.Join(m.output, "\n"); !strings.Contains(got, "/nope: no such file or directory") {
+		t.Fatalf("cd /nope output = %q, want an ENOENT message", got)
 	}
 }
