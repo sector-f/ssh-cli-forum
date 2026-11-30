@@ -50,6 +50,7 @@ type WorldRoom struct {
 	CreatedAt   time.Time
 }
 
+// Title is the heading shown for the room: the commons' name, or the owner's name.
 func (r WorldRoom) Title() string {
 	if r.ID == WorldCommonsID {
 		return "The Commons"
@@ -145,7 +146,9 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 	if err != nil {
 		return err
 	}
-	if err := requireCanDescribeRoom(user, room); err != nil {
+	// The commons has no owner (OwnerID 0, real user ids start at 1), so only
+	// administrators may describe it.
+	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
 		return err
 	}
 	description = strings.TrimSpace(description)
@@ -401,12 +404,6 @@ func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.occupantsLocked(roomID)
-}
-
-func (h *WorldHub) HasUser(roomID, userID int) bool {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.userPresentLocked(roomID, userID)
 }
 
 func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {

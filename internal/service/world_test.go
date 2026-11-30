@@ -61,11 +61,8 @@ func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	}
 
 	alice.Cancel()
-	if hub.HasUser(7, 1) {
-		t.Fatal("alice remained present after leaving")
-	}
-	if got := len(hub.Occupants(7)); got != 1 {
-		t.Fatalf("occupant count after alice leaves = %d, want 1", got)
+	if got := hub.Occupants(7); len(got) != 1 || got[0].Username != "bob" {
+		t.Fatalf("occupants after alice leaves = %+v, want only bob", got)
 	}
 }
 
@@ -82,7 +79,7 @@ func TestWorldHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 		t.Fatal("room membership should be tracked by session, not just user")
 	}
 	first.Cancel()
-	if !hub.HasUser(7, 1) {
+	if got := hub.Occupants(7); len(got) != 1 || got[0].UserID != 1 {
 		t.Fatal("user should remain present while another session is joined")
 	}
 }

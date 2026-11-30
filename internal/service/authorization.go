@@ -114,9 +114,3 @@ func requireCanRemoveItem(user User, room WorldRoom, item WorldItem) error {
 	}
 	return requireRoomOwnerOrAdmin(user, room)
 }
-
-// requireCanDescribeRoom allows the room's owner or an administrator. The commons
-// has no owner (OwnerID 0, user ids start at 1), so only administrators.
-func requireCanDescribeRoom(user User, room WorldRoom) error {
-	return requireRoomOwnerOrAdmin(user, room)
-}

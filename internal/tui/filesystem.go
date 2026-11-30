@@ -727,37 +727,6 @@ func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
 	return children, nil
 }
 
-// Paths returns path completions for all currently enumerable locations.
-
-func (fs virtualFilesystem) Paths() []string {
-	root := fs.Root()
-	paths := []string{root.Path()}
-	var walk func(*pathNode)
-	walk = func(parent *pathNode) {
-		children, err := fs.Children(parent)
-		if err != nil {
-			return
-		}
-		for _, child := range children {
-			childPath := child.Path()
-			if isDirectory(child.object) {
-				// Root collections are useful without a trailing slash;
-				// nested directories use one to distinguish them from leaves.
-				if parent.Path() == "/" {
-					paths = append(paths, childPath)
-				} else {
-					paths = append(paths, childPath+"/")
-				}
-				walk(child)
-				continue
-			}
-			paths = append(paths, childPath)
-		}
-	}
-	walk(root)
-	return paths
-}
-
 // isDirectory reports whether object can be navigated into, i.e. it implements
 // either directory or staticDirectory.
 func isDirectory(object filesystemObject) bool {
