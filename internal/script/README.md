@@ -1,0 +1,590 @@
+# internal/script: the Lua engine
+
+This package runs one world object's Lua behaviour inside a sandbox. It is the
+innermost layer of the forum's scripting feature: it knows nothing about rooms,
+the hub, SQLite or the terminal UI. Everything it needs from the outside is
+injected through two small interfaces. The code that connects it to the rest of
+the program lives in `internal/service` (see [How it plugs in](#6-how-it-plugs-into-the-rest-of-the-program)).
+
+Read this if you are new to the repo and need to understand the Lua part, or if
+you are about to change it. Names in `code font` are real identifiers; the
+section on limits lists defaults as they are in the code today.
+
+## 1. Purpose and non-goals
+
+A **script** is optional behaviour a member attaches to a world **item** or
+**room**: a parrot that repeats things, a guestbook, a vending machine. It
+reacts to people entering, leaving, speaking and examining, to a timer, and to
+custom verbs (`use guestbook sign hello`). Each object has its own small
+persistent memory.
+
+`internal/script` provides exactly this:
+
+- compile a source string in a fresh, locked-down Lua state (`New`);
+- run one handler at a time for an `Event` under time, allocation and
+  retained-memory limits (`Dispatch`);
+- expose the object's declared `tick` interval and verb names (`TickSeconds`,
+  `Verbs`);
+- convert between Lua values and JSON for the persistent memory.
+
+It deliberately does **not**:
+
+- know who is in a room, deliver messages, or rate-limit output across events
+  (the `Emitter` it is given does that);
+- talk to a database (the `Store` it is given does that);
+- decide when a script runs, which scripts exist, who owns them, or what happens
+  when one misbehaves repeatedly (that is `service.WorldScriptRuntime`);
+- run more than one handler at a time per `Script`, or schedule anything.
+
+Keeping the engine pure is what makes it testable in isolation and keeps the
+sandbox argument local to one package.
+
+## 2. Package map
+
+| File | Contents |
+| --- | --- |
+| `script.go` | The whole engine: `Script`, `Options`, `Store`, `Emitter`, `Event`, `New`, `Dispatch`, `Verbs`, `TickSeconds`, `Close`; the sandbox (`newSandbox`, allowlists, `restrict`, `wrapBounded`, the `bound*` checks, `strFindLiteral`, `strReplaceLiteral`); the `self`/`room`/`log` API (`installAPI`); the allocation watchdog (`watchAllocations`); `protectedCall`; the retained-state audit (`stateSize`, `checkState`); the error sentinels. |
+| `convert.go` | The Lua <-> JSON bridge used by `self:get`/`self:set`: `luaToJSON` / `appendJSON` / `appendTableJSON` and `jsonToLua` / `toLua`. |
+| `script_test.go` | Engine tests (sandbox, bounded builtins, budgets, memory, verbs, ticks). |
+
+Key types and functions:
+
+| Name | What it is |
+| --- | --- |
+| `Script` | One compiled sandboxed object script: a gopher-lua `LState`, its `Options`, a `Store`, an `Emitter`, a private `math/rand` generator and a mutex. |
+| `Options` | `Name` (`self.name`), `Room` (`self.room`), `Timeout` (100 ms), `MaxEmits` (5 per handler), `MaxAllocBytes` (64 MB), `MaxStateBytes` (4 MB). Zero values take those defaults. |
+| `Store` | `Get(key) (value, ok, err)` / `Set(key, value) error`. Values are opaque JSON strings; the engine does the conversion. Implemented by the runtime's `objectStore`. |
+| `Emitter` | `Say`, `Emote`, `Tell(actor, text)`, `Occupants`, `Log`. How a script affects the world. Implementations own rate limiting and routing; the engine only caps calls per handler. Implemented by the runtime's `objectEmitter`. |
+| `Event` | `Kind` (`enter`, `leave`, `say`, `examine`, `tick`, `verb`), `Actor`, `Text`, `Verb`, `Args`, `Now` (unix seconds). |
+| `New(src, opts, store, emit)` | Builds the sandbox, installs the API, loads the chunk and **runs its top level once** under the handler budget, then audits retained state. Syntax errors and top-level runtime errors come back here so authors see them before saving. |
+| `(*Script).Dispatch(ev)` | Runs `on_<kind>` (or `verbs[ev.Verb]` for kind `verb`) if it is a Lua function; a missing handler is a no-op returning nil. Errors, timeouts and panics are returned, never propagated. |
+| `(*Script).Verbs()` | Sorted names in the global `verbs` table whose values are functions. This is the same lookup `Dispatch` uses, so listing and dispatch cannot drift apart. |
+| `(*Script).TickSeconds()` | The global `tick` as an integer (>= 1, <= 2^30), else 0. The caller decides what a "second" is. |
+| `(*Script).Close()` | Releases the Lua state. Idempotent. |
+| `ErrTimeout`, `ErrMemoryBudget`, `ErrStateTooLarge` | Sentinels, always wrapped with detail; test with `errors.Is`. See [section 4](#4-why-the-sandbox-is-shaped-the-way-it-is). |
+| `MaxValueBytes` (16 KiB), `MaxKeyLength` (64) | Limits on one `self:set` value and key. |
+
+## 3. The Lua environment a script sees
+
+### Globals
+
+| Global | Meaning |
+| --- | --- |
+| `self` | `self.name`, `self.room` (strings), `self:get(key)`, `self:set(key, value)`. |
+| `room` | `room.say(text)`, `room.emote(text)`, `room.tell(actor, text)`, `room.occupants()` (a table of names). |
+| `log(text)` | Author-only debug log (text truncated to 500 bytes). |
+| `verbs` | Optional table `{ name = function(ev) ... end }`. |
+| `tick` | Optional number of seconds between `on_tick` events. The runtime enforces a floor (10 s by default). |
+
+`room.say/emote/tell` may be called with `.` or `:`; a leading table argument is
+skipped. Output is limited to `Options.MaxEmits` calls per handler run; the first
+call beyond that writes "emit limit of N per event reached; further output
+dropped" to the log and is ignored.
+
+### Handlers
+
+Define any of `on_enter`, `on_leave`, `on_say`, `on_examine`, `on_tick` as
+global functions. Each is called with one event table:
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `"enter"`, `"leave"`, `"say"`, `"examine"`, `"tick"` or `"verb"` |
+| `actor` | The member who caused it (empty for ticks). |
+| `text` | What was said (`say` only). |
+| `verb`, `args` | The verb and an array of string arguments (`verb` events; `args` is always a table). |
+| `now` | Unix seconds. |
+
+A verb handler receives the same table. A `verb` event whose name is not a
+function in `verbs` is a no-op in the engine; the service layer checks the verb
+against `Verbs()` first and reports `ErrVerbUnknown`.
+
+### Memory
+
+`self:set(key, value)` stores `value` as JSON; `self:get(key)` returns it (or
+`nil`). Keys are 1 to 64 bytes. Values may be `nil`, booleans, finite numbers,
+strings and tables nested at most 16 deep; a table is an array if its keys are
+exactly `1..n`, otherwise all keys must be strings (an empty table is stored as
+an array). Functions, userdata, `NaN`, infinity, cycles and mixed tables are
+errors. A value must be at most 16 KiB of JSON. The runtime separately limits an
+object to 64 distinct keys. Memory is the only thing that survives a reload, a
+room going idle or a server restart; Lua variables do not.
+
+### Libraries, and where they differ from stock Lua
+
+Available: the base functions `assert error getfenv getmetatable ipairs next
+pairs pcall rawequal rawget rawset select setfenv setmetatable tonumber tostring
+type unpack xpcall` (plus `_VERSION`), `string`, `table` and `math` restricted to
+allowlists (`allowedGlobals`, `allowedString`, `allowedTable`, `allowedMath` in
+`script.go`). Never opened: `os`, `io`, `debug`, `coroutine`, `channel`,
+`package`/`require`; also absent: `load`, `loadstring`, `dofile`, `print`.
+
+Deliberate differences:
+
+- `string.find(s, needle [, init [, plain]])` is a **literal** search; the `plain`
+  argument is accepted and ignored.
+- `string.replace(s, old, new)` is new: it replaces every literal occurrence
+  (`old` must not be empty).
+- `string.match`, `gmatch`, `gsub`, `gfind` and `string.dump` do **not exist**.
+- `string.rep`, `string.replace` and `table.concat` refuse results over 64 KiB.
+- `string.format` takes at most 32 conversions, widths and precisions up to 99,
+  no `*` or `[n]`, a format string of at most 64 KiB, and only string (at most
+  64 KiB each), number, boolean or nil arguments. Pass tables through
+  `tostring()` first.
+- `math.random`/`randomseed` use a per-script generator so one script cannot
+  reseed everyone's.
+
+### Example
+
+```lua
+-- A door that counts visitors and greets them once an hour.
+tick = 60
+
+function on_enter(ev)
+  local visits = (self:get("visits") or 0) + 1
+  self:set("visits", visits)
+  local last = self:get("greeted") or {}
+  if (ev.now - (last[ev.actor] or 0)) > 3600 then
+    last[ev.actor] = ev.now
+    self:set("greeted", last)
+    room.say(("Welcome, %s. You are visitor number %d."):format(ev.actor, visits))
+  end
+end
+
+verbs = {
+  count = function(ev)
+    room.tell(ev.actor, "Visits so far: " .. tostring(self:get("visits") or 0))
+  end,
+}
+```
+
+## 4. Why the sandbox is shaped the way it is
+
+### The central constraint
+
+gopher-lua stops a runaway handler by cancelling a `context.Context` that the VM
+**polls between instructions**. That works for `while true do end`, even inside
+`pcall`. It does **not** help while execution is inside a single call into a Go
+function: a builtin such as `string.rep`, `table.concat` or a pattern matcher
+runs to completion, however long that takes, and neither the timeout nor the
+allocation watchdog can interrupt it. Because one run-loop goroutine executes
+every script for every room, one such call would freeze the whole feature.
+
+Every rule below follows from that.
+
+1. **Allowlists, not blocklists.** After the libraries are opened, `restrict`
+   deletes every global, `string`, `table` and `math` key that is not in the
+   allowlists. A gopher-lua upgrade that adds a function therefore cannot widen
+   the sandbox. `TestSandboxExposesOnlyAllowlistedFunctions` compares the live
+   key sets with the expected lists, so adding or exposing anything is a
+   deliberate, reviewed change.
+2. **Pattern functions are removed.** Lua patterns can backtrack exponentially
+   inside one uninterruptible Go call. `match/gmatch/gsub/gfind` are gone and
+   `find` is literal. `TestBacktrackingPatternsCannotWedgeTheRuntime` proves a
+   pattern-looking needle returns immediately.
+3. **Bound *before* the call.** `wrapBounded` replaces `string.rep`,
+   `string.format` and `table.concat` with wrappers that run a check on the
+   arguments and raise a Lua error if the call would be too large, and only then
+   forward to the original. `string.replace` computes the result size before
+   building it. The functions that spread over many values (`unpack`,
+   `string.byte`, `string.char`, `select`) are bounded by the fixed Lua registry
+   (`RegistrySize` 8192); the call stack is capped at 128 frames.
+4. **Only plain values reach `format`.** A table would be rendered by Go inside
+   the call; a string argument sets the output size.
+
+### The three budgets
+
+| Mechanism | How | Error |
+| --- | --- | --- |
+| **Timeout** | `context.WithTimeout(Options.Timeout)` on the Lua state in `protectedCall`. Wall clock, so DB waits inside `self:get/set` count. | `ErrTimeout` ("script timed out (limit 100ms)") |
+| **Allocation watchdog** | `watchAllocations` runs a goroutine that samples the runtime metric `/gc/heap/allocs:bytes` every 2 ms and cancels the handler's context with cause `ErrMemoryBudget` once more than `MaxAllocBytes` were allocated since it started. `stop()` waits for the goroutine to exit, so none outlives the handler. | `ErrMemoryBudget` |
+| **Retained-state audit** | After `New` and after every `Dispatch`, `stateSize` walks everything reachable from the globals: table keys, values, metatables and the **upvalues of Lua closures** (scripts often hide data in captured locals). Strings count their length; tables and entries add small constants. It stops as soon as the total passes `MaxStateBytes`, so the audit itself is bounded. | `ErrStateTooLarge` |
+
+Details worth knowing:
+
+- The allocation counter is **process-wide**. Other goroutines' allocations
+  during a handler also count. With a 64 MB budget and ~100 ms handlers this is
+  noise, but it is not exact attribution.
+- A script can `pcall` away the abort error, so `protectedCall` checks
+  `context.Cause` even when the call returned normally.
+- A handler that both fails and leaves too much state returns both errors
+  (`fmt.Errorf("%w; %w", ...)`), so `errors.Is` finds either.
+- Timeout and memory errors are reported with a human-readable suffix; the Lua
+  error object of an ordinary failure is returned as a plain error (for example
+  `script:3: attempt to index a nil value`).
+
+### What each sentinel means to the caller
+
+| Error | Meaning | Runtime reaction |
+| --- | --- | --- |
+| `ErrTimeout` | The handler ran past its wall-clock budget. Holds the run loop for the full budget. | Counts toward the consecutive-timeout breaker. |
+| `ErrMemoryBudget` | The handler allocated more than its budget. | Disables the script at once. |
+| `ErrStateTooLarge` | The script keeps too much data in its variables between handlers. | Disables the script at once. |
+| any other error | The script's own bug, or bad input (chat text and verb arguments come from other members). | Logged; neither trips nor resets the breaker. |
+| `"script is closed"` | `Dispatch` after `Close` (not a sentinel). | Cannot happen in the runtime: closed scripts are removed from dispatch. |
+
+## 5. Execution model and concurrency
+
+- A `Script` has a mutex; `Dispatch`, `Verbs`, `TickSeconds` and `Close` take it.
+  It makes accidental overlap safe, but the **design** is single-goroutine: the
+  runtime's one run loop drives every `Script`, so there is no real contention
+  and Lua code never runs concurrently with Lua code anywhere in the process.
+- The `Emitter` and `Store` are called **from inside** a handler, on the run-loop
+  goroutine. They must not call back into the same `Script`.
+- `Close` takes the mutex, so it waits for a handler that is running and then
+  frees the state. After `Close`, `Dispatch` returns an error. `Close` is
+  idempotent.
+- A handler's Lua error, timeout or budget violation comes back as the return
+  value of `Dispatch`. A Go **panic** in a handler path is recovered and returned
+  as `script panic: ...`. The `Script` is not discarded by the engine after an
+  error or timeout; the caller decides whether to keep it (the runtime keeps it,
+  except for the breaker cases in section 7).
+- `New` also runs under the handler budget, so a top-level infinite loop is
+  rejected at save time rather than at first event.
+- The emit counter (`emits`, `capped`) is reset at the start of every protected
+  call.
+
+## 6. How it plugs into the rest of the program
+
+```
+ SSH session (internal/tui)             internal/service                       internal/storage/sqlite
+ ---------------------------   -----------------------------------------   -----------------------------
+ program / say / use /         WorldSession  -- WorldAccess interface        world_items.script(_enabled)
+ examine / ignore ...   --->   WorldHub (publish/subscribe, ignore sets)     world_rooms.script(_enabled)
+                               WorldScriptRuntime (ONE run-loop goroutine)   world_object_state
+                                  |  owns every *script.Script               world_item_ignores
+                                  v
+                               internal/script  (this package)
+```
+
+### The runtime
+
+`service.WorldScriptRuntime` (`internal/service/world_script.go`) owns every Lua
+state. A single goroutine, `run`, executes hub events, due ticks and verb
+requests, all funnelled through the `inbox` channel (1024 entries). Its state
+(`rooms`, `limits`, `owners`) is touched only by that goroutine.
+`NewWorldServiceWithConfig` creates it (`NewWorldScriptRuntime` registers it as
+the hub's `WorldObserver`) and `WorldService.Close` stops it.
+
+Tunables live in `WorldScriptConfig`; zero fields take the defaults in
+`withDefaults`. Tests shrink the durations.
+
+### Why scripts only run while a room has occupants
+
+`WorldHub` (`internal/service/world.go`) calls the observer's `RoomActivated`
+when a room gets its first subscriber and `RoomIdled` when it loses the last, and
+`Observe` for every published event. The runtime builds a room's scripts on
+activation and closes them on idle, so an empty room costs nothing and nothing
+runs unattended. Lifecycle notices are queued losslessly (the sender waits for
+space); ordinary events and `Examine` are dropped if the inbox is full.
+
+```
+ first member joins                              last member leaves
+ -------------------                             --------------------
+ WorldSession.JoinRoom                           subscription.Cancel
+   hub.Join -> room had no subscribers             hub: room has no subscribers
+   observer.RoomActivated(room)  (enqueue)         observer.RoomIdled(room)  (enqueue)
+        |                                               |
+        v  run loop                                     v  run loop
+   activate(room)                                  still no Occupants?  then
+     loadRoom: GetWorldRoomByID,                     deactivate(room)
+       ListWorldItems                                  Script.Close() for each object
+     for each enabled script:                          delete rt.rooms[room]
+       loadObject -> script.New(...)               (memory stays in world_object_state;
+       charge load time to the owner                output throttle, owner budgets and
+       schedule first tick                          logs stay in memory)
+```
+
+`loadRoom` creates one `scriptObject` per enabled script (the room's own script,
+then each item). `loadObject` wires in an `objectStore`, an `objectEmitter`, the
+object's output throttle from `rt.limits`, and records the **owner** (an item's
+`CreatorID`, a room's `OwnerID`). A script that fails to load is logged to its
+author log and skipped.
+
+### Store and Emitter implementations
+
+- `objectStore` implements `Store` on `world_object_state(owner_kind, owner_id,
+  key, value, updated_at)`. `Set` enforces `MaxStateKeys` (64) for new keys.
+  `readOnlyStore` / `nopStore` / `discardEmitter` back the throwaway scripts used
+  to list verbs of an idle room and to check source.
+- `objectEmitter` implements `Emitter`. Every output call validates the text with
+  `sanitizeWorldLine` (trimmed, non-empty, at most 1000 characters, no control
+  characters), then takes a token from the object's bucket, then publishes. A
+  rejected line costs no token.
+
+### How output re-enters the hub
+
+Script output goes through the same `WorldHub.Publish` (or `Tell`) as human
+chat, as a `WorldMessage` with `fromScript: true` and `SourceItemID` set for item
+scripts. The runtime's `Observe` ignores `fromScript` messages, so scripts never
+hear scripts and cannot loop. Lines are shaped so a script can never impersonate
+a member:
+
+| Call | Line the room sees | Why it is unforgeable |
+| --- | --- | --- |
+| `room.say(t)` | `[name]: t` (`Username` is `"[name]"`) | `[` and `]` cannot occur in a username. |
+| `room.emote(t)` | `* name t` | Emotes begin with a fixed `* ` marker. Human chat is always rendered `user: body`, never as an emote. |
+| `room.tell(who, t)` | `* name whispers to you: t`, delivered only to `who` | Same marker. |
+
+The object's name is chosen by a member and may contain `:`, so it is never the
+first thing on a line. `sanitizeWorldLine` removes newlines and control
+characters, so one message cannot become two lines or carry terminal escapes
+(the TUI also strips control characters again before display).
+
+### Persistence of source
+
+Scripts live in the `script` and `script_enabled` columns of `world_items` and
+`world_rooms` (migration `00004_world_scripts.sql`); memory in
+`world_object_state`; per-member ignores in `world_item_ignores`
+(`00005_world_item_ignores.sql`). The author log is **in memory only** (50 lines
+per object, 500 bytes each) and resets on restart.
+
+### Authoring flow
+
+```
+ program <item>  (TUI compose mode, draft kept on error)
+   -> WorldSession.SetItemScript / SetRoomScript          internal/service/world_script_session.go
+        setScript:  scriptTarget (creator or room owner/admin only)
+                    length <= WorldScriptMaxLength (16 KiB)
+                    if enabling: checkScriptCaps (per room / per creator)
+                    runtime.CheckSource  (compile + run top level in a throwaway sandbox,
+                                          on the run loop; errors -> *ScriptError)
+                    store.SetWorld*Script
+                    runtime.Reload(roomID)  (rebuilds the room's scripts if it is active)
+```
+
+`enable-script` re-saves the stored source through the same path. A script that
+the breaker disabled is re-enabled the same way.
+
+### Verbs, `use`, `verbs`, examine
+
+The global `verbs` table is the **single source** for both dispatch and listing:
+`Script.Verbs()` reads it, and `Dispatch` looks the handler up in it.
+
+- `verbs <item>` -> `WorldSession.ItemVerbs` -> `runtime.ItemVerbs`: uses the live
+  script if the room is active, otherwise compiles a read-only throwaway copy.
+- `use <item> <verb> args` -> `WorldSession.UseItem` (the member must be in the
+  room; verb and arguments are validated: 40-character verb, at most 16 arguments
+  of 500 characters, no control characters) -> `runtime.UseItem`, which checks the
+  verb is in `Verbs()` (`ErrVerbUnknown`), dispatches a `verb` event and maps
+  failures: `ErrScriptBusy` when the owner is out of CPU budget, `ErrScriptFailed`
+  for any other error, `ErrItemNotScripted` if the item has no live script.
+- `examine` -> `WorldSession.ExamineItem` -> `runtime.Examine` queues an
+  `examine` event when the item has an enabled script and the examiner is in the
+  room. It is fire-and-forget; the output arrives as ordinary room events.
+
+### Sequence: a human speaks and a script replies
+
+```
+ member's TUI      WorldSession      WorldHub                 run loop (WorldScriptRuntime)         Script (Lua)
+      |  say hi         |                |                              |                                |
+      |---------------->| sanitize       |                              |                                |
+      |                 |--Publish------>| deliver to every subscriber  |                                |
+      |                 |                |--Observe(msg)--> enqueue(f) --> inbox                         |
+      |                 |                |   (not fromScript)           |                                |
+      |                 |                |                              | handleEvent -> dispatch(obj)   |
+      |                 |                |                              |  owner budget positive?        |
+      |                 |                |                              |--Dispatch(Event{say})--------->|
+      |                 |                |                              |                  on_say(ev) -> room.say("hello")
+      |                 |                |                              |                 (per-handler emit cap)
+      |                 |                |<--objectEmitter.Say----------+<-------------------------------|
+      |                 |                |   sanitizeWorldLine; token bucket; build "[name]" message     |
+      |<----------------------------------- Publish(fromScript, SourceItemID) skips users who ignore it  |
+      |                 |                |--Observe: ignored (fromScript)                                |
+      |                 |                |                              | charge elapsed time to owner   |
+      |                 |                |                              | breaker bookkeeping; prune()   |
+```
+
+## 7. Resource and fairness controls
+
+Defaults are from the code. "Config" names are fields of `WorldScriptConfig`
+unless noted.
+
+| Control | Default | Enforced in | When it trips |
+| --- | --- | --- | --- |
+| Handler timeout | 100 ms (`Timeout` / `Options.Timeout`) | `script.protectedCall` (context polled between instructions) | Handler aborted, `ErrTimeout`; counts toward the breaker. |
+| Allocation budget | 64 MB per handler (`MaxAllocBytes`) | `script.watchAllocations` | Handler aborted, `ErrMemoryBudget`; script disabled immediately. |
+| Retained state | 4 MB (`MaxStateBytes`) | `script.checkState` after load and every handler | `ErrStateTooLarge`; script disabled immediately. |
+| Per-handler output cap | 5 calls (`MaxEmits`) | `Script.emitText` | Extra calls ignored; one log line. |
+| Per-item output token bucket | burst 5, one token per 5 s (`OutputBurst`, `OutputInterval`) | `objectEmitter.allow`, state in `rt.limits` (survives reload and idle) | Line dropped, never queued; log line on first drop and again only after recovery. `say`, `emote` and `tell` each take a token; invalid lines take none. |
+| Per-owner CPU budget | earns 50 ms/s, holds 500 ms, starts full (`OwnerCPUPerSecond`, `OwnerCPUBurst`) | `WorldScriptRuntime.dispatch` / `charge`, buckets in `rt.owners` | Events for that owner's objects are dropped (not queued) while the budget is at or below zero; `use` returns `ErrScriptBusy`; not a breaker failure. Load time is charged too. |
+| Circuit breaker: timeouts | 5 in a row (`MaxConsecutiveTimeouts`) | `dispatch` / `trip` | Script closed, removed, `script_enabled` cleared in the database (only if the stored source is still the failing one). A success resets the count. |
+| Circuit breaker: memory | first violation | `dispatch` / `trip` | Same, immediately. |
+| Scripted items per room | 10 enabled (`MaxScriptedItemsPerRoom`) | `WorldSession.checkScriptCaps` (save time) | Save refused with `ErrTooManyScripts`. Room scripts are not counted. |
+| Scripted items per member | 20 enabled, by creator, world-wide (`MaxScriptedItemsPerMember`) | `checkScriptCaps` | Same. Best effort: concurrent saves could slip one past. |
+| Memory keys per object | 64 (`MaxStateKeys`) | `objectStore.Set` | `self:set` of a new key errors ("memory is full"). |
+| Memory value / key size | 16 KiB JSON / 64 bytes | `script.apiSet`, `memoryKey` | Lua error. |
+| Script source size | 16 KiB (`WorldScriptMaxLength`) | `setScript` | `ErrScriptTooLong`. |
+| Output line | 1000 chars, no control chars | `sanitizeWorldLine` | Line rejected, logged, no token used. |
+| Built-in call sizes | 64 KiB strings; `format` 32 conversions, width 99 | `script.bound*`, `strReplaceLiteral` | Lua error before the Go call. |
+| Event backlog | inbox of 1024 | `WorldScriptRuntime.enqueue` | Ordinary events and `Examine` dropped when the loop is far behind. |
+| Ignore (per member) | none by default | `WorldHub.Publish` / `Tell` | A member's ignored items' output is not delivered to that member. Items only. |
+
+**Owner.** For an item, the member who created it (`WorldItem.CreatorID`); for a
+room script, the room's owner (`WorldRoom.OwnerID`). All of an owner's objects,
+in every room, spend one bucket. The cost is the wall-clock duration of each
+`Dispatch` (and of `script.New` at load), subtracted after the fact, so a handler
+can overspend by up to its timeout and the balance may go negative. Buckets are
+created when an owner's first object loads and deleted by `sweepOwners` (run each
+tick) once they are full again and the owner has nothing loaded, so an overspent
+bucket survives room reloads and idling but the map stays bounded.
+
+**Why plain Lua errors do not count against the breaker.** A script's failure
+inputs (chat text, verb arguments) come from other members. If any error counted,
+anyone could switch someone else's honest script off by sending it bad input. A
+timeout or a memory violation, by contrast, is expensive: it holds the shared run
+loop for the whole budget, so those are the failures that justify disabling. A
+plain error aborts in microseconds, is written to the author's log and is
+otherwise ignored; it neither advances nor resets the count. Dropped events (budget
+exhausted) never ran, so they are not failures either.
+
+`tokenBucket` (`internal/service/token_bucket.go`) implements both the output
+throttle and the owner budget. It never reads the clock (`take(now)`, `spend(now,
+d)`, `positive(now)`, `full(now)`), uses integer credit with a carried
+remainder so refill is exact, caps at capacity, ignores a clock that has gone
+backwards, and uses 128-bit intermediate arithmetic so a huge jump cannot
+overflow.
+
+## 8. Security model and known limitations
+
+The threat model is a member (or a group of them) writing scripts to annoy
+others, exhaust the server or reach outside the sandbox. The design relies on
+the sandbox surface being small and every long-running Go entry point being
+bounded; these are the known gaps.
+
+- **One run-loop goroutine for every room.** Fairness controls limit how much a
+  member can take, but a slow script slows everyone for as long as it runs (up to
+  the timeout). There is no preemption inside a Go call, which is why builtins
+  are bounded.
+- **Wall-clock accounting includes database waits.** `self:get`/`self:set` do
+  SQLite round trips on the loop; a slow disk is charged to the script's owner
+  and also delays other rooms. The owner budget measures wall time, not CPU time.
+- **The allocation counter is process-wide**, so a handler can be blamed for
+  other goroutines' allocations, and a handler that allocates a lot in one Go call
+  is only caught afterwards.
+- **The breaker's database write runs on the loop** (`trip` calls
+  `Disable*Script`), so a stuck database delays everyone.
+- **Script source is readable only by authors** (the item's creator, the room's
+  owner, administrators), and listings blank it. But **any script in a room hears
+  everything said there and can remember it**; a room with scripts is not
+  private. Scripts never hear other scripts.
+- **`getfenv` and `setfenv` remain** in the allowlist (gopher-lua base library).
+  They only reach functions and tables inside the same sandbox, but they have not
+  been audited for subtler abuse than reading and rewriting a script's own
+  globals; treat them as a candidate for removal.
+- **Ignore covers items only.** Room scripts produce messages with no
+  `SourceItemID` and cannot be ignored.
+- **The ordinary-error log and rate state are in memory** and reset on restart
+  (the breaker's disable flag is persisted).
+- **Dropped means gone.** Throttled output, over-budget events and a full inbox
+  all drop work silently apart from the author log; scripts cannot rely on every
+  event arriving.
+- Five back-to-back 100 ms timeouts consume the owner's whole 500 ms burst, so
+  with the defaults the timeout breaker can fire only just before the budget runs
+  out. If events are dropped in between, the timeout count simply waits (dropped
+  events neither advance nor reset it) and the breaker fires once the budget
+  refills and the script runs again.
+
+## 9. How to extend safely
+
+### Add an API function to `self` or `room`
+
+1. Implement it in `installAPI` (`script.go`) as a closure over `*Script`. Use
+   `L.Check*` for arguments; raise errors with `L.RaiseError`/`L.ArgError`.
+2. If it can reach the outside world, add a method to the `Emitter` or `Store`
+   interface and implement it in `service.objectEmitter`/`objectStore` **and** in
+   `discardEmitter`, `nopStore`, `readOnlyStore`, and the test `recorder` /
+   `memStore`.
+3. Anything that allocates or loops must be bounded before it runs (see below),
+   and anything that produces output must go through `emitText`'s per-handler cap
+   and `sanitizeWorldLine` + the token bucket in the runtime.
+4. If it adds a global or table key, update the expected key sets in
+   `TestSandboxExposesOnlyAllowlistedFunctions` (only needed for library tables).
+5. Document it in the top-level `README.md` Scripting section.
+
+### Add an event kind
+
+1. Engine: add the kind to the `switch` in `Dispatch` (the handler name is
+   `on_<kind>`), to `Event`'s comment, and add any new fields to `eventTable`.
+2. Runtime: translate the source into `script.Event` in
+   `WorldScriptRuntime.handleEvent` (hub events), `tick`, or a new entry point
+   that calls `dispatch`. Hub events reach the runtime only through `Observe`,
+   which today forwards enter, leave and human say. Remember `fromScript` messages
+   must not be fed back.
+3. Decide how a refused event behaves under the owner budget (it is dropped by
+   `dispatch`) and whether a caller needs a result.
+4. Tests in `script_test.go` (engine) and an integration test in
+   `internal/storage/sqlite/world_script_test.go`; docs in the top-level README
+   and this file.
+
+### Add or expose a builtin
+
+The rule: **it must be bounded before the Go call starts.**
+
+1. Prefer not to expose it. If you must, add it to the allowlist
+   (`allowedGlobals`/`allowedString`/...) and update `expectedKeys` in
+   `TestSandboxExposesOnlyAllowlistedFunctions`.
+2. Work out the worst-case time and memory of one call on hostile arguments. If it
+   is not tiny, add a `bound*` check and register it with `wrapBounded`, or write
+   your own implementation (as `strFindLiteral` does).
+3. Add a regression test in the style of `TestBacktrackingPatternsCannotWedgeTheRuntime`
+   using `newUnclosed` and `dispatchWithin`, so a wedged builtin fails in 2 s
+   instead of hanging the test binary.
+4. If the function can return or build large values, make sure the retained-state
+   audit and allocation watchdog still see them.
+
+### Change a limit
+
+1. Change the default in `withDefaults` (service) or the `default*` constant
+   (script), and the field comment.
+2. Update the table in [section 7](#7-resource-and-fairness-controls), the
+   top-level `README.md` "Limits" paragraph, and the design doc if you keep one.
+3. Update or add tests. Tests shrink durations through `WorldScriptConfig`; do
+   not make a test depend on a default being large or small unless it sets it.
+4. If the limit changes what a *valid* script can do (a size, a count), say so in
+   the commit message.
+
+## 10. Testing guide
+
+| Where | What it covers |
+| --- | --- |
+| `internal/script/script_test.go` | Engine: sandbox contents, bounded builtins, timeouts, allocation budget, retained state, memory/JSON, verbs, ticks. Helpers: `memStore`, `recorder` (captures `says`, `emotes`, `tells`, `logs`), `mustNew`, `newWith` (custom options), `newUnclosed` + `dispatchWithin` (fail fast if a builtin wedges), `runTick`. |
+| `internal/service/token_bucket_test.go` | The bucket with a **fake clock** (a fixed `epoch` plus offsets; no sleeping). |
+| `internal/service/world_script_budget_test.go`, `world_script_prune_test.go`, `world_hub_ignore_test.go` | White-box tests on a bare runtime or hub: owner buckets and sweep, dropping without breaker failure, prune not allocating, the ignore filter. |
+| `internal/storage/sqlite/world_script_test.go`, `world_ignore_test.go` | Integration: real SQLite store, hub and runtime. `newScriptWorld` / `newScriptWorldWith(t, tweak)` build a room owned by alice with members alice, bob and carol; `w.item(name, src)` places a scripted item as bob, `w.itemAs(session, ...)` as anyone; `w.join(session)`, `collect(sub, d)`, `waitFor(t, sub, what, match)`, `w.scriptLog`, `w.counter`, `scriptLines`. |
+| `internal/tui/world_script_test.go` | Terminal commands against a fake `WorldAccess` (`scriptWorld`). |
+
+**A fake-clock bucket test** builds the bucket with a start time, then passes the
+times to the methods:
+
+```go
+b := newOutputBucket(5*time.Second, 5, epoch)
+for i := 0; i < 5; i++ { b.take(epoch) }          // drain the burst
+if b.take(epoch.Add(4999 * time.Millisecond)) { t.Fatal("token appeared early") }
+if !b.take(epoch.Add(5 * time.Second)) { t.Fatal("no token after one interval") }
+```
+
+**A sandbox-escape or regression test** compiles a hostile script with a short
+timeout and runs it under a deadline, so failure is a clear message and not a hung
+`go test`:
+
+```go
+s := newUnclosed(t, `function on_tick() local _ = ("a"):rep(1e9) end`)
+if err := dispatchWithin(t, s); err == nil { t.Fatal("expected an error") }
+```
+
+**Integration tests** must never be timing-fragile: shrink durations through
+`WorldScriptConfig` (`Timeout`, `TickCheck`, `TickUnit`, `MinTick`,
+`OutputInterval`, `OwnerCPU*`), poll with a deadline (`waitFor`, or a loop with
+`time.Now().After(deadline)`) instead of fixed sleeps, and assert qualitative
+outcomes with generous bounds. Under `-race` gopher-lua loops run roughly 15 times
+slower, so budgets that look comfortable in a normal run can be exceeded; size
+timeouts accordingly (the owner-budget tests use a 5 s timeout and a rate that
+recovers within a second or two even under the race detector).
+
+Run:
+
+```sh
+go build ./... && go vet ./... && go test ./... && gofmt -l internal cmd   # gofmt must print nothing
+go test -race ./...
+go test -race -count=3 ./internal/storage/sqlite/ ./internal/script/ ./internal/service/ ./internal/tui/
+```

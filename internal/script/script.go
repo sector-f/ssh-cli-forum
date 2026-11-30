@@ -67,7 +67,7 @@ type Store interface {
 // rate limits and route to the room; the engine only caps calls per handler.
 type Emitter interface {
 	Say(text string)         // attributed to the object
-	Emote(text string)       // shown verbatim, no name prefix
+	Emote(text string)       // an action by the object; the implementation chooses the rendering
 	Tell(actor, text string) // private line to one present member
 	Occupants() []string     // names currently in the room
 	Log(text string)         // author-only debug log

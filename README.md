@@ -213,6 +213,8 @@ Any member can `ignore` any item to silence its script for themselves; a room's 
 
 Script output is labelled with the object's name (`[parrot]: ...`; emotes and whispers begin with `* `) and scripts never hear other scripts.
 
+For how the scripting engine and its limits work internally, see [`internal/script/README.md`](internal/script/README.md).
+
 **Privacy:** any script in a room can hear everything said there and can remember it. Whoever may program an item or the room can therefore read what is said in that room, so treat a room with scripted items as not private.
 
 ## Administrator commands
