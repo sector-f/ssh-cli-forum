@@ -545,13 +545,141 @@ The rule: **it must be bounded before the Go call starts.**
 
 ## 10. Testing guide
 
+**No test sleeps.** A sleep is either too short (flaky) or too long (slow), and
+it hides what the test is waiting for. `internal/testhygiene` (an ordinary test,
+so `go test ./...` runs it) parses every `_test.go` in the module and fails on
+any `time.Sleep`, resolving an aliased or dot-imported `time` and flagging a
+reference like `f := time.Sleep` as well as a call. The only escape is a
+searchable comment with a reason, on the same line or the line above:
+`time.Sleep(d) // sleep-ok: <reason>`. There are none. The tools below exist so
+you never need one.
+
 | Where | What it covers |
 | --- | --- |
 | `internal/script/script_test.go` | Engine: sandbox contents, bounded builtins, timeouts, allocation budget, retained state, memory/JSON, verbs, ticks. Helpers: `memStore`, `recorder` (captures `says`, `emotes`, `tells`, `logs`), `mustNew`, `newWith` (custom options), `newUnclosed` + `dispatchWithin` (fail fast if a builtin wedges), `runTick`. |
-| `internal/service/token_bucket_test.go` | The bucket with a **fake clock** (a fixed `epoch` plus offsets; no sleeping). |
-| `internal/service/world_script_budget_test.go`, `world_script_prune_test.go`, `world_hub_ignore_test.go` | White-box tests on a bare runtime or hub: owner buckets and sweep, dropping without breaker failure, prune not allocating, the ignore filter. |
-| `internal/storage/sqlite/world_script_test.go`, `world_ignore_test.go` | Integration: real SQLite store, hub and runtime. `newScriptWorld` / `newScriptWorldWith(t, tweak)` build a room owned by alice with members alice, bob and carol; `w.item(name, src)` places a scripted item as bob, `w.itemAs(session, ...)` as anyone; `w.join(session)`, `collect(sub, d)`, `waitFor(t, sub, what, match)`, `w.scriptLog`, `w.counter`, `scriptLines`. |
+| `internal/clock/clock_test.go` | `clock.Fake`: tick order, `Advance` vs `Elapse`, stopped tickers, concurrency. |
+| `internal/service/token_bucket_test.go` | The bucket with explicit times (a fixed `epoch` plus offsets). |
+| `internal/service/world_script_kit_test.go` and the `world_script_{cpu,breaker,throttle,ticks,lifecycle}_test.go` files | **Runtime logic**, with no Lua, SQLite, clock or goroutine: owner budget, circuit breaker, output throttle, tick scheduling, activation/idle/reload, `Examine`, `UseItem`, `ItemVerbs`, `CheckSource`. See "The service test kit" below. |
+| `internal/service/world_script_budget_test.go`, `world_script_prune_test.go`, `world_hub_ignore_test.go` | White-box tests on a bare runtime struct or hub: owner buckets and sweep, dropped events not counting against the breaker, prune not allocating, the ignore filter. |
+| `internal/storage/sqlite/world_script_test.go`, `world_ignore_test.go` | **End to end** through the real stack (SQLite store, hub, runtime, Lua): what only the real stack can show (real engine timeouts and memory violations and their database persistence, the engine's per-handler emit cap, permissions and validation, whisper forgery, the guestbook and parrot examples, ignores). Helpers below. |
 | `internal/tui/world_script_test.go` | Terminal commands against a fake `WorldAccess` (`scriptWorld`). |
+
+### Waiting for the runtime: `WorldService.Sync`
+
+The runtime's inbox is a FIFO drained by one goroutine, and every producer
+(`Publish`/`Observe`, `Join`/`Cancel`, `Examine`, `Reload`, `Forget`) enqueues
+*before* the call that caused the work returns. So a no-op closure sent through
+the same inbox is a barrier: `WorldService.Sync(ctx)` returns only after
+everything sent earlier has been handled, and whatever that produced is already
+in subscribers' buffered `Events` channels (delivery is synchronous). It does not
+cover ticks (those come from the clock, below) or events dropped because the
+inbox was full. Production code never calls it.
+
+In `internal/storage/sqlite`, `w.sync()` wraps it and `drain(sub)` returns,
+without blocking, whatever is queued on a subscription. The idiom replaces every
+"sleep and hope" and every timed collection window:
+
+```go
+w.say("anyone?")
+w.sync()                                    // the runtime has handled the say
+if got := scriptLines(drain(alice), "bot"); len(got) != 0 { t.Fatalf(...) }
+if n := w.counter(item, "calls"); n != 1 { t.Fatalf(...) }   // exact, not ">= 1"
+```
+
+"Nothing happens" is now a real assertion: after the barrier there is nothing
+left that could still be about to happen. `mustFind(t, msgs, what, match)` is the
+positive counterpart. Test helpers: `newScriptWorld` / `newScriptWorldWith(t,
+tweak)` (a room owned by alice with members alice, bob and carol), `w.item(name,
+src)` (as bob) and `w.itemAs(session, ...)`, `w.join(session)`, `w.say`,
+`w.scriptLog`, `w.counter`, `w.requireDisabled`, `scriptLines`.
+
+### Time: `internal/clock`
+
+The runtime reads time only through `WorldScriptConfig.Clock` (default
+`clock.Real{}`): its tick timer, budget and throttle refills, scheduling, and the
+timestamps and log lines it produces. The script engine's own handler timeout
+and allocation watchdog stay on real time on purpose (they police real CPU).
+
+`clock.Fake` moves only when the test says so, in two ways that must not be
+confused:
+
+- `fake.Advance(d)` is time passing *between* events. It moves `Now` to the end of
+  the step, then delivers each due ticker tick in chronological order through a
+  blocking, unbuffered send, so when it returns the run loop has received every
+  tick and a following `Sync` is ordered after them. `Now` is constant during the
+  step (see the type comment for why). Never call it from the goroutine that
+  receives the ticks. In the sqlite tests, `w.advance(d)` is `sync`, `Advance`,
+  `sync`: the first sync makes sure a freshly loaded script scheduled its first
+  tick from the time the test sees.
+- `fake.Elapse(d)` is time passing *inside* an operation. It moves `Now`, never
+  blocks and never delivers ticks, so it is safe to call from the loop itself:
+  this is how a fake engine says "this handler took 60 ms". Tick boundaries it
+  crossed are delivered by the next `Advance`.
+
+```go
+w := newScriptWorld(t)                      // a fake clock; w.clock is the *clock.Fake
+w.item("counter", `tick = 1  function on_tick() self:set("n", (self:get("n") or 0) + 1) end`)
+w.join(w.alice)
+w.advance(3 * time.Second)                  // three ticks, instantly
+// w.counter(item, "n") == 3; advance a minute after everyone leaves and it is still 3
+```
+
+A real Lua handler takes no fake time, so a fake clock cannot exhaust a CPU
+budget end to end. That is what the engine seam is for.
+
+### The service test kit (`package service`)
+
+`scriptEngine` / `scriptFactory` (`world_script.go`) are the runtime's only way
+to build a script; `*script.Script` is the production implementation and the
+runtime's `newScript` field is the seam. The kit
+(`world_script_kit_test.go`) supplies:
+
+- `fakeStore`: an in-memory `WorldStore` embedding the nil interface, so any
+  method the runtime should not reach panics. It has the real store's
+  source-conditional `Disable*` semantics and helpers to add rooms and items
+  with scripts and owners and to inspect the "database".
+- `fakeEngine` built from a `*fakeScript` behaviour: per-source `verbs`/`tick`,
+  `loadErr`/`loadCost`, a `cost` (fake time per dispatch) and a `run(ev, out)`
+  body that can call `out.Say/Emote/Tell/Log` and return any error
+  (`timeoutErr()`, `script.ErrMemoryBudget`, `errPlain`, ...). Engines record
+  every event and every `Close`, so tests assert exactly what ran, what was
+  dropped, and that scripts are closed on idle, trip and reload. `k.slow(cost,
+  kinds...)` is a handler that takes fake time only for some event kinds.
+- A runtime that is **never started**: the test goroutine is the run loop. The
+  hub still enqueues closures on `rt.inbox` exactly as in production; `k.pump()`
+  runs them in order until the inbox is empty. Requests that wait on the loop
+  (`UseItem`, `ItemVerbs`, `CheckSource`) go through `k.use`, `k.verbs`,
+  `k.check`, which run the request on a helper goroutine while pumping on the test
+  goroutine, so every closure still runs on one goroutine. `k.advance(d)` steps the
+  fake clock and feeds its ticker to `rt.tick`. Fixtures: `k.join`, `k.leave`,
+  `k.say`, `k.examine`, `scriptLines(sub)`, `k.logOf`, `k.engineOf(src)`. You can
+  also call loop-owned methods directly (`rt.activate`, `rt.tick`, `rt.reload`,
+  `rt.deactivate`).
+
+```go
+k := newKit(t)
+k.store.addRoom(1, "Workshop", kitAlice)
+src := k.script(k.slow(300*time.Millisecond, "say"))     // each say costs 300 ms of fake time
+k.store.addItem(1, 10, "burner", kitBob, src)
+k.join(1, "alice")
+k.say(1, "alice", "go"); k.say(1, "alice", "go"); k.say(1, "alice", "go")
+// the third event was dropped: bob's 500 ms burst is spent (balance -85 ms)
+k.advance(1700*time.Millisecond)                          // balance exactly zero: still dropped
+k.advance(time.Millisecond)                               // positive again: the next say runs
+```
+
+When you write a test here, make it able to fail: temporarily break the
+production behaviour (skip the budget check, make a plain error count as a
+timeout, make the throttle never refill) and watch the test go red before you
+trust it.
+
+**Integration tests** that remain in `internal/storage/sqlite` use the fake
+clock by default (`w.clock`); a test that needs real time installs its own via
+`tweak` (`c.Clock = clock.Real{}`) and then must not wait for it. Shrink limits
+through `WorldScriptConfig` (`Timeout`, `OutputBurst`, `MaxConsecutiveTimeouts`,
+...), keep real-Lua timeouts short (`20ms` is plenty), and prefer an assertion
+that does not depend on machine speed (a one-nanosecond budget instead of a
+calibrated busy loop). Under `-race` gopher-lua runs many times slower.
 
 **A fake-clock bucket test** builds the bucket with a start time, then passes the
 times to the methods:
@@ -572,19 +700,10 @@ s := newUnclosed(t, `function on_tick() local _ = ("a"):rep(1e9) end`)
 if err := dispatchWithin(t, s); err == nil { t.Fatal("expected an error") }
 ```
 
-**Integration tests** must never be timing-fragile: shrink durations through
-`WorldScriptConfig` (`Timeout`, `TickCheck`, `TickUnit`, `MinTick`,
-`OutputInterval`, `OwnerCPU*`), poll with a deadline (`waitFor`, or a loop with
-`time.Now().After(deadline)`) instead of fixed sleeps, and assert qualitative
-outcomes with generous bounds. Under `-race` gopher-lua loops run roughly 15 times
-slower, so budgets that look comfortable in a normal run can be exceeded; size
-timeouts accordingly (the owner-budget tests use a 5 s timeout and a rate that
-recovers within a second or two even under the race detector).
-
 Run:
 
 ```sh
 go build ./... && go vet ./... && go test ./... && gofmt -l internal cmd   # gofmt must print nothing
 go test -race ./...
-go test -race -count=3 ./internal/storage/sqlite/ ./internal/script/ ./internal/service/ ./internal/tui/
+go test -race -count=3 ./internal/storage/sqlite/ ./internal/script/ ./internal/service/ ./internal/clock/ ./internal/tui/
 ```
