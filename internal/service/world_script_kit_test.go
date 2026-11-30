@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,7 @@ type fakeStore struct {
 	controlReads int
 
 	bans       map[int]string // userID -> reason
+	banners    []string
 	notices    []fakeNotice
 	nextNotice int
 	// backfills records every SetWorldItemVerbsIfSource call, as "item 3".
@@ -267,6 +269,151 @@ func (s *fakeStore) ban(userID int, reason string) {
 	s.bans[userID] = reason
 }
 
+// --- the script administration part of the fake store ---------------------------
+
+func kitName(id int) string {
+	for name, uid := range kitUsers {
+		if uid == id {
+			return name
+		}
+	}
+	return ""
+}
+
+func (s *fakeStore) GetUserByUsername(_ context.Context, username string) (User, error) {
+	id, ok := kitUsers[strings.ToLower(username)]
+	if !ok {
+		return User{}, ErrUserNotFound
+	}
+	role := RoleMember
+	if id == kitDave {
+		role = RoleAdmin
+	}
+	return User{ID: id, Username: kitName(id), Role: role, Status: StatusActive}, nil
+}
+
+func (s *fakeStore) GetWorldRoomBySlug(_ context.Context, slug string) (WorldRoom, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.rooms {
+		if r.Slug == slug {
+			return r, nil
+		}
+	}
+	return WorldRoom{}, ErrRoomNotFound
+}
+
+func (s *fakeStore) ListWorldRooms(context.Context) ([]WorldRoom, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var rooms []WorldRoom
+	for _, r := range s.rooms {
+		rooms = append(rooms, r)
+	}
+	return rooms, nil
+}
+
+func (s *fakeStore) scriptedObjects() []ScriptedObject {
+	var out []ScriptedObject
+	for id, r := range s.rooms {
+		if r.Script != "" {
+			out = append(out, ScriptedObject{Kind: WorldOwnerRoom, ID: id, Path: r.Slug, Name: r.Name, RoomName: r.Name,
+				Owner: kitName(r.OwnerID), OwnerID: r.OwnerID, Author: kitName(r.ScriptAuthorID), AuthorID: r.ScriptAuthorID,
+				Enabled: r.ScriptEnabled, SourceBytes: len(r.Script), UpdatedAt: r.ScriptUpdatedAt, DisabledReason: r.ScriptDisabledReason, Policy: r.ScriptPolicy})
+		}
+		for _, it := range s.items[id] {
+			if it.Script != "" {
+				out = append(out, ScriptedObject{Kind: WorldOwnerItem, ID: it.ID, Path: r.Slug + "/" + it.Slug, Name: it.Name, RoomName: r.Name,
+					Owner: kitName(it.CreatorID), OwnerID: it.CreatorID, Author: kitName(it.ScriptAuthorID), AuthorID: it.ScriptAuthorID,
+					Enabled: it.ScriptEnabled, SourceBytes: len(it.Script), UpdatedAt: it.ScriptUpdatedAt, DisabledReason: it.ScriptDisabledReason, Policy: r.ScriptPolicy})
+			}
+		}
+	}
+	return out
+}
+
+func (s *fakeStore) ListWorldScriptedObjects(context.Context) ([]ScriptedObject, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scriptedObjects(), nil
+}
+
+func (s *fakeStore) ListEnabledWorldScriptsByAuthor(_ context.Context, userID int) ([]ScriptedObject, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []ScriptedObject
+	for _, o := range s.scriptedObjects() {
+		if o.AuthorID == userID && o.Enabled {
+			out = append(out, o)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+func (s *fakeStore) ForceDisableWorldItemScript(_ context.Context, itemID int, reason string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it := s.item(itemID); it != nil && it.ScriptEnabled {
+		it.ScriptEnabled, it.ScriptDisabledReason = false, reason
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *fakeStore) ForceDisableWorldRoomScript(_ context.Context, roomID int, reason string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.rooms[roomID]; ok && r.ScriptEnabled {
+		r.ScriptEnabled, r.ScriptDisabledReason = false, reason
+		s.rooms[roomID] = r
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *fakeStore) AddWorldScriptBan(_ context.Context, userID, bannedBy int, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bans == nil {
+		s.bans = map[int]string{}
+	}
+	s.bans[userID], s.banners = reason, append(s.banners, kitName(bannedBy))
+	return nil
+}
+
+func (s *fakeStore) RemoveWorldScriptBan(_ context.Context, userID int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, was := s.bans[userID]
+	delete(s.bans, userID)
+	return was, nil
+}
+
+func (s *fakeStore) ListWorldScriptBans(context.Context) ([]ScriptBan, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []ScriptBan
+	for id, reason := range s.bans {
+		out = append(out, ScriptBan{UserID: id, Username: kitName(id), BannedBy: "dave", Reason: reason})
+	}
+	return out, nil
+}
+
+func (s *fakeStore) BumpWorldScriptEpoch(context.Context) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.epoch++
+	return s.epoch, nil
+}
+
+func (s *fakeStore) SetWorldScriptingEnabled(_ context.Context, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scriptingOff = !enabled
+	return nil
+}
+
 type fakeNotice struct {
 	ScriptNotice
 	userID int
@@ -409,6 +556,18 @@ func (s *fakeStore) RemoveWorldItemIgnore(_ context.Context, userID, itemID int)
 	return had, nil
 }
 
+func (s *fakeStore) ListIgnoredWorldItems(_ context.Context, userID, roomID int) ([]WorldItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []WorldItem
+	for _, it := range s.items[roomID] {
+		if s.ignores[[2]int{userID, it.ID}] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeStore) ListWorldItemIgnores(_ context.Context, userID int) ([]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -457,6 +616,7 @@ type fakeEngine struct {
 	spec   *fakeScript
 	kit    *kit
 	out    script.Emitter
+	store  script.Store   // what the runtime gave the script for self:get/self:set
 	events []script.Event // every event dispatched, in order
 	closes int
 }
@@ -570,7 +730,7 @@ func (k *kit) script(spec *fakeScript) string {
 	return src
 }
 
-func (k *kit) factory(src string, opts script.Options, _ script.Store, emit script.Emitter) (scriptEngine, error) {
+func (k *kit) factory(src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error) {
 	k.engMu.Lock()
 	spec := k.scripts[src]
 	k.engMu.Unlock()
@@ -581,7 +741,7 @@ func (k *kit) factory(src string, opts script.Options, _ script.Store, emit scri
 	if spec.loadErr != nil {
 		return nil, spec.loadErr
 	}
-	e := &fakeEngine{src: src, spec: spec, kit: k, out: emit}
+	e := &fakeEngine{src: src, spec: spec, kit: k, out: emit, store: store}
 	k.engMu.Lock()
 	k.engines = append(k.engines, e)
 	k.engMu.Unlock()
