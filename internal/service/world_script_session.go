@@ -9,7 +9,8 @@ import (
 
 // Script-related operations of a world session. Item scripts may be edited by
 // the item's creator or the room's owner/admin; room scripts by the room's
-// owner/admin. Reading a script's source or log needs the same permission.
+// owner/admin. Reading a script's source is open to every member; reading its log
+// (which can hold chat the script chose to record) needs the edit permission.
 
 // scriptTarget is the object a script operation refers to.
 type scriptTarget struct {
@@ -133,10 +134,11 @@ func (s *WorldSession) SetRoomScript(ctx context.Context, roomID int, source str
 	return s.setScript(ctx, roomID, "", true, source, enabled)
 }
 
-// ItemScript describes an item's script. For now only those who may edit it can
-// read it.
+// ItemScript describes an item's script, source included. Any member who can see
+// the room may read it (a script can hear everything said in its room, so what
+// it does is public); info.CanEdit says whether the caller may also change it.
 func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) (ScriptInfo, error) {
-	target, err := s.editableScriptTarget(ctx, roomID, slug, false)
+	target, err := s.scriptTarget(ctx, roomID, slug, false)
 	if err != nil {
 		return ScriptInfo{}, err
 	}
@@ -147,8 +149,9 @@ func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) 
 	return info, nil
 }
 
+// RoomScript is ItemScript for the room's own script.
 func (s *WorldSession) RoomScript(ctx context.Context, roomID int) (ScriptInfo, error) {
-	target, err := s.editableScriptTarget(ctx, roomID, "", true)
+	target, err := s.scriptTarget(ctx, roomID, "", true)
 	if err != nil {
 		return ScriptInfo{}, err
 	}

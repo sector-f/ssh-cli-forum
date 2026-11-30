@@ -466,9 +466,10 @@ func TestScriptPermissionsAndValidation(t *testing.T) {
 		t.Fatal("infinite top-level loop was accepted")
 	}
 
-	// Source is only readable by those who may edit it, and is hidden from listings.
-	if _, err := w.carol.ItemScript(ctx, room, "lamp"); err != service.ErrPermissionDenied {
-		t.Fatalf("stranger ItemScript = %v, want permission denied", err)
+	// Source is readable by anyone but editable only by those who may edit it, and
+	// is hidden from listings.
+	if info, err := w.carol.ItemScript(ctx, room, "lamp"); err != nil || info.CanEdit || info.Source != "tick = 60" {
+		t.Fatalf("stranger ItemScript = %+v, %v; want the source with CanEdit false", info, err)
 	}
 	if _, err := w.carol.ItemScriptLog(ctx, room, "lamp"); err != service.ErrPermissionDenied {
 		t.Fatalf("stranger ItemScriptLog = %v, want permission denied", err)

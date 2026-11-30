@@ -402,6 +402,49 @@ func TestExamineCommandUsesExamineItem(t *testing.T) {
 	}
 }
 
+func TestExamineShowsVerbsAndScriptAuthor(t *testing.T) {
+	updated := time.Date(2026, 11, 29, 14, 2, 0, 0, time.UTC)
+	scripted := service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "alice",
+		ScriptEnabled: true, Verbs: []string{"sign", "read"}, VerbsKnown: true, ScriptAuthor: "bob", ScriptUpdatedAt: updated}
+	m := newScriptModel(&scriptWorld{examineItem: scripted})
+	m.execute("examine guestbook")
+	out := m.outputText()
+	for _, want := range []string{"Verbs: sign, read", "Script by bob, last edited 2026-11-29.", "Read it with 'show-script guestbook'"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("examine output missing %q:\n%s", want, out)
+		}
+	}
+
+	noVerbs := scripted
+	noVerbs.Verbs, noVerbs.ScriptAuthor, noVerbs.ScriptUpdatedAt = nil, "", time.Time{}
+	m = newScriptModel(&scriptWorld{examineItem: noVerbs})
+	m.execute("examine guestbook")
+	out = m.outputText()
+	for _, want := range []string{"Verbs: none", "Script by unknown."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("examine output missing %q:\n%s", want, out)
+		}
+	}
+
+	// An item without a (running) script says nothing about scripts.
+	plain := service.WorldItem{Name: "Rock", Slug: "rock", Description: "A rock.", Creator: "alice"}
+	m = newScriptModel(&scriptWorld{examineItem: plain})
+	m.execute("examine rock")
+	if out := m.outputText(); strings.Contains(out, "Script") || strings.Contains(out, "Verbs") {
+		t.Errorf("a plain item's examine mentions scripts:\n%s", out)
+	}
+}
+
+// Anyone may read a script; reading does not need the right to edit it.
+func TestShowScriptWorksForAMemberWhoCannotEdit(t *testing.T) {
+	w := &scriptWorld{scriptInfo: &service.ScriptInfo{Source: "x = 1", Enabled: true, Author: "bob", CanEdit: false}}
+	m := newScriptModel(w)
+	m.execute("show-script guestbook")
+	if out := m.outputText(); !strings.Contains(out, "x = 1") || !strings.Contains(out, "last edited by bob") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
 // compileError builds the error the service returns for a bad draft, using the
 // real engine so the line numbers are the real ones.
 func compileError(t *testing.T, source string) error {

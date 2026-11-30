@@ -53,12 +53,17 @@ func TestScriptInfoCanEdit(t *testing.T) {
 		}
 	}
 
-	// Until reads are opened up, a stranger cannot read it at all.
-	if _, err := k.sessionFor(kitCarol).ItemScript(ctx, 1, "lamp"); err != ErrPermissionDenied {
-		t.Fatalf("stranger ItemScript = %v, want ErrPermissionDenied", err)
+	// Anyone can read it; only the editors get CanEdit.
+	info, err := k.sessionFor(kitCarol).ItemScript(ctx, 1, "lamp")
+	if err != nil || info.CanEdit || info.Source != src || !info.Enabled {
+		t.Fatalf("stranger ItemScript = %+v, %v; want the source with CanEdit false", info, err)
 	}
-	info, err := k.sessionFor(kitBob).ItemScript(ctx, 1, "lamp")
+	info, err = k.sessionFor(kitBob).ItemScript(ctx, 1, "lamp")
 	if err != nil || !info.CanEdit || info.Source != src {
 		t.Fatalf("creator ItemScript = %+v, %v", info, err)
+	}
+	roomInfo, err := k.sessionFor(kitCarol).RoomScript(ctx, 1)
+	if err != nil || roomInfo.CanEdit || roomInfo.Source != src {
+		t.Fatalf("stranger RoomScript = %+v, %v; want the source with CanEdit false", roomInfo, err)
 	}
 }

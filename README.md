@@ -193,8 +193,8 @@ End the script with a single `.` on its own line (`..` types a literal `.`), or 
 | `edit-script <item>` / `edit-room-script` | Like `program`, but starts with the current source loaded into the draft, so you can fix a line instead of retyping everything. |
 | `unprogram <item>` / `unprogram-room` | Disable a script but keep its source. |
 | `enable-script <item>` / `enable-room-script` | Turn a saved script back on (after `unprogram`). The script is compiled again first. |
-| `show-script <item>` / `show-room-script` | Print the script source (authors only). |
-| `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (authors only; cleared on restart). |
+| `show-script <item>` / `show-room-script` | Print the script source, with who last edited it and when. **Any member** may read any script. |
+| `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (the script's editors only, because a script may log what it hears; cleared on restart). |
 | `verbs <item>` | List the custom verbs an item supports. |
 | `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
 | `ignore <item>` | Stop seeing what an item's script says (its `say`, `emote` and `tell` lines). Only you are affected, in every session you have open, and it is remembered. |
@@ -215,7 +215,7 @@ Script output is labelled with the object's name (`[parrot]: ...`; emotes and wh
 
 For how the scripting engine and its limits work internally, see [`internal/script/README.md`](internal/script/README.md).
 
-**Privacy:** any script in a room can hear everything said there and can remember it. Whoever may program an item or the room can therefore read what is said in that room, so treat a room with scripted items as not private.
+**Privacy:** any script in a room can hear everything said there and can remember it, so treat a room with scripted items as not private. To keep this honest, script source is public: any member can read what any script does (`show-script`, and `examine` names the script's author and verbs), but only the item's creator, the room's owner and administrators can change, enable or disable it or read its log.
 
 ## Administrator commands
 

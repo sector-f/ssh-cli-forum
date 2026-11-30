@@ -655,6 +655,22 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput(item.Description)
 	m.addOutput("Placed by " + item.Creator + ".")
 	if item.ScriptEnabled {
+		if item.VerbsKnown {
+			if len(item.Verbs) == 0 {
+				m.addOutput("Verbs: none")
+			} else {
+				m.addOutput("Verbs: " + strings.Join(item.Verbs, ", "))
+			}
+		}
+		author := item.ScriptAuthor
+		if author == "" {
+			author = "unknown"
+		}
+		by := "Script by " + author
+		if !item.ScriptUpdatedAt.IsZero() {
+			by += ", last edited " + item.ScriptUpdatedAt.UTC().Format("2006-01-02")
+		}
+		m.addOutput(by + ". Read it with 'show-script " + item.Slug + "'.")
 		m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'. If it gets noisy, 'ignore " + item.Slug + "' silences it for you.")
 	}
 }

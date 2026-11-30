@@ -517,10 +517,15 @@ bounded; these are the known gaps.
   is only caught afterwards.
 - **The breaker's database write runs on the loop** (`trip` calls
   `Disable*Script`), so a stuck database delays everyone.
-- **Script source is readable only by authors** (the item's creator, the room's
-  owner, administrators), and listings blank it. But **any script in a room hears
-  everything said there and can remember it**; a room with scripts is not
-  private. Scripts never hear other scripts.
+- **Script source is public to members**: any member who can see the room may
+  read an item's or room's source, author and edit time (`ItemScript`,
+  `RoomScript`); lists (`ListItems`, `GetItemBySlug`, `ListRooms`) still blank the
+  source to stay light. Only the item's creator, the room's owner and
+  administrators (`ScriptInfo.CanEdit`) may change, enable or disable a script or
+  read its log, because the log can hold chat the script chose to record. **Any
+  script in a room hears everything said there and can remember it**; a room with
+  scripts is not private, which is why what a script does is open to read. Scripts
+  never hear other scripts.
 - **`getfenv` and `setfenv` remain** in the allowlist (gopher-lua base library).
   They only reach functions and tables inside the same sandbox, but they have not
   been audited for subtler abuse than reading and rewriting a script's own
