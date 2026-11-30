@@ -692,9 +692,9 @@ func (rt *WorldScriptRuntime) notifyAuthor(obj *scriptObject, reason string) {
 	}
 	var text string
 	if obj.key.kind == WorldOwnerRoom {
-		text = fmt.Sprintf("Your script on the room %s was switched off: %s. Fix it and save it again, or 'enable-room-script' in that room.", obj.roomName, reason)
+		text = fmt.Sprintf("Your script on the room %s was switched off: %s. Fix it and save it again, or 'script enable' in that room.", obj.roomName, reason)
 	} else {
-		text = fmt.Sprintf("Your script on \"%s\" in %s was switched off: %s. Fix it and save it again, or 'enable-script %s'.", obj.name, obj.roomName, reason, obj.slug)
+		text = fmt.Sprintf("Your script on \"%s\" in %s was switched off: %s. Fix it and save it again, or 'script enable %s'.", obj.name, obj.roomName, reason, obj.slug)
 	}
 	id, err := rt.store.AddWorldScriptNotice(rt.ctx, obj.noticeTo, text)
 	if err != nil {

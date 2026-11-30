@@ -96,7 +96,7 @@ func TestSwitchedOffScriptTellsItsAuthor(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("bob's notices = %+v, %v", got, err)
 	}
-	for _, want := range []string{`Your script on "hoarder" in Workshop was switched off: `, "exceeded memory limits", "'enable-script hoarder'"} {
+	for _, want := range []string{`Your script on "hoarder" in Workshop was switched off: `, "exceeded memory limits", "'script enable hoarder'"} {
 		if !strings.Contains(got[0].Text, want) {
 			t.Errorf("notice %q lacks %q", got[0].Text, want)
 		}

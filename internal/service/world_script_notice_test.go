@@ -41,7 +41,7 @@ func TestTripNoticeGoesToTheAuthorNotTheCreator(t *testing.T) {
 	trip(k)
 
 	all, _ := k.store.noticesFor(kitCarol)
-	if len(all) != 1 || !hasNotice(all, `Your script on "parrot" in Workshop was switched off: `, "consecutive timeouts", "'enable-script parrot'") {
+	if len(all) != 1 || !hasNotice(all, `Your script on "parrot" in Workshop was switched off: `, "consecutive timeouts", "'script enable parrot'") {
 		t.Fatalf("carol's notices = %q", all)
 	}
 	if bobs, _ := k.store.noticesFor(kitBob); len(bobs) != 0 {
@@ -76,7 +76,7 @@ func TestTripNoticeForARoomScript(t *testing.T) {
 	k.join(noticeRoom, "alice")
 	trip(k)
 	all, _ := k.store.noticesFor(kitBob)
-	if len(all) != 1 || !hasNotice(all, "Your script on the room Workshop was switched off: ", "'enable-room-script'") {
+	if len(all) != 1 || !hasNotice(all, "Your script on the room Workshop was switched off: ", "'script enable' in that room") {
 		t.Fatalf("bob's notices = %q", all)
 	}
 }

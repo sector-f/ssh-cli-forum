@@ -252,7 +252,7 @@ Details worth knowing:
 ```
  SSH session (internal/tui)             internal/service                       internal/storage/sqlite
  ---------------------------   -----------------------------------------   -----------------------------
- program / say / use /         WorldSession  -- WorldAccess interface        world_items.script(_enabled)
+ script / say / use /         WorldSession  -- WorldAccess interface        world_items.script(_enabled)
  examine / ignore ...   --->   WorldHub (publish/subscribe, ignore sets)     world_rooms.script(_enabled)
                                WorldScriptRuntime (ONE run-loop goroutine)   world_object_state
                                   |  owns every script engine                world_item_ignores
@@ -376,7 +376,7 @@ per object, 500 bytes each) and resets on restart.
 ### Authoring flow
 
 ```
- program <item>  (TUI compose mode, draft kept on error)
+ script write [item]  (TUI compose mode, draft kept on error)
    -> WorldSession.SetItemScript / SetRoomScript          internal/service/world_script_session.go
         setScript:  scriptTarget (creator or room owner/admin only)
                     length <= WorldScriptMaxLength (16 KiB)
@@ -388,7 +388,7 @@ per object, 500 bytes each) and resets on restart.
                     runtime.Reload(roomID)  (rebuilds the room's scripts if it is active)
 ```
 
-`enable-script` re-saves the stored source through the same path. A script that
+`script enable` re-saves the stored source through the same path. A script that
 the breaker disabled is re-enabled the same way.
 
 ### Verbs, `use`, `verbs`, examine

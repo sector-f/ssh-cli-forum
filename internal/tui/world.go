@@ -117,72 +117,63 @@ func roomCommands() []command {
 			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listIgnoredItems() }),
 		},
 		{
+			Name: "script", Group: "World",
+			Description: "Read, write and manage scripts on items and on the room. Leave the item out to act on the room's own script.",
+			Subcommands: []command{
+				{
+					Name: "show", Description: "Show a script's source and who last edited it (any member may read any script).",
+					Arguments: []commandArgument{scriptItemArgument("Item whose script to show.")},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.showScript(scriptTargetFor(args)) }),
+				},
+				{
+					Name: "write", Description: "Write a new script, replacing the old one when saved (item creator or room owner).",
+					Arguments: []commandArgument{scriptItemArgument("Item to write a script for.")},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTargetFor(args), false) }),
+				},
+				{
+					Name: "edit", Description: "Edit the existing script: its source is loaded into the draft (/list, /edit N text, /undo).",
+					Arguments: []commandArgument{scriptItemArgument("Item whose script to edit.")},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTargetFor(args), true) }),
+				},
+				{
+					Name: "enable", Description: "Turn a saved script back on (after 'script disable' or an automatic shutdown).",
+					Arguments: []commandArgument{scriptItemArgument("Item whose script to enable.")},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.enableScript(scriptTargetFor(args)) }),
+				},
+				{
+					Name: "disable", Description: "Turn a script off, keeping its source.",
+					Arguments: []commandArgument{scriptItemArgument("Item whose script to disable.")},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.disableScript(scriptTargetFor(args)) }),
+				},
+				{
+					Name: "log", Description: "Show a script's recent log and error lines (its editors only).",
+					Arguments: []commandArgument{scriptItemArgument("Item whose script log to show.")},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.showScriptLog(scriptTargetFor(args)) }),
+				},
+			},
+		},
+		{
 			Name: "program", Group: "World",
-			Description: "Write or replace an item's Lua script (item creator or room owner).",
-			Arguments:   []commandArgument{argument("item", "Item to program.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTarget{slug: args[0]}, false) }),
-		},
-		{
-			Name: "program-room", Group: "World",
-			Description: "Write or replace the current room's Lua script (room owner).",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.startScript(scriptTarget{room: true}, false) }),
-		},
-		{
-			Name: "edit-script", Group: "World",
-			Description: "Edit an item's existing script: its source is loaded into the draft (/list, /edit N text, /undo).",
-			Arguments:   []commandArgument{argument("item", "Item whose script to edit.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTarget{slug: args[0]}, true) }),
-		},
-		{
-			Name: "edit-room-script", Group: "World",
-			Description: "Edit the current room's existing script (room owner); see edit-script.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.startScript(scriptTarget{room: true}, true) }),
-		},
-		{
-			Name: "enable-script", Group: "World",
-			Description: "Re-enable an item's saved script (after unprogram or an automatic shutdown).",
-			Arguments:   []commandArgument{argument("item", "Item whose script to enable.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.enableScript(scriptTarget{slug: args[0]}) }),
-		},
-		{
-			Name: "enable-room-script", Group: "World",
-			Description: "Re-enable the current room's saved script.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.enableScript(scriptTarget{room: true}) }),
-		},
-		{
-			Name: "unprogram", Group: "World",
-			Description: "Disable an item's script, keeping its source.",
-			Arguments:   []commandArgument{argument("item", "Item to disable.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.disableScript(scriptTarget{slug: args[0]}) }),
-		},
-		{
-			Name: "unprogram-room", Group: "World",
-			Description: "Disable the current room's script, keeping its source.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.disableScript(scriptTarget{room: true}) }),
-		},
-		{
-			Name: "show-script", Group: "World",
-			Description: "Show an item's script source.",
-			Arguments:   []commandArgument{argument("item", "Item to inspect.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.showScript(scriptTarget{slug: args[0]}) }),
-		},
-		{
-			Name: "show-room-script", Group: "World",
-			Description: "Show the current room's script source.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.showScript(scriptTarget{room: true}) }),
-		},
-		{
-			Name: "script-log", Group: "World",
-			Description: "Show an item script's recent log and error lines.",
-			Arguments:   []commandArgument{argument("item", "Item to inspect.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.showScriptLog(scriptTarget{slug: args[0]}) }),
-		},
-		{
-			Name: "room-script-log", Group: "World",
-			Description: "Show the current room script's recent log and error lines.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.showScriptLog(scriptTarget{room: true}) }),
+			Description: "Shortcut for 'script write': write or replace an item's (or the room's) Lua script.",
+			Arguments:   []commandArgument{scriptItemArgument("Item to program.")},
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.startScript(scriptTargetFor(args), false) }),
 		},
 	}
+}
+
+// scriptItemArgument is the optional item argument every script command takes:
+// leaving it out means the room's own script.
+func scriptItemArgument(description string) commandArgument {
+	return optionalArgument("item", description+" Leave out for the room's own script.").
+		completedBy(completeCurrentRoomDirectory("items"))
+}
+
+// scriptTargetFor is the object a script command's optional item argument names.
+func scriptTargetFor(args []string) scriptTarget {
+	if len(args) == 0 {
+		return scriptTarget{room: true}
+	}
+	return scriptTarget{slug: args[0]}
 }
 
 // scriptTarget names the object a scripting command acts on: the current room
@@ -726,7 +717,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 		if !item.ScriptUpdatedAt.IsZero() {
 			by += ", last edited " + item.ScriptUpdatedAt.UTC().Format("2006-01-02")
 		}
-		m.addOutput(by + ". Read it with 'show-script " + item.Slug + "'.")
+		m.addOutput(by + ". Read it with 'script show " + item.Slug + "'.")
 		m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'. If it gets noisy, 'ignore " + item.Slug + "' silences it for you.")
 	}
 }

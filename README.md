@@ -175,7 +175,7 @@ Every member can create rooms and place items in any room. A room's owner can ch
 Items and rooms can run a small Lua script. Scripts run on the server, only while someone is in the room, and react to people entering, leaving, and speaking, to a timer, and to custom verbs. Each object has its own persistent memory.
 
 ```text
-program parrot
+script write parrot
 | tick = 30
 | function on_say(ev) self:set("heard", ev.text) end
 | function on_tick(ev)
@@ -189,12 +189,15 @@ End the script with a single `.` on its own line (`..` types a literal `.`), or 
 
 | Command | Description |
 | --- | --- |
-| `program <item>` / `program-room` | Write or replace a script. The item's creator or the room owner (or an administrator) may do this; only the owner or an administrator may program the room itself. |
-| `edit-script <item>` / `edit-room-script` | Like `program`, but starts with the current source loaded into the draft, so you can fix a line instead of retyping everything. |
-| `unprogram <item>` / `unprogram-room` | Disable a script but keep its source. |
-| `enable-script <item>` / `enable-room-script` | Turn a saved script back on (after `unprogram`). The script is compiled again first. |
-| `show-script <item>` / `show-room-script` | Print the script source, with who last edited it and when. **Any member** may read any script. |
-| `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (the script's editors only, because a script may log what it hears; cleared on restart). |
+| `script show [item]` | Print the script source, with who last edited it and when. **Any member** may read any script. |
+| `script write [item]` | Write a new script, replacing the old one when saved (`program [item]` is a shortcut). The item's creator or the room owner (or an administrator) may do this; only the owner or an administrator may script the room itself. |
+| `script edit [item]` | Like `script write`, but starts with the current source loaded into the draft, so you can fix a line instead of retyping everything. |
+| `script disable [item]` | Turn a script off but keep its source. |
+| `script enable [item]` | Turn a saved script back on (after `script disable` or an automatic shutdown). The script is compiled again first. |
+| `script log [item]` | Show recent `log()` output and errors (the script's editors only, because a script may log what it hears; cleared on restart). |
+
+Leave the `[item]` out to act on the room's own script instead of an item's. `help script` lists these; Tab completes the subcommand and the item.
+
 | `notices` | Show new notices about your scripts (for example that one was switched off, and why). Unread notices are also shown when you log in, and at once if you are connected when it happens. |
 | `verbs <item>` | List the custom verbs an item supports. |
 | `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
@@ -208,7 +211,7 @@ Scripts are sandboxed: there is no `os`, `io`, `require`, `load` or `print`, and
 
 Limits: 100ms per handler, 64 MB allocated per handler, about 4 MB of data kept in a script's variables, at most 5 lines of output per event, and 64 memory keys. Each item's output is also throttled: it may say one line per 5 seconds, with a burst of 5 lines available at the start; extra lines are dropped, never delayed or queued, and the count belongs to the item, so reloading its script or emptying the room does not reset it (`room.say`, `room.emote` and `room.tell` each use one). What an item says in direct reply to a member who runs `use` or `examine` on it is throttled separately and more generously: one line per second, with a burst of 5, so a busy item still answers the person talking to it (the two limits are independent: the item's ordinary chatter cannot use up its replies, nor its replies its chatter). A script that has several things to say should send one line, not one line per entry.
 
-Run time is shared fairly between members. Each member earns a fixed amount of script run time (50 ms per second, saved up to 500 ms) and all the scripts they own use it together: an item's script is paid for by the member who created the item, and a room's script by the room's owner. Loading a script and running its handlers both count, and the time is measured on the clock, including time spent waiting on the database. When a member's time runs out, their scripts skip events (nothing is queued or replayed) until it builds up again, `script-log` says so, and `use` on one of their items answers "that item is busy right now; try again in a moment". Other members' scripts are not affected, and a script that stays within its owner's budget is never throttled. Events skipped this way do not count towards the automatic disabling described above. Ordinary errors (including bad input from other members) are only written to `script-log`. A script whose handlers time out five times in a row, or that exceeds a memory limit, is disabled automatically: the reason appears in `script-log`, it stays off after a restart, and the author turns it back on by saving it again or with `enable-script`. A room can hold at most 10 enabled scripted items, and one member can be the creator of at most 20 across all rooms; saving a script beyond either limit is refused.
+Run time is shared fairly between members. Each member earns a fixed amount of script run time (50 ms per second, saved up to 500 ms) and all the scripts they own use it together: an item's script is paid for by the member who created the item, and a room's script by the room's owner. Loading a script and running its handlers both count, and the time is measured on the clock, including time spent waiting on the database. When a member's time runs out, their scripts skip events (nothing is queued or replayed) until it builds up again, `script log` says so, and `use` on one of their items answers "* <item> is busy right now; try again in a moment.". Other members' scripts are not affected, and a script that stays within its owner's budget is never throttled. Events skipped this way do not count towards the automatic disabling described above. Ordinary errors (including bad input from other members) are only written to `script log`. A script whose handlers time out five times in a row, or that exceeds a memory limit, is disabled automatically: the reason appears in `script log` and in a notice to the author (see `notices`), it stays off after a restart, and the author turns it back on by saving it again or with `script enable`. A room can hold at most 10 enabled scripted items, and one member can be the creator of at most 20 across all rooms; saving a script beyond either limit is refused.
 
 Any member can `ignore` any item to silence its script for themselves; a room's own script cannot be ignored. Ignoring never changes what anyone else sees, and chat, arrivals and departures from members are never hidden by it.
 
@@ -216,7 +219,7 @@ Script output is labelled with the object's name (`[parrot]: ...`; emotes and wh
 
 For how the scripting engine and its limits work internally, see [`internal/script/README.md`](internal/script/README.md).
 
-**Privacy:** any script in a room can hear everything said there and can remember it, so treat a room with scripted items as not private. To keep this honest, script source is public: any member can read what any script does (`show-script`, and `examine` names the script's author and verbs), but only the item's creator, the room's owner and administrators can change, enable or disable it or read its log.
+**Privacy:** any script in a room can hear everything said there and can remember it, so treat a room with scripted items as not private. To keep this honest, script source is public: any member can read what any script does (`script show`, and `examine` names the script's author and verbs), but only the item's creator, the room's owner and administrators can change, enable or disable it or read its log.
 
 ## Administrator commands
 

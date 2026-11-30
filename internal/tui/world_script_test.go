@@ -42,6 +42,9 @@ type scriptWorld struct {
 	setCalls       []scriptSave
 	roomSaves      []scriptSave
 
+	reads  []string // the script reads that were made, in order, as "ItemScript slug" etc.
+	logErr error
+
 	scriptInfo *service.ScriptInfo // overrides source/enabled when set
 	readOnly   bool                // the caller may read but not edit
 	scriptErr  error
@@ -88,11 +91,17 @@ func (w *scriptWorld) info() service.ScriptInfo {
 	}
 	return service.ScriptInfo{Source: w.source, Enabled: w.enabled, CanEdit: !w.readOnly}
 }
-func (w *scriptWorld) ItemScript(context.Context, int, string) (service.ScriptInfo, error) {
+func (w *scriptWorld) ItemScript(_ context.Context, _ int, slug string) (service.ScriptInfo, error) {
+	w.reads = append(w.reads, "ItemScript "+slug)
 	return w.info(), w.scriptErr
 }
 func (w *scriptWorld) RoomScript(context.Context, int) (service.ScriptInfo, error) {
+	w.reads = append(w.reads, "RoomScript")
 	return w.info(), w.scriptErr
+}
+func (w *scriptWorld) RoomScriptLog(context.Context, int) ([]string, error) {
+	w.reads = append(w.reads, "RoomScriptLog")
+	return w.logLines, w.logErr
 }
 func (w *scriptWorld) SetItemScript(_ context.Context, _ int, slug, source string, enabled bool) error {
 	w.setCalls = append(w.setCalls, scriptSave{slug, source, enabled})
@@ -102,8 +111,9 @@ func (w *scriptWorld) SetRoomScript(_ context.Context, _ int, source string, ena
 	w.roomSaves = append(w.roomSaves, scriptSave{"", source, enabled})
 	return w.setErr
 }
-func (w *scriptWorld) ItemScriptLog(context.Context, int, string) ([]string, error) {
-	return w.logLines, nil
+func (w *scriptWorld) ItemScriptLog(_ context.Context, _ int, slug string) ([]string, error) {
+	w.reads = append(w.reads, "ItemScriptLog "+slug)
+	return w.logLines, w.logErr
 }
 
 func (w *scriptWorld) TakeScriptNotices(context.Context) ([]service.ScriptNotice, error) {
@@ -207,7 +217,7 @@ func TestProgramReportsOtherErrorsAndLeavesComposeMode(t *testing.T) {
 func TestProgramCancelDiscardsDraft(t *testing.T) {
 	w := &scriptWorld{}
 	m := newScriptModel(w)
-	m.execute("program-room")
+	m.execute("program")
 	m.handleComposition("x = 1")
 	m.handleComposition("/cancel")
 	if m.compose != composeNone || len(w.setCalls)+len(w.roomSaves) != 0 {
@@ -218,7 +228,7 @@ func TestProgramCancelDiscardsDraft(t *testing.T) {
 func TestProgramRoomSavesRoomScript(t *testing.T) {
 	w := &scriptWorld{}
 	m := newScriptModel(w)
-	m.execute("program-room")
+	m.execute("program")
 	m.handleComposition("tick = 60")
 	m.handleComposition(".")
 	if !reflect.DeepEqual(w.roomSaves, []scriptSave{{"", "tick = 60", true}}) {
@@ -229,7 +239,7 @@ func TestProgramRoomSavesRoomScript(t *testing.T) {
 func TestUnprogramDisablesButKeepsSource(t *testing.T) {
 	w := &scriptWorld{source: "tick = 5", enabled: true}
 	m := newScriptModel(w)
-	m.execute("unprogram parrot")
+	m.execute("script disable parrot")
 	if !reflect.DeepEqual(w.setCalls, []scriptSave{{"parrot", "tick = 5", false}}) {
 		t.Fatalf("SetItemScript calls = %#v", w.setCalls)
 	}
@@ -238,14 +248,14 @@ func TestUnprogramDisablesButKeepsSource(t *testing.T) {
 func TestShowScriptAndLog(t *testing.T) {
 	w := &scriptWorld{source: "tick = 5\nlog('x')", enabled: true, logLines: []string{"12:00:00 boom"}}
 	m := newScriptModel(w)
-	m.execute("show-script parrot")
+	m.execute("script show parrot")
 	if out := m.outputText(); !strings.Contains(out, "(enabled)") || !strings.Contains(out, "tick = 5") {
-		t.Fatalf("show-script output = %q", out)
+		t.Fatalf("script show output = %q", out)
 	}
 	m = newScriptModel(w)
-	m.execute("script-log parrot")
+	m.execute("script log parrot")
 	if !strings.Contains(m.outputText(), "12:00:00 boom") {
-		t.Fatalf("script-log output = %q", m.output)
+		t.Fatalf("script log output = %q", m.output)
 	}
 }
 
@@ -257,19 +267,19 @@ func TestShowScriptHeaderNamesTheLastEditor(t *testing.T) {
 		want string
 	}{
 		{"enabled", service.ScriptInfo{Source: "x = 1", Enabled: true, Author: "bob", UpdatedAt: edited, CanEdit: true},
-			"Script for guestbook (enabled) \u2014 last edited by bob on 2026-11-29 14:02"},
+			"Script for guestbook (enabled) — last edited by bob on 2026-11-29 14:02"},
 		{"disabled with a reason", service.ScriptInfo{Source: "x = 1", DisabledReason: "disabled automatically: too slow", Author: "bob", UpdatedAt: edited, CanEdit: true},
-			"Script for guestbook (disabled: disabled automatically: too slow) \u2014 last edited by bob on 2026-11-29 14:02"},
+			"Script for guestbook (disabled: disabled automatically: too slow) — last edited by bob on 2026-11-29 14:02"},
 		{"disabled, no reason recorded", service.ScriptInfo{Source: "x = 1", Author: "bob", UpdatedAt: edited, CanEdit: true},
-			"Script for guestbook (disabled) \u2014 last edited by bob on 2026-11-29 14:02"},
+			"Script for guestbook (disabled) — last edited by bob on 2026-11-29 14:02"},
 		{"unknown author", service.ScriptInfo{Source: "x = 1", Enabled: true, CanEdit: true},
-			"Script for guestbook (enabled) \u2014 last edited by unknown"},
+			"Script for guestbook (enabled) — last edited by unknown"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			info := tc.info
 			m := newScriptModel(&scriptWorld{scriptInfo: &info})
-			m.execute("show-script guestbook")
+			m.execute("script show guestbook")
 			lines := m.output
 			if len(lines) != 2 || lines[0] != tc.want || lines[1] != "x = 1" {
 				t.Fatalf("output = %q\nwant header %q", lines, tc.want)
@@ -278,8 +288,8 @@ func TestShowScriptHeaderNamesTheLastEditor(t *testing.T) {
 	}
 
 	m := newScriptModel(&scriptWorld{scriptInfo: &service.ScriptInfo{Source: "y = 2", Enabled: true, Author: "alice", UpdatedAt: edited, CanEdit: true}})
-	m.execute("show-room-script")
-	if got, want := m.output[0], "Script for the room (enabled) \u2014 last edited by alice on 2026-11-29 14:02"; got != want {
+	m.execute("script show")
+	if got, want := m.output[0], "Script for the room (enabled) — last edited by alice on 2026-11-29 14:02"; got != want {
 		t.Fatalf("room header = %q, want %q", got, want)
 	}
 }
@@ -287,7 +297,7 @@ func TestShowScriptHeaderNamesTheLastEditor(t *testing.T) {
 // The pre-checks that spare a member from typing a script they could not save
 // look at CanEdit, not at whether the source could be read.
 func TestScriptCommandsPreCheckCanEdit(t *testing.T) {
-	for _, line := range []string{"program parrot", "edit-script parrot", "program-room", "edit-room-script", "enable-script parrot", "enable-room-script", "unprogram parrot", "unprogram-room"} {
+	for _, line := range []string{"program parrot", "script write parrot", "script edit parrot", "script write", "script edit", "script enable parrot", "script enable", "script disable parrot", "script disable"} {
 		w := &scriptWorld{scriptInfo: &service.ScriptInfo{Source: "x = 1", Enabled: true, CanEdit: false}}
 		m := newScriptModel(w)
 		m.execute(line)
@@ -306,14 +316,13 @@ func TestScriptCommandsAreRoomScopedAndComplete(t *testing.T) {
 		items: []service.WorldItem{{ID: 1, Slug: "guestbook", Name: "Guestbook"}, {ID: 2, Slug: "parrot", Name: "Parrot"}},
 	})
 	names := commandNamesForContext(m)
-	for _, name := range []string{"verbs", "use", "program", "program-room", "unprogram", "show-script", "script-log",
-		"edit-script", "edit-room-script", "enable-script", "enable-room-script", "ignore", "unignore", "ignored"} {
+	for _, name := range []string{"verbs", "use", "program", "script", "ignore", "unignore", "ignored"} {
 		if !contains(names, name) {
 			t.Errorf("room commands are missing %q", name)
 		}
 	}
 	atRoot := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	for _, name := range []string{"program", "ignore", "unignore", "ignored"} {
+	for _, name := range []string{"program", "script", "ignore", "unignore", "ignored"} {
 		if contains(commandNamesForContext(atRoot), name) {
 			t.Errorf("%s is available outside a room", name)
 		}
@@ -417,7 +426,7 @@ func TestExamineShowsVerbsAndScriptAuthor(t *testing.T) {
 	m := newScriptModel(&scriptWorld{examineItem: scripted})
 	m.execute("examine guestbook")
 	out := m.outputText()
-	for _, want := range []string{"Verbs: sign, read", "Script by bob, last edited 2026-11-29.", "Read it with 'show-script guestbook'"} {
+	for _, want := range []string{"Verbs: sign, read", "Script by bob, last edited 2026-11-29.", "Read it with 'script show guestbook'"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("examine output missing %q:\n%s", want, out)
 		}
@@ -447,7 +456,7 @@ func TestExamineShowsVerbsAndScriptAuthor(t *testing.T) {
 func TestShowScriptWorksForAMemberWhoCannotEdit(t *testing.T) {
 	w := &scriptWorld{scriptInfo: &service.ScriptInfo{Source: "x = 1", Enabled: true, Author: "bob", CanEdit: false}}
 	m := newScriptModel(w)
-	m.execute("show-script guestbook")
+	m.execute("script show guestbook")
 	if out := m.outputText(); !strings.Contains(out, "x = 1") || !strings.Contains(out, "last edited by bob") {
 		t.Fatalf("output = %q", out)
 	}
@@ -597,7 +606,7 @@ func TestDraftCommandsDoNotAffectOtherCompositions(t *testing.T) {
 func TestEditScriptPreloadsDraft(t *testing.T) {
 	w := &scriptWorld{source: "tick = 30\nfunction on_tick()\nend", enabled: false}
 	m := newScriptModel(w)
-	m.execute("edit-script parrot")
+	m.execute("script edit parrot")
 	if m.compose != composeScript || !reflect.DeepEqual(m.draftLines, []string{"tick = 30", "function on_tick()", "end"}) {
 		t.Fatalf("compose=%v draft=%q; output=%q", m.compose, m.draftLines, m.output)
 	}
@@ -612,9 +621,9 @@ func TestEditScriptPreloadsDraft(t *testing.T) {
 
 	w = &scriptWorld{source: "tick = 5"}
 	m = newScriptModel(w)
-	m.execute("edit-room-script")
+	m.execute("script edit")
 	if m.compose != composeScript || !reflect.DeepEqual(m.draftLines, []string{"tick = 5"}) || !m.draftScript.room {
-		t.Fatalf("edit-room-script: compose=%v draft=%q target=%+v", m.compose, m.draftLines, m.draftScript)
+		t.Fatalf("script edit: compose=%v draft=%q target=%+v", m.compose, m.draftLines, m.draftScript)
 	}
 	typeLines(m, ".")
 	if !reflect.DeepEqual(w.roomSaves, []scriptSave{{"", "tick = 5", true}}) {
@@ -623,16 +632,16 @@ func TestEditScriptPreloadsDraft(t *testing.T) {
 
 	// Editing a script that does not exist yet just starts an empty draft.
 	m = newScriptModel(&scriptWorld{})
-	m.execute("edit-script parrot")
+	m.execute("script edit parrot")
 	if m.compose != composeScript || len(m.draftLines) != 0 {
-		t.Fatalf("edit-script without a script: compose=%v draft=%q", m.compose, m.draftLines)
+		t.Fatalf("script edit without a script: compose=%v draft=%q", m.compose, m.draftLines)
 	}
 }
 
 func TestEnableScript(t *testing.T) {
 	w := &scriptWorld{source: "tick = 5", enabled: false}
 	m := newScriptModel(w)
-	m.execute("enable-script parrot")
+	m.execute("script enable parrot")
 	if !reflect.DeepEqual(w.setCalls, []scriptSave{{"parrot", "tick = 5", true}}) {
 		t.Fatalf("SetItemScript calls = %#v", w.setCalls)
 	}
@@ -642,7 +651,7 @@ func TestEnableScript(t *testing.T) {
 
 	w = &scriptWorld{source: "tick = 5"}
 	m = newScriptModel(w)
-	m.execute("enable-room-script")
+	m.execute("script enable")
 	if !reflect.DeepEqual(w.roomSaves, []scriptSave{{"", "tick = 5", true}}) {
 		t.Fatalf("SetRoomScript calls = %#v", w.roomSaves)
 	}
@@ -650,7 +659,7 @@ func TestEnableScript(t *testing.T) {
 	// Nothing saved: nothing to enable.
 	w = &scriptWorld{}
 	m = newScriptModel(w)
-	m.execute("enable-script parrot")
+	m.execute("script enable parrot")
 	if !strings.Contains(m.outputText(), "There is no script to enable.") || len(w.setCalls) != 0 {
 		t.Fatalf("output = %q, calls = %v", m.output, w.setCalls)
 	}
@@ -658,7 +667,7 @@ func TestEnableScript(t *testing.T) {
 	// Errors from the service (caps, compile checks) are surfaced.
 	w = &scriptWorld{source: "tick = 5", setErr: fmt.Errorf("%w: this room already has the maximum of 10", service.ErrTooManyScripts)}
 	m = newScriptModel(w)
-	m.execute("enable-script parrot")
+	m.execute("script enable parrot")
 	if !strings.Contains(m.outputText(), "Error: too many scripted items") {
 		t.Fatalf("output = %q", m.output)
 	}
@@ -716,4 +725,178 @@ func TestWelcomeShowsUnreadNoticesExactlyOnce(t *testing.T) {
 	}
 	// And without a world there is nothing to ask.
 	(&sessionModel{ctx: context.Background()}).welcomeNotices()
+}
+
+// Each script subcommand reaches the right service method, for an item and, with
+// the item left out, for the room.
+func TestScriptSubcommandsReachTheRightServiceMethods(t *testing.T) {
+	const src = "tick = 5"
+	cases := []struct {
+		line      string
+		reads     []string
+		itemSaves []scriptSave
+		roomSaves []scriptSave
+		composing bool
+		draft     []string
+		out       string
+	}{
+		{line: "script show parrot", reads: []string{"ItemScript parrot"}, out: src},
+		{line: "script show", reads: []string{"RoomScript"}, out: src},
+		{line: "script write parrot", reads: []string{"ItemScript parrot"}, composing: true},
+		{line: "script write", reads: []string{"RoomScript"}, composing: true},
+		{line: "program parrot", reads: []string{"ItemScript parrot"}, composing: true},
+		{line: "program", reads: []string{"RoomScript"}, composing: true},
+		{line: "script edit parrot", reads: []string{"ItemScript parrot"}, composing: true, draft: []string{src}},
+		{line: "script edit", reads: []string{"RoomScript"}, composing: true, draft: []string{src}},
+		{line: "script enable parrot", reads: []string{"ItemScript parrot"}, itemSaves: []scriptSave{{"parrot", src, true}}, out: "Script enabled for parrot."},
+		{line: "script enable", reads: []string{"RoomScript"}, roomSaves: []scriptSave{{"", src, true}}, out: "Script enabled for the room."},
+		{line: "script disable parrot", reads: []string{"ItemScript parrot"}, itemSaves: []scriptSave{{"parrot", src, false}}, out: "Script disabled for parrot."},
+		{line: "script disable", reads: []string{"RoomScript"}, roomSaves: []scriptSave{{"", src, false}}, out: "Script disabled for the room."},
+		{line: "script log parrot", reads: []string{"ItemScriptLog parrot"}, out: "12:00:00 boom"},
+		{line: "script log", reads: []string{"RoomScriptLog"}, out: "12:00:00 boom"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.line, func(t *testing.T) {
+			w := &scriptWorld{source: src, logLines: []string{"12:00:00 boom"}}
+			m := newScriptModel(w)
+			m.execute(tc.line)
+			if !reflect.DeepEqual(w.reads, tc.reads) {
+				t.Errorf("service reads = %q, want %q", w.reads, tc.reads)
+			}
+			if !reflect.DeepEqual(w.setCalls, tc.itemSaves) || !reflect.DeepEqual(w.roomSaves, tc.roomSaves) {
+				t.Errorf("saves = %v / %v, want %v / %v", w.setCalls, w.roomSaves, tc.itemSaves, tc.roomSaves)
+			}
+			if (m.compose == composeScript) != tc.composing || !reflect.DeepEqual(m.draftLines, tc.draft) {
+				t.Errorf("compose=%v draft=%q, want composing=%v draft=%q", m.compose, m.draftLines, tc.composing, tc.draft)
+			}
+			if tc.out != "" && !strings.Contains(m.outputText(), tc.out) {
+				t.Errorf("output = %q, want it to contain %q", m.outputText(), tc.out)
+			}
+			if tc.composing && m.draftScript.room != (len(tc.reads) == 1 && tc.reads[0] == "RoomScript") {
+				t.Errorf("draft target = %+v", m.draftScript)
+			}
+		})
+	}
+}
+
+// Errors from the service (permission, a missing item) are shown, and nothing is saved.
+func TestScriptSubcommandsReportServiceErrors(t *testing.T) {
+	for _, line := range []string{"script show parrot", "script show", "script write parrot", "script edit", "script enable parrot", "script disable", "program parrot"} {
+		w := &scriptWorld{scriptErr: service.ErrItemNotFound}
+		m := newScriptModel(w)
+		m.execute(line)
+		if got, want := m.outputText(), "Error: "+service.ErrItemNotFound.Error(); got != want {
+			t.Errorf("%q printed %q, want %q", line, got, want)
+		}
+		if len(w.setCalls)+len(w.roomSaves) != 0 || m.compose != composeNone {
+			t.Errorf("%q saved or started composing despite the error", line)
+		}
+	}
+	for _, line := range []string{"script log parrot", "script log"} {
+		m := newScriptModel(&scriptWorld{logErr: service.ErrPermissionDenied})
+		m.execute(line)
+		if got, want := m.outputText(), "Error: "+service.ErrPermissionDenied.Error(); got != want {
+			t.Errorf("%q printed %q, want %q", line, got, want)
+		}
+	}
+	// A save refused by the service (say, the caller is no longer allowed) is shown.
+	w := &scriptWorld{source: "x = 1", setErr: service.ErrPermissionDenied}
+	m := newScriptModel(w)
+	m.execute("script enable parrot")
+	if got, want := m.outputText(), "Error: "+service.ErrPermissionDenied.Error(); got != want {
+		t.Errorf("a refused save printed %q, want %q", got, want)
+	}
+}
+
+// The hyphenated commands are gone.
+func TestOldScriptCommandsAreGone(t *testing.T) {
+	for _, name := range []string{"program-room", "edit-script", "edit-room-script", "enable-script", "enable-room-script",
+		"unprogram", "unprogram-room", "show-script", "show-room-script", "script-log", "room-script-log"} {
+		m := newScriptModel(&scriptWorld{})
+		m.execute(name + " parrot")
+		if got := m.outputText(); !strings.HasPrefix(got, "Unknown command: "+name) {
+			t.Errorf("%q printed %q, want Unknown command", name, got)
+		}
+		if contains(commandNamesForContext(m), name) {
+			t.Errorf("%q is still offered", name)
+		}
+	}
+}
+
+func TestScriptCommandHelp(t *testing.T) {
+	m := newScriptModel(&scriptWorld{})
+	m.help([]string{"script"})
+	out := m.outputText()
+	for _, want := range []string{"script —", "Usage: script <subcommand>", "Subcommands:",
+		"script show [item]", "script write [item]", "script edit [item]", "script enable [item]", "script disable [item]", "script log [item]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help script lacks %q:\n%s", want, out)
+		}
+	}
+
+	m = newScriptModel(&scriptWorld{})
+	m.help([]string{"script", "write"})
+	out = m.outputText()
+	for _, want := range []string{"Usage: script write [item]", "Leave out for the room's own script."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help script write lacks %q:\n%s", want, out)
+		}
+	}
+
+	// The overview lists the subcommands under World, and program next to them.
+	m = newScriptModel(&scriptWorld{})
+	m.help(nil)
+	out = m.outputText()
+	for _, want := range []string{"script show [item]", "script log [item]", "program [item]"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help overview lacks %q:\n%s", want, out)
+		}
+	}
+	// And a bare "script" says what to type.
+	m = newScriptModel(&scriptWorld{})
+	m.execute("script")
+	if got := m.outputText(); !strings.Contains(got, "Usage: script <subcommand>") {
+		t.Errorf("bare script printed %q", got)
+	}
+	m = newScriptModel(&scriptWorld{})
+	m.execute("script frobnicate")
+	if got := m.outputText(); !strings.Contains(got, "Unknown script subcommand: frobnicate") {
+		t.Errorf("unknown subcommand printed %q", got)
+	}
+}
+
+func TestScriptCompletion(t *testing.T) {
+	m := newScriptModel(&scriptWorld{
+		room:  service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop"},
+		items: []service.WorldItem{{ID: 1, Slug: "guestbook", Name: "Guestbook"}, {ID: 2, Slug: "parrot", Name: "Parrot"}},
+	})
+	if got := displayCompletionCandidates(m.completionOptions([]string{"script"}, "")); !reflect.DeepEqual(got, []string{"disable", "edit", "enable", "log", "show", "write"}) {
+		t.Fatalf("script subcommand candidates = %v", got)
+	}
+	if got := displayCompletionCandidates(m.completionOptions([]string{"script"}, "e")); !reflect.DeepEqual(got, []string{"edit", "enable"}) {
+		t.Fatalf("subcommands starting with e = %v", got)
+	}
+	for _, sub := range []string{"show", "write", "edit", "enable", "disable", "log"} {
+		got := displayCompletionCandidates(m.completionOptions([]string{"script", sub}, "g"))
+		if !reflect.DeepEqual(got, []string{"guestbook"}) {
+			t.Errorf("script %s g -> %v, want [guestbook]", sub, got)
+		}
+		if got := displayCompletionCandidates(m.completionOptions([]string{"script", sub}, "")); !reflect.DeepEqual(got, []string{"guestbook", "parrot"}) {
+			t.Errorf("script %s <TAB> -> %v, want the room's items", sub, got)
+		}
+		// Only one item argument: nothing more to complete after it.
+		if got := m.completionOptions([]string{"script", sub, "parrot"}, ""); len(got) != 0 {
+			t.Errorf("script %s parrot <TAB> offered %v", sub, got)
+		}
+	}
+	if got := displayCompletionCandidates(m.completionOptions([]string{"program"}, "p")); !reflect.DeepEqual(got, []string{"parrot"}) {
+		t.Errorf("program p -> %v", got)
+	}
+	// Typing it through the real tab handler completes the subcommand name.
+	m.input.SetValue("script wr")
+	m.input.CursorEnd()
+	m.completeInput()
+	if got := m.input.Value(); got != "script write " {
+		t.Errorf("tab completed %q, want %q", got, "script write ")
+	}
 }
