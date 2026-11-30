@@ -9,18 +9,18 @@ import (
 func roomCommands() []command {
 	return []command{
 		{
-			Name: "look", Group: "World",
+			Name: "look", Group: "Room",
 			Description: "Look around the current room.",
 			Handler:     commandCallNoArgs(func(m *sessionModel) { m.lookWorldRoom() }),
 		},
 		{
-			Name: "say", Group: "World",
+			Name: "say", Group: "Room",
 			Description: "Say something to everyone in the current room.",
 			Arguments:   []commandArgument{variadicArgument("message", "Message to send.")},
 			Handler:     commandCall(func(m *sessionModel, args []string) { m.sayInWorldRoom(args) }),
 		},
 		{
-			Name: "place-item", Group: "World",
+			Name: "place-item", Group: "Room",
 			Description: "Place an item in the current room.",
 			Arguments: []commandArgument{
 				argument("name", "Item name."),
@@ -29,19 +29,19 @@ func roomCommands() []command {
 			Handler: commandCall(func(m *sessionModel, args []string) { m.placeWorldItem(args) }),
 		},
 		{
-			Name: "describe", Group: "World",
+			Name: "describe", Group: "Room",
 			Description: "Change the current room's description.",
 			Arguments:   []commandArgument{variadicArgument("description", "New room description.")},
 			Handler:     commandCall(func(m *sessionModel, args []string) { m.describeWorldRoom(args) }),
 		},
 		{
-			Name: "examine", Group: "World",
+			Name: "examine", Group: "Room",
 			Description: "Read an item's description.",
 			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeCurrentRoomDirectory("items"))},
 			Handler:     commandCall(func(m *sessionModel, args []string) { m.examineWorldItem(args) }),
 		},
 		{
-			Name: "remove-item", Group: "World",
+			Name: "remove-item", Group: "Room",
 			Description: "Remove an item you placed, or any item in a room you own.",
 			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeCurrentRoomDirectory("items"))},
 			Handler:     commandCall(func(m *sessionModel, args []string) { m.removeWorldItem(args) }),
