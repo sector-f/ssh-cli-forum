@@ -13,9 +13,8 @@ import (
 
 var (
 	ErrRoomNotFound           = errors.New("room not found")
-	ErrRoomExists             = errors.New("a room with that name already exists")
-	ErrRoomNameInvalid        = errors.New("room name is invalid")
 	ErrRoomDescriptionTooLong = errors.New("room description is too long")
+	ErrRoomFull               = errors.New("this room is full")
 	ErrRoomClosed             = errors.New("only the room's owner can place items here")
 	ErrItemNotFound           = errors.New("item not found")
 	ErrItemExists             = errors.New("an item with that name already exists")
@@ -28,6 +27,11 @@ var (
 )
 
 const (
+	// WorldCommonsID is the shared room that belongs to nobody.
+	WorldCommonsID = 1
+	// WorldMaxItemsPerRoom caps how many items a room can hold.
+	WorldMaxItemsPerRoom = 50
+
 	WorldNameMaxLength        = 80
 	WorldDescriptionMaxLength = 2000
 	WorldMessageMaxLength     = 1000
@@ -36,14 +40,21 @@ const (
 
 var nextWorldSessionID atomic.Uint64
 
+// WorldRoom is a member's personal room (OwnerID set) or the commons (OwnerID 0).
 type WorldRoom struct {
 	ID          int
-	Slug        string
-	Name        string
-	Description string
 	OwnerID     int
 	Owner       string
+	Description string
+	Open        bool
 	CreatedAt   time.Time
+}
+
+func (r WorldRoom) Title() string {
+	if r.ID == WorldCommonsID {
+		return "The Commons"
+	}
+	return r.Owner + "'s room"
 }
 
 type WorldItem struct {
@@ -58,9 +69,7 @@ type WorldItem struct {
 }
 
 type WorldStore interface {
-	CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error
-	ListWorldRooms(ctx context.Context) ([]WorldRoom, error)
-	GetWorldRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
+	GetWorldUserRoom(ctx context.Context, username string) (WorldRoom, error)
 	GetWorldRoomByID(ctx context.Context, id int) (WorldRoom, error)
 	UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error
 	CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error
@@ -71,9 +80,8 @@ type WorldStore interface {
 
 // WorldAccess is the authenticated interface used by a terminal session.
 type WorldAccess interface {
-	ListRooms(ctx context.Context) ([]WorldRoom, error)
-	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
-	CreateRoom(ctx context.Context, name, description string) (WorldRoom, error)
+	Room(ctx context.Context, roomID int) (WorldRoom, error)
+	UserRoom(ctx context.Context, username string) (WorldRoom, error)
 	SetRoomDescription(ctx context.Context, roomID int, description string) error
 	CreateItem(ctx context.Context, roomID int, name, description string) error
 	ListItems(ctx context.Context, roomID int) ([]WorldItem, error)
@@ -114,38 +122,18 @@ func (s *WorldSession) actor(ctx context.Context) (User, error) {
 	return ResolveActor(ctx, s.users, s.actorID)
 }
 
-func (s *WorldSession) ListRooms(ctx context.Context) ([]WorldRoom, error) {
-	if _, err := s.actor(ctx); err != nil {
-		return nil, err
-	}
-	return s.store.ListWorldRooms(ctx)
-}
-
-func (s *WorldSession) GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error) {
+func (s *WorldSession) Room(ctx context.Context, roomID int) (WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	return s.store.GetWorldRoomBySlug(ctx, Slugify(slug))
+	return s.roomByID(ctx, roomID)
 }
 
-func (s *WorldSession) CreateRoom(ctx context.Context, name, description string) (WorldRoom, error) {
-	user, err := s.actor(ctx)
-	if err != nil {
+func (s *WorldSession) UserRoom(ctx context.Context, username string) (WorldRoom, error) {
+	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	name = strings.TrimSpace(name)
-	description = strings.TrimSpace(description)
-	slug := Slugify(name)
-	if name == "" || slug == "" || len([]rune(name)) > WorldNameMaxLength {
-		return WorldRoom{}, ErrRoomNameInvalid
-	}
-	if len([]rune(description)) > WorldDescriptionMaxLength {
-		return WorldRoom{}, ErrRoomDescriptionTooLong
-	}
-	if err := s.store.CreateWorldRoom(ctx, slug, name, description, user.ID); err != nil {
-		return WorldRoom{}, err
-	}
-	return s.store.GetWorldRoomBySlug(ctx, slug)
+	return s.store.GetWorldUserRoom(ctx, username)
 }
 
 func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, description string) error {
@@ -157,7 +145,7 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 	if err != nil {
 		return err
 	}
-	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
+	if err := requireCanDescribeRoom(user, room); err != nil {
 		return err
 	}
 	description = strings.TrimSpace(description)
@@ -182,6 +170,13 @@ func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, descrip
 	}
 	if err := requireCanPlaceItem(user, room); err != nil {
 		return err
+	}
+	existing, err := s.store.ListWorldItems(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if len(existing) >= WorldMaxItemsPerRoom {
+		return ErrRoomFull
 	}
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 	slug := Slugify(name)
@@ -230,10 +225,8 @@ func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) 
 	if err != nil {
 		return err
 	}
-	if item.CreatorID != user.ID {
-		if err := requireRoomOwnerOrAdmin(user, room); err != nil {
-			return err
-		}
+	if err := requireCanRemoveItem(user, room, item); err != nil {
+		return err
 	}
 	return s.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
 }

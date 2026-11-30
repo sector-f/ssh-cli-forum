@@ -84,12 +84,6 @@ type inheritedCommandProvider interface {
 var (
 	_ staticDirectory = (*rootDirectory)(nil)
 
-	_ staticDirectory = (*worldDirectory)(nil)
-	_ displayable     = (*worldDirectory)(nil)
-
-	_ directory   = (*roomsDirectory)(nil)
-	_ displayable = (*roomsDirectory)(nil)
-
 	_ staticDirectory          = (*roomObject)(nil)
 	_ displayable              = (*roomObject)(nil)
 	_ inheritedCommandProvider = (*roomObject)(nil)
@@ -107,6 +101,7 @@ var (
 
 	_ directory = (*usersDirectory)(nil)
 
+	_ directory   = (*userObject)(nil)
 	_ displayable = (*userObject)(nil)
 )
 
@@ -152,6 +147,37 @@ type userObject struct {
 }
 
 func (u userObject) Commands() []command { return nil }
+
+func (u userObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if name != "room" {
+		return nil, fmt.Errorf("no such entry: %s", name)
+	}
+	room, err := u.room(fs)
+	if err != nil {
+		return nil, err
+	}
+	return room.object, nil
+}
+
+func (u userObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	room, err := u.room(fs)
+	if err != nil {
+		return nil, err
+	}
+	return []filesystemEntry{room}, nil
+}
+
+func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
+	world, err := fs.worldSession()
+	if err != nil {
+		return filesystemEntry{}, err
+	}
+	room, err := world.UserRoom(fs.model.ctx, u.username)
+	if err != nil {
+		return filesystemEntry{}, err
+	}
+	return filesystemEntry{name: "room", object: roomObject{id: room.ID}}, nil
+}
 
 func (u userObject) Display(fs virtualFilesystem) (string, error) {
 	users, err := fs.userSession()
@@ -271,81 +297,14 @@ func (rootDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
-		{name: "world", object: worldDirectory{}},
+		{name: "chat", object: roomObject{id: service.WorldCommonsID}},
 	}
 }
 
-type worldDirectory struct{}
-
-func (worldDirectory) Commands() []command { return worldCommands() }
-
-func (worldDirectory) Children() []filesystemEntry {
-	return []filesystemEntry{{name: "rooms", object: roomsDirectory{}}}
-}
-
-func (d worldDirectory) Display(fs virtualFilesystem) (string, error) {
-	return (roomsDirectory{}).Display(fs)
-}
-
-type roomsDirectory struct{}
-
-func (roomsDirectory) Commands() []command { return nil }
-
-func (roomsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	room, err := world.GetRoomBySlug(fs.model.ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return roomObject{id: room.ID, slug: room.Slug}, nil
-}
-
-func (roomsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	rooms, err := world.ListRooms(fs.model.ctx)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]filesystemEntry, 0, len(rooms))
-	for _, room := range rooms {
-		entries = append(entries, filesystemEntry{name: room.Slug, object: roomObject{id: room.ID, slug: room.Slug}})
-	}
-	return entries, nil
-}
-
-func (roomsDirectory) Display(fs virtualFilesystem) (string, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return "", err
-	}
-	rooms, err := world.ListRooms(fs.model.ctx)
-	if err != nil {
-		return "", err
-	}
-	if len(rooms) == 0 {
-		return "The world is empty. Use 'create-room' here to create the first room.", nil
-	}
-	var content strings.Builder
-	content.WriteString("ROOM                 OWNER                DESCRIPTION\n")
-	for _, room := range rooms {
-		description := room.Description
-		if len([]rune(description)) > 48 {
-			description = string([]rune(description)[:45]) + "..."
-		}
-		fmt.Fprintf(&content, "%-20s %-20s %s\n", room.Slug, room.Owner, description)
-	}
-	return strings.TrimRight(content.String(), "\n"), nil
-}
-
+// roomObject is a member's personal room or the commons; they are the same kind of
+// thing and differ only in their data.
 type roomObject struct {
-	id   int
-	slug string
+	id int
 }
 
 func (roomObject) Commands() []command { return roomCommands() }
@@ -363,7 +322,7 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	room, err := world.GetRoomBySlug(fs.model.ctx, r.slug)
+	room, err := world.Room(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
@@ -377,7 +336,8 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	}
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "%s\n%s\n", room.Name, strings.Repeat("-", len([]rune(room.Name))))
+	title := room.Title()
+	fmt.Fprintf(&content, "%s\n%s\n", title, strings.Repeat("-", len([]rune(title))))
 	if room.Description != "" {
 		fmt.Fprintf(&content, "%s\n", room.Description)
 	}
@@ -397,7 +357,6 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 			fmt.Fprintf(&content, "  %s\n", occupant.Username)
 		}
 	}
-	fmt.Fprintf(&content, "\nOwner: %s", room.Owner)
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 

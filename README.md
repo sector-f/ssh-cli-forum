@@ -118,8 +118,9 @@ The forum is organized as a browsable path tree:
 - `/boards/<slug>` is a board. Use `show` to see its description and topics, or `ls` to list its topic IDs.
 - `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile.
-- `/world` contains the shared world. Use `cd /world` to create rooms and `show` to list the rooms.
-- `/world/rooms/<slug>` is a room. Its `items/` directory exposes the things in the room.
+- `/chat` is the commons, a room everyone can talk and build in.
+- `/users/<username>/room` is that member's own room. Anyone can visit it; only its owner (and administrators) can build in it.
+- A room's `items/` directory exposes the things in it.
 
 For example, these commands display the topics in the General Discussion board and open topic 42:
 
@@ -139,28 +140,24 @@ From inside a board, run `new`. Enter a title, then enter the body one line at a
 
 From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies; use `help delete-topic` and `help delete-reply` for command usage.
 
-### Shared world
+### Rooms
 
-The shared world starts empty. Members can create rooms, leave described items for others to discover, and talk with people in the same room. Rooms and items persist across sessions and server restarts. Room occupancy and room conversation are live: people appear in a room only while connected there, and room messages are not stored as history. Everyone in a room sees a line when another member enters or leaves it.
+Every member has a personal room at `/users/<username>/room`, and everyone shares the commons at `/chat`. Rooms hold items (a name and a description), and rooms and items persist across sessions and server restarts. A room holds at most 50 items.
 
-From `/world`, create a room with `create-room`:
-
-```text
-cd /world
-create-room "Workshop" "A cluttered workshop filled with old electronics."
-```
-
-Then enter the room and explore it:
+Use `cd` to move between rooms, then explore:
 
 ```text
-cd /world/rooms/workshop
+cd /users/alice/room
 look
 place-item "strange device" "A small device covered in unfamiliar markings."
 examine strange-device
 say Hello, everyone.
 ```
 
-Every member can create rooms, but only a room's owner (or an administrator) can place items in it. A room's owner can change its description with `describe`. The member who placed an item can remove it with `remove-item`; the room owner and administrators can remove any item in that room.
+- `look` shows the room's title, description, items, and the people in it.
+- `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
+- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can only look around and talk. In the commons everyone can place items, and an item's creator can remove it. Only administrators can `describe` the commons or remove other people's items there.
+- `examine` reads an item's description.
 
 ## Administrator commands
 

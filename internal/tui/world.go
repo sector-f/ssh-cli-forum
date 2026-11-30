@@ -1,25 +1,10 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
-
-func worldCommands() []command {
-	return []command{
-		{
-			Name: "create-room", Group: "World",
-			Description: "Create a room in the shared world.",
-			Arguments: []commandArgument{
-				argument("name", "Room name."),
-				optionalArgument("description", "Room description."),
-			},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.createWorldRoom(args) }),
-		},
-	}
-}
 
 func roomCommands() []command {
 	return []command{
@@ -64,30 +49,23 @@ func roomCommands() []command {
 	}
 }
 
-func (m *sessionModel) createWorldRoom(args []string) {
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
-		return
+// currentWorldRoomNode walks up from the current location to the node of the room
+// the member is in.
+func (m *sessionModel) currentWorldRoomNode() (*pathNode, bool) {
+	for node := m.currentLocation(); node != nil; node = node.Parent() {
+		if _, ok := node.object.(roomObject); ok {
+			return node, true
+		}
 	}
-	description := ""
-	if len(args) == 2 {
-		description = args[1]
-	}
-	room, err := m.world.CreateRoom(m.ctx, args[0], description)
-	if err != nil {
-		m.fail(err)
-		return
-	}
-	m.addOutput(fmt.Sprintf("Created room: /world/rooms/%s", room.Slug))
+	return nil, false
 }
 
 func (m *sessionModel) currentWorldRoom() (roomObject, bool) {
-	for node := m.currentLocation(); node != nil; node = node.Parent() {
-		if room, ok := node.object.(roomObject); ok {
-			return room, true
-		}
+	node, ok := m.currentWorldRoomNode()
+	if !ok {
+		return roomObject{}, false
 	}
-	return roomObject{}, false
+	return node.object.(roomObject), true
 }
 
 // requireWorldRoom returns the current room, or reports why none is usable and

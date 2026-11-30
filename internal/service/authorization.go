@@ -95,10 +95,28 @@ func requireRoomOwnerOrAdmin(user User, room WorldRoom) error {
 	return ErrPermissionDenied
 }
 
-// requireCanPlaceItem allows the room's owner and administrators to place items.
+// requireCanPlaceItem allows anyone in an open room; otherwise the room's owner
+// or an administrator.
 func requireCanPlaceItem(user User, room WorldRoom) error {
+	if room.Open && ValidateUserRole(user.Role) == nil {
+		return nil
+	}
 	if requireRoomOwnerOrAdmin(user, room) != nil {
 		return ErrRoomClosed
 	}
 	return nil
+}
+
+// requireCanRemoveItem allows the item's creator, the room's owner, or an administrator.
+func requireCanRemoveItem(user User, room WorldRoom, item WorldItem) error {
+	if item.CreatorID == user.ID {
+		return nil
+	}
+	return requireRoomOwnerOrAdmin(user, room)
+}
+
+// requireCanDescribeRoom allows the room's owner or an administrator. The commons
+// has no owner (OwnerID 0, user ids start at 1), so only administrators.
+func requireCanDescribeRoom(user User, room WorldRoom) error {
+	return requireRoomOwnerOrAdmin(user, room)
 }

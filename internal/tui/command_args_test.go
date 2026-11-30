@@ -72,7 +72,6 @@ func TestCommandArgumentsAreWellFormed(t *testing.T) {
 		commandRegistry(),
 		boardCommands(),
 		threadCommands(),
-		worldCommands(),
 		roomCommands(),
 	}
 

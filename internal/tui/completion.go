@@ -329,11 +329,11 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 		if m == nil {
 			return nil, nil
 		}
-		room, ok := m.currentWorldRoom()
+		node, ok := m.currentWorldRoomNode()
 		if !ok {
 			return nil, nil
 		}
-		return completeDirectory("/world/rooms/"+room.slug+"/"+directoryName)(m, prefix)
+		return completeDirectory(node.Path()+"/"+directoryName)(m, prefix)
 	}
 }
 

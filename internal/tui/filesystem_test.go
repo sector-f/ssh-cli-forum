@@ -174,15 +174,15 @@ func TestFilesystemDoesNotExposeRecentAsAnAlternateTopicPath(t *testing.T) {
 
 func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 	world := &testWorldAccess{room: service.WorldRoom{
-		ID: 1, Slug: "workshop", Name: "Workshop",
-		Description: "The current description.", Owner: "alice",
+		ID: 1, OwnerID: 2, Owner: "alice",
+		Description: "The current description.",
 	}}
 	model := &sessionModel{ctx: context.Background(), world: world}
 	fs := virtualFilesystem{model: model}
 
 	// The object holds only identity, so Display has nothing to render but the
 	// state it loads from the service.
-	content, err := roomObject{id: 1, slug: "workshop"}.Display(fs)
+	content, err := roomObject{id: 1}.Display(fs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,11 +193,16 @@ func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 
 type testWorldAccess struct {
 	service.WorldAccess
-	room service.WorldRoom
+	room     service.WorldRoom
+	userRoom service.WorldRoom
 }
 
-func (w *testWorldAccess) GetRoomBySlug(context.Context, string) (service.WorldRoom, error) {
+func (w *testWorldAccess) Room(context.Context, int) (service.WorldRoom, error) {
 	return w.room, nil
+}
+
+func (w *testWorldAccess) UserRoom(context.Context, string) (service.WorldRoom, error) {
+	return w.userRoom, nil
 }
 
 func (w *testWorldAccess) ListItems(context.Context, int) ([]service.WorldItem, error) {

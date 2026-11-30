@@ -144,9 +144,7 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 
 func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	root := rootNode()
-	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
-	rooms := &pathNode{name: "rooms", object: roomsDirectory{}, parent: world}
-	room := &pathNode{name: "workshop", object: roomObject{id: 1, slug: "workshop"}, parent: rooms}
+	room := &pathNode{name: "chat", object: roomObject{id: 1}, parent: root}
 	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
 
 	board := boardNode(service.Board{ID: 1, Slug: "general"})
@@ -158,13 +156,12 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 		role     string
 		want     []string
 	}{
-		{name: "world location", location: world, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
 		{name: "room location", location: room, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
 		{name: "inherited room commands", location: items, role: service.RoleMember, want: []string{"World", "General", "Navigation", "Posting"}},
 		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Posting"}},
 		{name: "topic location shadows global posting command", location: topic, role: service.RoleMember, want: []string{"Topic", "General", "Navigation"}},
 		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Posting", "Administration"}},
-		{name: "administrator in world", location: world, role: service.RoleAdmin, want: []string{"World", "General", "Navigation", "Posting", "Administration"}},
+		{name: "administrator in a room", location: room, role: service.RoleAdmin, want: []string{"World", "General", "Navigation", "Posting", "Administration"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := &sessionModel{
@@ -303,8 +300,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 
 	member.output = nil
 	member.execute("ls")
-	if got := strings.Join(member.output, "\n"); got != "boards/\nusers/\nworld/" {
-		t.Fatalf("ls at root = %q, want immediate boards/ and users/ entries", got)
+	if got := strings.Join(member.output, "\n"); got != "boards/\nusers/\nchat/" {
+		t.Fatalf("ls at root = %q, want immediate boards/, users/ and chat/ entries", got)
 	}
 
 	member.output = nil
@@ -385,7 +382,7 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 	}
 
 	member.execute("ls /users")
-	if got, want := strings.Join(member.output, "\n"), "alice"; got != want {
+	if got, want := strings.Join(member.output, "\n"), "alice/"; got != want {
 		t.Fatalf("member ls /users = %q, want %q", got, want)
 	}
 

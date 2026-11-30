@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	world := service.NewWorldService(store, store)
 	alice := world.NewSession(1)
 	bob := world.NewSession(2)
-	workshop, err := alice.CreateRoom(ctx, "Workshop", "A shared place to build things.")
+	workshop, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +103,11 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	}
 	world := service.NewWorldService(store, store)
 	alice := world.NewSession(1)
-	room, err := alice.CreateRoom(ctx, "Persistent Room", "Still here after restart.")
+	room, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alice.SetRoomDescription(ctx, room.ID, "Still here after restart."); err != nil {
 		t.Fatal(err)
 	}
 	if err := alice.CreateItem(ctx, room.ID, "note", "A note left behind."); err != nil {
@@ -121,12 +125,62 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	if err := reopened.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	persisted, err := reopened.GetWorldRoomBySlug(ctx, "persistent-room")
+	persisted, err := reopened.GetWorldUserRoom(ctx, "alice")
 	if err != nil || persisted.Description != "Still here after restart." {
 		t.Fatalf("persisted room = %+v, error = %v", persisted, err)
 	}
 	items, err := reopened.ListWorldItems(ctx, persisted.ID)
 	if err != nil || len(items) != 1 || items[0].Description != "A note left behind." {
 		t.Fatalf("persisted items = %+v, error = %v", items, err)
+	}
+}
+
+func TestEveryMemberGetsARoomAndTheCommonsExists(t *testing.T) {
+	store := openWorldAuthorizationStore(t)
+	defer store.Close()
+	ctx := context.Background()
+
+	// openWorldAuthorizationStore inserts users after migrating, so the trigger made their rooms.
+	room, err := store.GetWorldUserRoom(ctx, "Bob")
+	if err != nil || room.Owner != "bob" || room.OwnerID != 2 || room.Open {
+		t.Fatalf("bob's room = %+v, error = %v", room, err)
+	}
+	commons, err := store.GetWorldRoomByID(ctx, service.WorldCommonsID)
+	if err != nil || commons.OwnerID != 0 || commons.Owner != "" || !commons.Open {
+		t.Fatalf("commons = %+v, error = %v", commons, err)
+	}
+	if _, err := store.GetWorldUserRoom(ctx, "nobody"); !errors.Is(err, service.ErrRoomNotFound) {
+		t.Fatalf("unknown member's room error = %v, want %v", err, service.ErrRoomNotFound)
+	}
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO world_rooms (owner_id) VALUES (NULL)"); err == nil {
+		t.Fatal("a second room without an owner was accepted")
+	}
+}
+
+func TestMigrationGivesExistingMembersARoom(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "upgrade.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	provider, err := store.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO invites(code, created_at, expires_at) VALUES('invite', ?, '9999-12-31T23:59:59Z')", nowText()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO users(username, pubkey, invite_code, role, status, created_at) VALUES('alice', x'01', 'invite', 'member', 'active', ?)", nowText()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if room, err := store.GetWorldUserRoom(ctx, "alice"); err != nil || room.OwnerID != 1 {
+		t.Fatalf("existing member's room = %+v, error = %v", room, err)
 	}
 }
