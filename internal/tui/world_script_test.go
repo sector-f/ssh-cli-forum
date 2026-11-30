@@ -33,6 +33,7 @@ type scriptWorld struct {
 
 	ignoredSlugs   []string // calls to IgnoreItem, in order
 	unignoredSlugs []string
+	wasIgnored     bool // what UnignoreItem reports
 	ignoredItems   []service.WorldItem
 	ignoreErr      error
 	setCalls       []scriptSave
@@ -67,9 +68,9 @@ func (w *scriptWorld) IgnoreItem(_ context.Context, _ int, slug string) error {
 	w.ignoredSlugs = append(w.ignoredSlugs, slug)
 	return w.ignoreErr
 }
-func (w *scriptWorld) UnignoreItem(_ context.Context, _ int, slug string) error {
+func (w *scriptWorld) UnignoreItem(_ context.Context, _ int, slug string) (bool, error) {
 	w.unignoredSlugs = append(w.unignoredSlugs, slug)
-	return w.ignoreErr
+	return w.wasIgnored, w.ignoreErr
 }
 func (w *scriptWorld) IgnoredItems(context.Context, int) ([]service.WorldItem, error) {
 	return w.ignoredItems, w.ignoreErr
@@ -265,7 +266,7 @@ func TestScriptCommandsAreRoomScopedAndComplete(t *testing.T) {
 }
 
 func TestIgnoreAndUnignoreCallTheService(t *testing.T) {
-	w := &scriptWorld{}
+	w := &scriptWorld{wasIgnored: true}
 	m := newScriptModel(w)
 	m.execute("ignore parrot")
 	if !reflect.DeepEqual(w.ignoredSlugs, []string{"parrot"}) {
@@ -279,8 +280,20 @@ func TestIgnoreAndUnignoreCallTheService(t *testing.T) {
 	if !reflect.DeepEqual(w.unignoredSlugs, []string{"parrot"}) {
 		t.Fatalf("UnignoreItem calls = %v", w.unignoredSlugs)
 	}
-	if !strings.Contains(m.outputText(), "No longer ignoring parrot.") {
-		t.Fatalf("unignore output = %q", m.output)
+	if got, want := m.outputText(), "No longer ignoring parrot."; got != want {
+		t.Fatalf("unignore output = %q, want %q", got, want)
+	}
+}
+
+func TestUnignoreSaysSoWhenTheItemWasNotIgnored(t *testing.T) {
+	w := &scriptWorld{wasIgnored: false}
+	m := newScriptModel(w)
+	m.execute("unignore parrot")
+	if !reflect.DeepEqual(w.unignoredSlugs, []string{"parrot"}) {
+		t.Fatalf("UnignoreItem calls = %v", w.unignoredSlugs)
+	}
+	if got, want := m.outputText(), "You were not ignoring parrot."; got != want {
+		t.Fatalf("unignore output = %q, want %q", got, want)
 	}
 }
 

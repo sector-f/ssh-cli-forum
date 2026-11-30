@@ -39,10 +39,18 @@ func TestWorldItemIgnoreStore(t *testing.T) {
 		t.Fatalf("ignored items of another room = %v, %v", other, err)
 	}
 
-	for i := 0; i < 2; i++ { // removing is idempotent too
-		if err := s.RemoveWorldItemIgnore(ctx, 3, a.ID); err != nil {
-			t.Fatal(err)
+	// Removing reports whether a row was deleted, and is idempotent: the second
+	// removal, and the removal of something never ignored, are false, not errors.
+	for i, want := range []bool{true, false} {
+		if removed, err := s.RemoveWorldItemIgnore(ctx, 3, a.ID); err != nil || removed != want {
+			t.Fatalf("RemoveWorldItemIgnore #%d = %v, %v; want %v, nil", i+1, removed, err, want)
 		}
+	}
+	if removed, err := s.RemoveWorldItemIgnore(ctx, 2, b.ID); err != nil || removed {
+		t.Fatalf("removing an ignore this user never had = %v, %v; want false, nil", removed, err)
+	}
+	if removed, err := s.RemoveWorldItemIgnore(ctx, 3, a.ID+1000); err != nil || removed {
+		t.Fatalf("removing the ignore of a missing item = %v, %v; want false, nil", removed, err)
 	}
 	if ids, _ := s.ListWorldItemIgnores(ctx, 3); !reflect.DeepEqual(ids, []int{b.ID}) {
 		t.Fatalf("after remove: %v", ids)
@@ -163,11 +171,11 @@ func TestIgnoringAnItemSilencesItsSayEmoteAndTellForThatMemberOnly(t *testing.T)
 	drain(carol2)
 
 	// Unignoring restores delivery for both of carol's sessions at once.
-	if err := w.carol.UnignoreItem(w.ctx, w.room.ID, "parrot"); err != nil {
-		t.Fatal(err)
+	if was, err := w.carol.UnignoreItem(w.ctx, w.room.ID, "parrot"); err != nil || !was {
+		t.Fatalf("unignoring = %v, %v; want true, nil", was, err)
 	}
-	if err := w.carol.UnignoreItem(w.ctx, w.room.ID, "parrot"); err != nil {
-		t.Fatalf("unignoring twice = %v, want no error", err)
+	if was, err := w.carol.UnignoreItem(w.ctx, w.room.ID, "parrot"); err != nil || was {
+		t.Fatalf("unignoring twice = %v, %v; want false (it was no longer ignored) and no error", was, err)
 	}
 	if err := w.carol.Say(w.ctx, w.room.ID, "hello again"); err != nil {
 		t.Fatal(err)
@@ -245,11 +253,11 @@ func TestIgnoreItemCommandsOnTheSession(t *testing.T) {
 	if err := w.carol.IgnoreItem(ctx, room, "nothing"); err != service.ErrItemNotFound {
 		t.Fatalf("IgnoreItem(missing) = %v, want ErrItemNotFound", err)
 	}
-	if err := w.carol.UnignoreItem(ctx, room, "nothing"); err != service.ErrItemNotFound {
-		t.Fatalf("UnignoreItem(missing) = %v, want ErrItemNotFound", err)
+	if was, err := w.carol.UnignoreItem(ctx, room, "nothing"); err != service.ErrItemNotFound || was {
+		t.Fatalf("UnignoreItem(missing) = %v, %v, want false, ErrItemNotFound", was, err)
 	}
-	if err := w.carol.UnignoreItem(ctx, room, "parrot"); err != nil {
-		t.Fatalf("UnignoreItem(never ignored) = %v, want nil", err)
+	if was, err := w.carol.UnignoreItem(ctx, room, "parrot"); err != nil || was {
+		t.Fatalf("UnignoreItem(never ignored) = %v, %v, want false, nil", was, err)
 	}
 	// Any item may be ignored, scripted or not; slugs resolve like GetItemBySlug.
 	for _, slug := range []string{"Parrot", "rock"} {
@@ -269,8 +277,8 @@ func TestIgnoreItemCommandsOnTheSession(t *testing.T) {
 	if items, _ := w.alice.IgnoredItems(ctx, room); len(items) != 0 {
 		t.Fatalf("alice's list shows carol's ignores: %+v", items)
 	}
-	if err := w.carol.UnignoreItem(ctx, room, "rock"); err != nil {
-		t.Fatal(err)
+	if was, err := w.carol.UnignoreItem(ctx, room, "rock"); err != nil || !was {
+		t.Fatalf("UnignoreItem(rock) = %v, %v, want true, nil", was, err)
 	}
 	if items, _ := w.carol.IgnoredItems(ctx, room); len(items) != 1 || items[0].Slug != "parrot" {
 		t.Fatalf("after unignore: %+v", items)

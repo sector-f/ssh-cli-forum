@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"testing"
+
+	"github.com/sector-f/ssh-cli-forum/internal/script"
 )
 
 func drain(ch <-chan WorldMessage) []WorldMessage {
@@ -87,5 +89,60 @@ func TestHubDropsIgnoreSetsWhenTheUserHasNoSubscribers(t *testing.T) {
 	other.Cancel()
 	if len(h.ignores) != 0 {
 		t.Fatalf("hub still tracks %d users with nobody connected", len(h.ignores))
+	}
+}
+
+// UnignoreItem reports whether the item had been ignored, and only touches the
+// hub's live list when something was actually removed.
+func TestUnignoreItemReportsWhetherItWasIgnored(t *testing.T) {
+	k := newKit(t)
+	k.store.addRoom(1, "Workshop", kitAlice)
+	src := k.script(&fakeScript{run: func(ev script.Event, out script.Emitter) error {
+		if ev.Kind == "say" {
+			out.Say("squawk")
+		}
+		return nil
+	}})
+	k.store.addItem(1, 10, "parrot", kitBob, src)
+	ctx := context.Background()
+	carol := sessionFor(k, kitCarol, 77)
+	sub, err := carol.JoinRoom(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Cancel()
+	k.pump()
+	heard := func() int { k.say(1, "alice", "hi"); return len(scriptLines(sub)) }
+
+	if was, err := carol.UnignoreItem(ctx, 1, "parrot"); err != nil || was {
+		t.Fatalf("UnignoreItem(never ignored) = %v, %v; want false, nil", was, err)
+	}
+	if err := carol.IgnoreItem(ctx, 1, "parrot"); err != nil {
+		t.Fatal(err)
+	}
+	if heard() != 0 {
+		t.Fatal("carol still hears an ignored item")
+	}
+	if was, err := carol.UnignoreItem(ctx, 1, "parrot"); err != nil || !was {
+		t.Fatalf("UnignoreItem(ignored) = %v, %v; want true, nil", was, err)
+	}
+	if heard() != 1 {
+		t.Fatal("carol does not hear the item after unignoring it")
+	}
+	if was, err := carol.UnignoreItem(ctx, 1, "parrot"); err != nil || was {
+		t.Fatalf("second UnignoreItem = %v, %v; want false, nil", was, err)
+	}
+	if _, err := carol.UnignoreItem(ctx, 1, "nothing"); err != ErrItemNotFound {
+		t.Fatalf("UnignoreItem(missing) = %v, want ErrItemNotFound", err)
+	}
+
+	// Nothing changed in the store, so the live list is left alone: a stale live
+	// entry (injected here) is not silently cleared by a no-op unignore.
+	k.hub.SetItemIgnored(kitCarol, 10, true)
+	if was, err := carol.UnignoreItem(ctx, 1, "parrot"); err != nil || was {
+		t.Fatalf("UnignoreItem with no stored ignore = %v, %v; want false, nil", was, err)
+	}
+	if heard() != 0 {
+		t.Fatal("a no-op unignore changed the hub's live list")
 	}
 }

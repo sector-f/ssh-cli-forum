@@ -211,11 +211,19 @@ func (s *Store) AddWorldItemIgnore(ctx context.Context, userID, itemID int) erro
 	return err
 }
 
-// RemoveWorldItemIgnore undoes AddWorldItemIgnore. Removing an ignore that is
-// not there is not an error.
-func (s *Store) RemoveWorldItemIgnore(ctx context.Context, userID, itemID int) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM world_item_ignores WHERE user_id = ? AND item_id = ?", userID, itemID)
-	return err
+// RemoveWorldItemIgnore undoes AddWorldItemIgnore and reports whether a row was
+// deleted. Removing an ignore that is not there is not an error: it returns
+// false.
+func (s *Store) RemoveWorldItemIgnore(ctx context.Context, userID, itemID int) (bool, error) {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM world_item_ignores WHERE user_id = ? AND item_id = ?", userID, itemID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // ListWorldItemIgnores returns the IDs of every item userID ignores, in any room.

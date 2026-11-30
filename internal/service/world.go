@@ -120,9 +120,10 @@ type WorldStore interface {
 	// CountEnabledWorldItemScriptsByCreator is the same across all rooms for the
 	// items created by creatorID.
 	CountEnabledWorldItemScriptsByCreator(ctx context.Context, creatorID, excludeItemID int) (int, error)
-	// AddWorldItemIgnore and RemoveWorldItemIgnore are idempotent.
+	// AddWorldItemIgnore is idempotent. RemoveWorldItemIgnore is too, and reports
+	// whether the item had been ignored (a row was deleted).
 	AddWorldItemIgnore(ctx context.Context, userID, itemID int) error
-	RemoveWorldItemIgnore(ctx context.Context, userID, itemID int) error
+	RemoveWorldItemIgnore(ctx context.Context, userID, itemID int) (bool, error)
 	// ListWorldItemIgnores returns every item ID userID ignores, in any room.
 	ListWorldItemIgnores(ctx context.Context, userID int) ([]int, error)
 	// ListIgnoredWorldItems returns the items in roomID that userID ignores.
@@ -140,10 +141,12 @@ type WorldAccess interface {
 	ItemVerbs(ctx context.Context, roomID int, slug string) ([]string, error)
 	UseItem(ctx context.Context, roomID int, slug, verb string, args []string) error
 	// IgnoreItem hides what an item's script says from the caller only (all of
-	// their sessions). UnignoreItem undoes it. Both are idempotent.
+	// their sessions). UnignoreItem undoes it and reports whether the item had
+	// been ignored. Both are idempotent: unignoring an item that was not ignored
+	// is not an error, it returns false.
 	// IgnoredItems lists the caller's ignored items in a room.
 	IgnoreItem(ctx context.Context, roomID int, slug string) error
-	UnignoreItem(ctx context.Context, roomID int, slug string) error
+	UnignoreItem(ctx context.Context, roomID int, slug string) (wasIgnored bool, err error)
 	IgnoredItems(ctx context.Context, roomID int) ([]WorldItem, error)
 
 	ListRooms(ctx context.Context) ([]WorldRoom, error)

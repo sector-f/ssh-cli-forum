@@ -208,8 +208,13 @@ func (m *sessionModel) ignoreItem(slug string, ignore bool) {
 		return
 	}
 	if !ignore {
-		if err := m.world.UnignoreItem(m.ctx, room.id, slug); err != nil {
+		wasIgnored, err := m.world.UnignoreItem(m.ctx, room.id, slug)
+		if err != nil {
 			m.fail(err)
+			return
+		}
+		if !wasIgnored {
+			m.addOutput("You were not ignoring " + slug + ".")
 			return
 		}
 		m.addOutput("No longer ignoring " + slug + ".")

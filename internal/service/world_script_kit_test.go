@@ -50,6 +50,8 @@ type fakeStore struct {
 	items map[int][]WorldItem // by room, in creation order
 	state map[stateKey]string
 
+	ignores map[[2]int]bool // {user, item}
+
 	// disableErr, if set, is returned by the Disable* methods.
 	disableErr error
 	// disables records every Disable* call that reached the store, as
@@ -58,7 +60,7 @@ type fakeStore struct {
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{rooms: map[int]WorldRoom{}, items: map[int][]WorldItem{}, state: map[stateKey]string{}}
+	return &fakeStore{rooms: map[int]WorldRoom{}, items: map[int][]WorldItem{}, state: map[stateKey]string{}, ignores: map[[2]int]bool{}}
 }
 
 func (s *fakeStore) addRoom(id int, name string, ownerID int) {
@@ -172,6 +174,28 @@ func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source
 		s.rooms[roomID] = r
 	}
 	return nil
+}
+
+func (s *fakeStore) AddWorldItemIgnore(_ context.Context, userID, itemID int) error {
+	s.ignores[[2]int{userID, itemID}] = true
+	return nil
+}
+
+func (s *fakeStore) RemoveWorldItemIgnore(_ context.Context, userID, itemID int) (bool, error) {
+	key := [2]int{userID, itemID}
+	had := s.ignores[key]
+	delete(s.ignores, key)
+	return had, nil
+}
+
+func (s *fakeStore) ListWorldItemIgnores(_ context.Context, userID int) ([]int, error) {
+	var ids []int
+	for key := range s.ignores {
+		if key[0] == userID {
+			ids = append(ids, key[1])
+		}
+	}
+	return ids, nil
 }
 
 // fakeUsers resolves actors for tests that go through a WorldSession.

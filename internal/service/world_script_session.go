@@ -190,15 +190,6 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 // what the item's script says. It works on any item the caller can see, scripted
 // or not; ignoring twice is fine. Room scripts cannot be ignored.
 func (s *WorldSession) IgnoreItem(ctx context.Context, roomID int, slug string) error {
-	return s.setIgnored(ctx, roomID, slug, true)
-}
-
-// UnignoreItem undoes IgnoreItem. It is not an error if the item was not ignored.
-func (s *WorldSession) UnignoreItem(ctx context.Context, roomID int, slug string) error {
-	return s.setIgnored(ctx, roomID, slug, false)
-}
-
-func (s *WorldSession) setIgnored(ctx context.Context, roomID int, slug string, ignored bool) error {
 	user, item, err := s.lookupItem(ctx, roomID, slug)
 	if err != nil {
 		return err
@@ -206,16 +197,31 @@ func (s *WorldSession) setIgnored(ctx context.Context, roomID int, slug string, 
 	// Store and live list change together with respect to joins; see ignoreMu.
 	s.hub.ignoreMu.Lock()
 	defer s.hub.ignoreMu.Unlock()
-	if ignored {
-		err = s.store.AddWorldItemIgnore(ctx, user.ID, item.ID)
-	} else {
-		err = s.store.RemoveWorldItemIgnore(ctx, user.ID, item.ID)
-	}
-	if err != nil {
+	if err := s.store.AddWorldItemIgnore(ctx, user.ID, item.ID); err != nil {
 		return err
 	}
-	s.hub.SetItemIgnored(user.ID, item.ID, ignored)
+	s.hub.SetItemIgnored(user.ID, item.ID, true)
 	return nil
+}
+
+// UnignoreItem undoes IgnoreItem and reports whether the item had been ignored.
+// It is not an error if it was not: the result is false and nothing changes.
+func (s *WorldSession) UnignoreItem(ctx context.Context, roomID int, slug string) (bool, error) {
+	user, item, err := s.lookupItem(ctx, roomID, slug)
+	if err != nil {
+		return false, err
+	}
+	// Store and live list change together with respect to joins; see ignoreMu.
+	s.hub.ignoreMu.Lock()
+	defer s.hub.ignoreMu.Unlock()
+	removed, err := s.store.RemoveWorldItemIgnore(ctx, user.ID, item.ID)
+	if err != nil {
+		return false, err
+	}
+	if removed {
+		s.hub.SetItemIgnored(user.ID, item.ID, false)
+	}
+	return removed, nil
 }
 
 // IgnoredItems lists the items in the room that the caller ignores.
