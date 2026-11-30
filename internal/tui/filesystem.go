@@ -495,14 +495,14 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 	}
 	id, err := strconv.Atoi(name)
 	if err != nil {
-		return nil, service.ErrThreadNotFound
+		return nil, errNoEnt
 	}
 	thread, err := forum.GetThreadByID(fs.model.ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if thread.BoardID != l.id {
-		return nil, service.ErrThreadNotFound
+		return nil, errNoEnt
 	}
 	return topicObject{id: id}, nil
 }
