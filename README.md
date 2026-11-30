@@ -160,7 +160,7 @@ examine strange-device
 say Hello, everyone.
 ```
 
-Every member can create rooms and place items in any room. A room's owner can change its description with `describe`. The member who placed an item can remove it with `remove-item`; the room owner and administrators can remove any item in that room.
+Every member can create rooms, but only a room's owner (or an administrator) can place items in it. A room's owner can change its description with `describe`. The member who placed an item can remove it with `remove-item`; the room owner and administrators can remove any item in that room.
 
 ## Administrator commands
 

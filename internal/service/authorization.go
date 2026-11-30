@@ -94,3 +94,11 @@ func requireRoomOwnerOrAdmin(user User, room WorldRoom) error {
 	}
 	return ErrPermissionDenied
 }
+
+// requireCanPlaceItem allows the room's owner and administrators to place items.
+func requireCanPlaceItem(user User, room WorldRoom) error {
+	if requireRoomOwnerOrAdmin(user, room) != nil {
+		return ErrRoomClosed
+	}
+	return nil
+}

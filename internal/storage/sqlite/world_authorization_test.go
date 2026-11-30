@@ -102,8 +102,11 @@ func TestWorldRoomManagementUsesOwnerOrAdminCapability(t *testing.T) {
 		t.Fatalf("administrator SetRoomDescription() error = %v", err)
 	}
 
-	if err := bob.CreateItem(ctx, workshop.ID, "note", "An item placed by a visitor."); err != nil {
-		t.Fatal(err)
+	if err := bob.CreateItem(ctx, workshop.ID, "note", "A visitor's note."); !errors.Is(err, service.ErrRoomClosed) {
+		t.Fatalf("visitor CreateItem() error = %v, want %v", err, service.ErrRoomClosed)
+	}
+	if err := admin.CreateItem(ctx, workshop.ID, "note", "A note placed by an administrator."); err != nil {
+		t.Fatalf("administrator CreateItem() error = %v", err)
 	}
 	if err := admin.DeleteItem(ctx, workshop.ID, "note"); err != nil {
 		t.Fatalf("administrator DeleteItem() error = %v", err)

@@ -16,6 +16,7 @@ var (
 	ErrRoomExists             = errors.New("a room with that name already exists")
 	ErrRoomNameInvalid        = errors.New("room name is invalid")
 	ErrRoomDescriptionTooLong = errors.New("room description is too long")
+	ErrRoomClosed             = errors.New("only the room's owner can place items here")
 	ErrItemNotFound           = errors.New("item not found")
 	ErrItemExists             = errors.New("an item with that name already exists")
 	ErrItemNameInvalid        = errors.New("item name is invalid")
@@ -175,7 +176,11 @@ func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, descrip
 	if err != nil {
 		return err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if err := requireCanPlaceItem(user, room); err != nil {
 		return err
 	}
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)

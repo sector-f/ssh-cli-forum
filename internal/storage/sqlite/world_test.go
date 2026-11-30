@@ -65,17 +65,17 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 		t.Fatal("joined session did not receive its room message")
 	}
 
-	if err := bob.CreateItem(ctx, workshop.ID, "strange device", "A device with unfamiliar markings."); err != nil {
+	if err := alice.CreateItem(ctx, workshop.ID, "strange device", "A device with unfamiliar markings."); err != nil {
 		t.Fatal(err)
 	}
 	items, err := alice.ListItems(ctx, workshop.ID)
-	if err != nil || len(items) != 1 || items[0].Creator != "bob" {
+	if err != nil || len(items) != 1 || items[0].Creator != "alice" {
 		t.Fatalf("workshop items = %+v, error = %v", items, err)
 	}
 	if err := bob.SetRoomDescription(ctx, workshop.ID, "Changed by a visitor"); err != service.ErrPermissionDenied {
 		t.Fatalf("visitor description update error = %v, want permission denied", err)
 	}
-	if err := bob.DeleteItem(ctx, workshop.ID, "strange-device"); err != nil {
+	if err := alice.DeleteItem(ctx, workshop.ID, "strange-device"); err != nil {
 		t.Fatalf("item creator should be able to remove their item: %v", err)
 	}
 	items, err = alice.ListItems(ctx, workshop.ID)
