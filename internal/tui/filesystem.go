@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"strconv"
@@ -8,6 +9,13 @@ import (
 	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
+)
+
+// The virtual filesystem reports path problems with these, in the style of Unix
+// ENOENT and ENOTDIR, so callers can test them with errors.Is.
+var (
+	errNoEnt  = errors.New("no such file or directory") // ENOENT
+	errNotDir = errors.New("not a directory")           // ENOTDIR
 )
 
 // filesystemObject is anything exposed in the virtual filesystem — a directory,
@@ -32,7 +40,7 @@ type filesystemObject interface {
 type directory interface {
 	filesystemObject
 	// Lookup resolves one child by its exact name and returns the object exposed
-	// under it, or an error (such as "no such entry") when there is none. It runs
+	// under it, or an error (such as errNoEnt) when there is none. It runs
 	// once per path component while navigating, so it should fetch just the named
 	// child rather than enumerating every child.
 	Lookup(virtualFilesystem, string) (filesystemObject, error)
@@ -74,7 +82,7 @@ type displayable interface {
 // inheritedCommandProvider is an optional interface for a directory whose
 // commands should stay available throughout its subtree, not only while it is
 // the current location — for example the world "room" commands remain usable
-// inside a room's items/ and doors/ directories.
+// inside a room's items/ directory.
 type inheritedCommandProvider interface {
 	// InheritedCommands returns the commands propagated to every descendant
 	// location. It does not affect the commands each child owns via Commands.
@@ -84,20 +92,12 @@ type inheritedCommandProvider interface {
 var (
 	_ staticDirectory = (*rootDirectory)(nil)
 
-	_ staticDirectory = (*worldDirectory)(nil)
-	_ displayable     = (*worldDirectory)(nil)
-
-	_ directory   = (*roomsDirectory)(nil)
-	_ displayable = (*roomsDirectory)(nil)
-
 	_ staticDirectory          = (*roomObject)(nil)
 	_ displayable              = (*roomObject)(nil)
 	_ inheritedCommandProvider = (*roomObject)(nil)
 
 	_ directory   = (*itemsDirectory)(nil)
-	_ directory   = (*doorsDirectory)(nil)
 	_ displayable = (*itemObject)(nil)
-	_ displayable = (*doorObject)(nil)
 
 	_ directory   = (*boardsDirectory)(nil)
 	_ displayable = (*boardsDirectory)(nil)
@@ -109,6 +109,7 @@ var (
 
 	_ directory = (*usersDirectory)(nil)
 
+	_ directory   = (*userObject)(nil)
 	_ displayable = (*userObject)(nil)
 )
 
@@ -154,6 +155,37 @@ type userObject struct {
 }
 
 func (u userObject) Commands() []command { return nil }
+
+func (u userObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	if name != "room" {
+		return nil, errNoEnt
+	}
+	room, err := u.room(fs)
+	if err != nil {
+		return nil, err
+	}
+	return room.object, nil
+}
+
+func (u userObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	room, err := u.room(fs)
+	if err != nil {
+		return nil, err
+	}
+	return []filesystemEntry{room}, nil
+}
+
+func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
+	world, err := fs.worldSession()
+	if err != nil {
+		return filesystemEntry{}, err
+	}
+	room, err := world.UserRoom(fs.model.ctx, u.username)
+	if err != nil {
+		return filesystemEntry{}, err
+	}
+	return filesystemEntry{name: "room", object: roomObject{id: room.ID}}, nil
+}
 
 func (u userObject) Display(fs virtualFilesystem) (string, error) {
 	users, err := fs.userSession()
@@ -246,9 +278,9 @@ func lookupChild(fs virtualFilesystem, object filesystemObject, name string) (fi
 				return child.object, nil
 			}
 		}
-		return nil, fmt.Errorf("no such entry: %s", name)
+		return nil, errNoEnt
 	default:
-		return nil, fmt.Errorf("not a directory")
+		return nil, errNotDir
 	}
 }
 
@@ -261,7 +293,7 @@ func childEntries(fs virtualFilesystem, object filesystemObject) ([]filesystemEn
 	case staticDirectory:
 		return dir.Children(), nil
 	default:
-		return nil, fmt.Errorf("not a directory")
+		return nil, errNotDir
 	}
 }
 
@@ -273,81 +305,14 @@ func (rootDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
-		{name: "world", object: worldDirectory{}},
+		{name: "chat", object: roomObject{id: service.WorldCommonsID}},
 	}
 }
 
-type worldDirectory struct{}
-
-func (worldDirectory) Commands() []command { return worldCommands() }
-
-func (worldDirectory) Children() []filesystemEntry {
-	return []filesystemEntry{{name: "rooms", object: roomsDirectory{}}}
-}
-
-func (d worldDirectory) Display(fs virtualFilesystem) (string, error) {
-	return (roomsDirectory{}).Display(fs)
-}
-
-type roomsDirectory struct{}
-
-func (roomsDirectory) Commands() []command { return nil }
-
-func (roomsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	room, err := world.GetRoomBySlug(fs.model.ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return roomObject{id: room.ID, slug: room.Slug}, nil
-}
-
-func (roomsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	rooms, err := world.ListRooms(fs.model.ctx)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]filesystemEntry, 0, len(rooms))
-	for _, room := range rooms {
-		entries = append(entries, filesystemEntry{name: room.Slug, object: roomObject{id: room.ID, slug: room.Slug}})
-	}
-	return entries, nil
-}
-
-func (roomsDirectory) Display(fs virtualFilesystem) (string, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return "", err
-	}
-	rooms, err := world.ListRooms(fs.model.ctx)
-	if err != nil {
-		return "", err
-	}
-	if len(rooms) == 0 {
-		return "The world is empty. Use 'create-room' here to create the first room.", nil
-	}
-	var content strings.Builder
-	content.WriteString("ROOM                 OWNER                DESCRIPTION\n")
-	for _, room := range rooms {
-		description := room.Description
-		if len([]rune(description)) > 48 {
-			description = string([]rune(description)[:45]) + "..."
-		}
-		fmt.Fprintf(&content, "%-20s %-20s %s\n", room.Slug, room.Owner, description)
-	}
-	return strings.TrimRight(content.String(), "\n"), nil
-}
-
+// roomObject is a member's personal room or the commons; they are the same kind of
+// thing and differ only in their data.
 type roomObject struct {
-	id   int
-	slug string
+	id int
 }
 
 func (roomObject) Commands() []command { return roomCommands() }
@@ -356,7 +321,6 @@ func (roomObject) InheritedCommands() []command { return roomCommands() }
 
 func (r roomObject) Children() []filesystemEntry {
 	return []filesystemEntry{
-		{name: "doors", object: doorsDirectory{roomID: r.id}},
 		{name: "items", object: itemsDirectory{roomID: r.id}},
 	}
 }
@@ -366,15 +330,11 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	room, err := world.GetRoomBySlug(fs.model.ctx, r.slug)
+	room, err := world.Room(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
 	items, err := world.ListItems(fs.model.ctx, r.id)
-	if err != nil {
-		return "", err
-	}
-	doors, err := world.ListDoors(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
@@ -384,7 +344,8 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	}
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "%s\n%s\n", room.Name, strings.Repeat("-", len([]rune(room.Name))))
+	title := room.Title()
+	fmt.Fprintf(&content, "%s\n%s\n", title, strings.Repeat("-", len([]rune(title))))
 	if room.Description != "" {
 		fmt.Fprintf(&content, "%s\n", room.Description)
 	}
@@ -396,14 +357,6 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 			fmt.Fprintf(&content, "  %s\n", item.Name)
 		}
 	}
-	content.WriteString("Doors:\n")
-	if len(doors) == 0 {
-		content.WriteString("  (none)\n")
-	} else {
-		for _, door := range doors {
-			fmt.Fprintf(&content, "  %s -> %s\n", door.Name, door.TargetRoomName)
-		}
-	}
 	content.WriteString("People:\n")
 	if len(occupants) == 0 {
 		content.WriteString("  (none)\n")
@@ -412,7 +365,6 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 			fmt.Fprintf(&content, "  %s\n", occupant.Username)
 		}
 	}
-	fmt.Fprintf(&content, "\nOwner: %s", room.Owner)
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
@@ -467,59 +419,6 @@ func (i itemObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%s\n%s\n%s\nPlaced by %s.", item.Name, strings.Repeat("-", len([]rune(item.Name))), item.Description, item.Creator), nil
-}
-
-type doorsDirectory struct {
-	roomID int
-}
-
-func (doorsDirectory) Commands() []command { return nil }
-
-func (d doorsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	door, err := world.GetDoorBySlug(fs.model.ctx, d.roomID, name)
-	if err != nil {
-		return nil, err
-	}
-	return doorObject{roomID: d.roomID, slug: door.Slug}, nil
-}
-
-func (d doorsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	doors, err := world.ListDoors(fs.model.ctx, d.roomID)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]filesystemEntry, 0, len(doors))
-	for _, door := range doors {
-		entries = append(entries, filesystemEntry{name: door.Slug, object: doorObject{roomID: d.roomID, slug: door.Slug}})
-	}
-	return entries, nil
-}
-
-type doorObject struct {
-	roomID int
-	slug   string
-}
-
-func (doorObject) Commands() []command { return nil }
-
-func (d doorObject) Display(fs virtualFilesystem) (string, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return "", err
-	}
-	door, err := world.GetDoorBySlug(fs.model.ctx, d.roomID, d.slug)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s\nLeads to %s (/world/rooms/%s).", door.Name, door.TargetRoomName, door.TargetRoomSlug), nil
 }
 
 type boardsDirectory struct{}
@@ -596,14 +495,14 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 	}
 	id, err := strconv.Atoi(name)
 	if err != nil {
-		return nil, service.ErrThreadNotFound
+		return nil, errNoEnt
 	}
 	thread, err := forum.GetThreadByID(fs.model.ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if thread.BoardID != l.id {
-		return nil, service.ErrThreadNotFound
+		return nil, errNoEnt
 	}
 	return topicObject{id: id}, nil
 }
@@ -804,9 +703,12 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 			}
 		default:
 			if !isDirectory(current.object) {
-				return nil, fmt.Errorf("%s is not a directory", current.Path())
+				return nil, fmt.Errorf("%s: %w", current.Path(), errNotDir)
 			}
 			object, err := lookupChild(fs, current.object, component)
+			if isNotFound(err) {
+				return nil, fmt.Errorf("%s: %w", path.Join(current.Path(), component), errNoEnt)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -821,7 +723,7 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 
 func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
 	if !isDirectory(parent.object) {
-		return nil, fmt.Errorf("%s is not a directory", parent.Path())
+		return nil, fmt.Errorf("%s: %w", parent.Path(), errNotDir)
 	}
 	entries, err := childEntries(fs, parent.object)
 	if err != nil {
@@ -836,35 +738,18 @@ func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
 	return children, nil
 }
 
-// Paths returns path completions for all currently enumerable locations.
-
-func (fs virtualFilesystem) Paths() []string {
-	root := fs.Root()
-	paths := []string{root.Path()}
-	var walk func(*pathNode)
-	walk = func(parent *pathNode) {
-		children, err := fs.Children(parent)
-		if err != nil {
-			return
-		}
-		for _, child := range children {
-			childPath := child.Path()
-			if isDirectory(child.object) {
-				// Root collections are useful without a trailing slash;
-				// nested directories use one to distinguish them from leaves.
-				if parent.Path() == "/" {
-					paths = append(paths, childPath)
-				} else {
-					paths = append(paths, childPath+"/")
-				}
-				walk(child)
-				continue
-			}
-			paths = append(paths, childPath)
+// isNotFound reports whether a Lookup failed because the thing does not exist, as
+// opposed to a real failure such as a database error.
+func isNotFound(err error) bool {
+	for _, notFound := range []error{
+		errNoEnt, service.ErrBoardNotFound, service.ErrThreadNotFound,
+		service.ErrRoomNotFound, service.ErrItemNotFound, service.ErrUserNotFound,
+	} {
+		if errors.Is(err, notFound) {
+			return true
 		}
 	}
-	walk(root)
-	return paths
+	return false
 }
 
 // isDirectory reports whether object can be navigated into, i.e. it implements

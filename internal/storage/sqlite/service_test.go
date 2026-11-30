@@ -22,8 +22,8 @@ func TestGooseInitialMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
-		t.Fatalf("applied migration versions = %v, want [1 2 3]", versions)
+	if len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
+		t.Fatalf("applied migration versions = %v, want [1 2 3 4 5]", versions)
 	}
 	if err := store.Migrate(); err != nil {
 		t.Fatalf("second migrate should be a no-op: %v", err)

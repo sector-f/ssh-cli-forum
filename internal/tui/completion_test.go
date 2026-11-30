@@ -57,11 +57,11 @@ func TestCommandTokenizationIsSharedWithCompletion(t *testing.T) {
 }
 
 func TestTokenizeCommandPreservesEmptyQuotedArguments(t *testing.T) {
-	args, err := splitCommand("create-room \"\"")
+	args, err := splitCommand("place-item \"\"")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(args, []string{"create-room", ""}) {
+	if !reflect.DeepEqual(args, []string{"place-item", ""}) {
 		t.Fatalf("splitCommand() = %#v, want an explicit empty argument", args)
 	}
 }

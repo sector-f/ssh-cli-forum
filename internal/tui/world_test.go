@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -9,43 +10,74 @@ import (
 
 func TestWorldCommandScopes(t *testing.T) {
 	root := rootNode()
-	world := &pathNode{name: "world", object: worldDirectory{}, parent: root}
-	rooms := &pathNode{name: "rooms", object: roomsDirectory{}, parent: world}
-	room := &pathNode{
-		name:   "workshop",
-		object: roomObject{id: 1, slug: "workshop"},
-		parent: rooms,
-	}
-	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
+	chat := &pathNode{name: "chat", object: roomObject{id: service.WorldCommonsID}, parent: root}
+	items := &pathNode{name: "items", object: itemsDirectory{roomID: service.WorldCommonsID}, parent: chat}
 
-	atWorld := &sessionModel{user: service.User{Role: service.RoleMember}, location: world}
-	worldCommands := commandNamesForContext(atWorld)
-	if !contains(worldCommands, "create-room") {
-		t.Fatalf("/world commands are missing create-room: %v", worldCommands)
-	}
-	if contains(worldCommands, "look") || contains(worldCommands, "say") {
-		t.Fatalf("/world exposes room-only commands: %v", worldCommands)
-	}
-
-	atRoom := &sessionModel{user: service.User{Role: service.RoleMember}, location: room}
-	roomCommands := commandNamesForContext(atRoom)
-	for _, name := range []string{"look", "say", "go", "create-door", "place-item"} {
-		if !contains(roomCommands, name) {
-			t.Errorf("room commands are missing %q: %v", name, roomCommands)
+	for name, location := range map[string]*pathNode{"room": chat, "items": items} {
+		m := &sessionModel{user: service.User{Role: service.RoleMember}, location: location}
+		names := commandNamesForContext(m)
+		for _, want := range []string{"look", "say", "place-item", "describe", "examine", "remove-item"} {
+			if !contains(names, want) {
+				t.Errorf("%s commands are missing %q: %v", name, want, names)
+			}
 		}
 	}
-	if contains(roomCommands, "create-room") {
-		t.Fatalf("room context unexpectedly exposes create-room: %v", roomCommands)
-	}
 
-	insideItems := &sessionModel{user: service.User{Role: service.RoleMember}, location: items}
-	itemCommands := commandNamesForContext(insideItems)
-	for _, name := range []string{"look", "say", "go", "place-item"} {
-		if !contains(itemCommands, name) {
-			t.Errorf("room commands were not inherited by /items: missing %q in %v", name, itemCommands)
+	atRoot := commandNamesForContext(&sessionModel{user: service.User{Role: service.RoleMember}, location: root})
+	for _, gone := range []string{"look", "say", "create-room", "go", "create-door"} {
+		if contains(atRoot, gone) {
+			t.Errorf("root unexpectedly exposes %q: %v", gone, atRoot)
 		}
 	}
-	if !strings.Contains(items.Path(), "/world/rooms/workshop/items") {
+	if items.Path() != "/chat/items" {
 		t.Fatalf("unexpected items path: %s", items.Path())
+	}
+}
+
+func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
+	world := &testWorldAccess{userRoom: service.WorldRoom{ID: 5, OwnerID: 2, Owner: "alice"}}
+	users := &testUserSession{profiles: []service.UserProfile{{Username: "alice"}}}
+	fs := virtualFilesystem{model: &sessionModel{ctx: context.Background(), world: world, users: users}, root: rootNode()}
+
+	chat, err := fs.Resolve(fs.root, "/chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if room, ok := chat.object.(roomObject); !ok || room.id != service.WorldCommonsID {
+		t.Fatalf("/chat resolved to %#v, want the commons", chat.object)
+	}
+
+	personal, err := fs.Resolve(fs.root, "/users/alice/room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if room, ok := personal.object.(roomObject); !ok || room.id != 5 {
+		t.Fatalf("/users/alice/room resolved to %#v, want room 5", personal.object)
+	}
+
+	entries, err := childEntries(fs, rootDirectory{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.name)
+	}
+	if strings.Join(names, " ") != "boards users chat" {
+		t.Fatalf("root lists %v, want boards users chat", names)
+	}
+}
+
+func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
+	world := &testWorldAccess{room: service.WorldRoom{ID: 5, OwnerID: 2, Owner: "alice", Description: "A cosy room."}}
+	fs := virtualFilesystem{model: &sessionModel{ctx: context.Background(), world: world}}
+	content, err := roomObject{id: 5}.Display(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"alice's room", "A cosy room.", "Items:", "People:"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("look output is missing %q:\n%s", want, content)
+		}
 	}
 }
