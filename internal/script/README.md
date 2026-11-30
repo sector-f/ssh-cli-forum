@@ -298,6 +298,26 @@ inside a handler and checks this. **The one exception** is lifecycle enqueues
 lossless and wait for space, which can block only when the 1024-slot inbox is
 full.
 
+### The control record
+
+Server-wide controls live in the database (`world_settings`, migration
+`00009`): `scripting_enabled` (`1`/`0`, absent = on) and `script_epoch` (an
+integer, absent = 0). `forumctl world scripts on|off|status` (and, in a later
+step, the in-app admin commands) change them through `service.ScriptAdmin`. The
+runtime reads both in one query (`GetWorldScriptControl`) at the start of every
+`tick` (once per `TickCheck`; once more when the loop starts, and whenever
+`rt.Refresh()` is called) and acts on a change:
+
+- switched **off**: every room is deactivated (scripts closed), `loadRoom` loads
+  nothing while off, and the state is cached in an atomic so `WorldSession`
+  methods can return `ErrScriptingDisabled` from `setScript` (when enabling) and
+  `UseItem` without a database call;
+- switched **on**: every room that has occupants (`hub.activeRoomIDs()`) is
+  loaded again from the database;
+- **epoch** changed while on: every loaded room is reloaded. This is how any
+  out-of-process change (a script disabled, a ban, a policy change) takes effect
+  live. Whoever makes such a change bumps the epoch.
+
 ### Why scripts only run while a room has occupants
 
 `WorldHub` (`internal/service/world.go`) calls the observer's `RoomActivated`

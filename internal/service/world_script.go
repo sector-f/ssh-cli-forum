@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/clock"
@@ -265,6 +267,14 @@ type WorldScriptRuntime struct {
 	// overspent budget.
 	owners map[int]*tokenBucket
 
+	// The control record (see pollControl), owned by the run loop except for off.
+	scriptsOff   bool  // scripting is switched off server-wide: loadRoom loads nothing
+	controlKnown bool  // a poll has succeeded, so lastEpoch is meaningful
+	lastEpoch    int64 // the control epoch last acted on
+	// off mirrors scriptsOff for goroutines that are not the run loop, so that
+	// session methods can refuse without touching the database or the loop.
+	off atomic.Bool
+
 	logMu sync.Mutex
 	logs  map[objectKey]*scriptLog
 }
@@ -324,6 +334,7 @@ func (rt *WorldScriptRuntime) run(ticker clock.Ticker) {
 			rt.deactivate(roomID)
 		}
 	}()
+	rt.pollControl() // so a server that starts with scripting off never loads a script
 	for {
 		select {
 		case <-rt.ctx.Done():
@@ -450,6 +461,9 @@ func (rt *WorldScriptRuntime) Reload(roomID int) {
 
 func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 	var objects []*scriptObject
+	if rt.scriptsOff {
+		return nil // scripting is switched off: rooms are active but nothing runs
+	}
 	room, err := rt.store.GetWorldRoomByID(rt.ctx, roomID)
 	if err != nil {
 		return nil
@@ -755,6 +769,7 @@ func (rt *WorldScriptRuntime) handleEvent(msg WorldMessage) {
 }
 
 func (rt *WorldScriptRuntime) tick(now time.Time) {
+	rt.pollControl()
 	for roomID, objects := range rt.rooms {
 		for _, obj := range objects {
 			if obj.tripped || obj.nextTick.IsZero() || now.Before(obj.nextTick) {
@@ -778,6 +793,88 @@ func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObjec
 	}
 	return nil
 }
+
+// --- the control record ---------------------------------------------------------
+
+// pollControl reads the server-wide control record and acts on any change. It is
+// one cheap query, made at the start of every tick (and by Refresh), on the run
+// loop; it is how changes made outside this process (forumctl, another server
+// process on the same database) take effect live. A failed read changes nothing.
+func (rt *WorldScriptRuntime) pollControl() {
+	if rt.store == nil {
+		return
+	}
+	enabled, epoch, err := rt.store.GetWorldScriptControl(rt.ctx)
+	if err != nil {
+		return
+	}
+	rt.applyControl(enabled, epoch)
+}
+
+// applyControl acts on a control record:
+//   - turned off: every room is deactivated (scripts closed, nothing ticks or
+//     hears events) and loadRoom loads nothing until it is turned on;
+//   - turned on: every room that has occupants is loaded again from the database;
+//   - epoch changed while on: every loaded room is reloaded, which is how a
+//     disabled script, a ban or a policy change made elsewhere takes effect.
+//
+// The first successful poll only records the epoch: whatever is loaded was
+// loaded after (or independently of) it.
+func (rt *WorldScriptRuntime) applyControl(enabled bool, epoch int64) {
+	epochChanged := rt.controlKnown && epoch != rt.lastEpoch
+	rt.controlKnown, rt.lastEpoch = true, epoch
+	switch {
+	case !enabled:
+		if rt.scriptsOff {
+			return
+		}
+		rt.scriptsOff = true
+		rt.off.Store(true)
+		for _, roomID := range rt.loadedRoomIDs() {
+			rt.deactivate(roomID)
+			rt.rooms[roomID] = nil // still active, but empty while scripting is off
+		}
+	case rt.scriptsOff:
+		rt.scriptsOff = false
+		rt.off.Store(false)
+		for _, roomID := range rt.hub.activeRoomIDs() {
+			rt.reactivate(roomID)
+		}
+	case epochChanged:
+		for _, roomID := range rt.loadedRoomIDs() {
+			rt.reactivate(roomID)
+		}
+	}
+}
+
+// loadedRoomIDs snapshots the active rooms, so that they can be changed while
+// walking them.
+func (rt *WorldScriptRuntime) loadedRoomIDs() []int {
+	ids := make([]int, 0, len(rt.rooms))
+	for id := range rt.rooms {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	return ids
+}
+
+// reactivate rebuilds roomID's scripts from the database, whether or not the
+// room had any loaded.
+func (rt *WorldScriptRuntime) reactivate(roomID int) {
+	rt.deactivate(roomID)
+	rt.rooms[roomID] = rt.loadRoom(roomID)
+}
+
+// Refresh asks the runtime to look at the control record now instead of at its
+// next tick, so an administrator's in-app action applies at once. It only queues
+// (and is dropped if the inbox is full: the next tick would find it anyway).
+func (rt *WorldScriptRuntime) Refresh() {
+	rt.enqueue(rt.pollControl, false)
+}
+
+// scriptingOff reports whether scripting is switched off server-wide, as of the
+// last poll. It is safe from any goroutine and costs no database call.
+func (rt *WorldScriptRuntime) scriptingOff() bool { return rt.off.Load() }
 
 // --- verbs --------------------------------------------------------------------
 

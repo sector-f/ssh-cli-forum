@@ -26,6 +26,13 @@ func main() {
 	}
 	defer logger.Sync()
 
+	if err := newRootCommand().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+}
+
+func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:          "forumctl",
 		Short:        "Manage the SSH community forum database",
@@ -33,11 +40,8 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&dbPath, "db", "./forum.db", "Path to the SQLite database")
 
-	root.AddCommand(dbCommand(), adminCommand(), boardCommand(), inviteCommand(), userCommand())
-	if err := root.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
-	}
+	root.AddCommand(dbCommand(), adminCommand(), boardCommand(), inviteCommand(), userCommand(), worldCommand())
+	return root
 }
 
 func open() (*sqlite.Store, error) { return sqlite.Open(dbPath) }
@@ -285,6 +289,63 @@ func userStatusCommand(name, status string) *cobra.Command {
 					return err
 				}
 				fmt.Printf("Updated %s status to %s.\n", args[0], status)
+				return nil
+			})
+		},
+	}
+}
+
+func worldCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "world", Short: "Manage the shared world"}
+	scripts := &cobra.Command{
+		Use: "scripts", Short: "Control world scripting",
+		Long: "Changes are made in the database; a running server picks them up within a second, so nothing needs restarting.",
+	}
+	scripts.AddCommand(
+		&cobra.Command{
+			Use: "status", Short: "Show whether scripting is switched on",
+			Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				return withDB(func(s *sqlite.Store) error {
+					status, err := service.NewScriptAdmin(s).Status(cmd.Context())
+					if err != nil {
+						return err
+					}
+					fmt.Fprintln(cmd.OutOrStdout(), scriptingStatusText(status))
+					return nil
+				})
+			},
+		},
+		scriptingSwitchCommand("on", true),
+		scriptingSwitchCommand("off", false),
+	)
+	cmd.AddCommand(scripts)
+	return cmd
+}
+
+func scriptingStatusText(status service.ScriptingStatus) string {
+	state := "on"
+	if !status.Enabled {
+		state = "off"
+	}
+	return fmt.Sprintf("Scripting is %s (control epoch %d).", state, status.Epoch)
+}
+
+func scriptingSwitchCommand(name string, enabled bool) *cobra.Command {
+	return &cobra.Command{
+		Use: name, Short: "Switch scripting " + name + " for the whole server",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withDB(func(s *sqlite.Store) error {
+				admin := service.NewScriptAdmin(s)
+				if err := admin.SetEnabled(cmd.Context(), enabled); err != nil {
+					return err
+				}
+				status, err := admin.Status(cmd.Context())
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), scriptingStatusText(status))
 				return nil
 			})
 		},

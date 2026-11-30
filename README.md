@@ -265,6 +265,11 @@ go run ./cmd/forumctl --db ./forum.db invite revoke INVITATION_CODE
 go run ./cmd/forumctl --db ./forum.db user list
 go run ./cmd/forumctl --db ./forum.db user suspend alice
 go run ./cmd/forumctl --db ./forum.db user activate alice
+
+# Switch world scripting on or off for the whole server (a running server notices within a second)
+go run ./cmd/forumctl --db ./forum.db world scripts status
+go run ./cmd/forumctl --db ./forum.db world scripts off
+go run ./cmd/forumctl --db ./forum.db world scripts on
 ```
 
 The server and database-management commands apply pending migrations automatically, except for `db status`, which only reports the current migration state. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.

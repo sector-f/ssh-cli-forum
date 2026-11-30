@@ -67,6 +67,9 @@ func (s *WorldSession) editableScriptTarget(ctx context.Context, roomID int, slu
 }
 
 func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, isRoom bool, source string, enabled bool) error {
+	if enabled && s.runtime.scriptingOff() {
+		return ErrScriptingDisabled // switching a script off is still fine
+	}
 	target, err := s.editableScriptTarget(ctx, roomID, slug, isRoom)
 	if err != nil {
 		return err
@@ -249,6 +252,9 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 	}
 	if !item.ScriptEnabled || strings.TrimSpace(item.Script) == "" {
 		return ErrItemNotScripted
+	}
+	if s.runtime.scriptingOff() {
+		return ErrScriptingDisabled
 	}
 	// A script saved before verbs were recorded has no list yet: the loop checks
 	// the verb against the live script instead.

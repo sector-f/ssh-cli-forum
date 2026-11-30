@@ -64,7 +64,12 @@ type fakeStore struct {
 	// "item 3" / "room 1", whether or not it matched.
 	disables []string
 	// clock stamps saves; nil means the zero time.
-	clock      *clock.Fake
+	clock *clock.Fake
+	// The control record, and how many times it was read.
+	scriptingOff bool
+	epoch        int64
+	controlReads int
+
 	notices    []fakeNotice
 	nextNotice int
 	// backfills records every SetWorldItemVerbsIfSource call, as "item 3".
@@ -213,6 +218,22 @@ func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source
 		return true, nil
 	}
 	return false, nil
+}
+
+// GetWorldScriptControl serves the control record a test sets with setControl;
+// every call is counted.
+func (s *fakeStore) GetWorldScriptControl(context.Context) (bool, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.controlReads++
+	return !s.scriptingOff, s.epoch, nil
+}
+
+// setControl is an administrator (or forumctl) changing the control record.
+func (s *fakeStore) setControl(enabled bool, epoch int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scriptingOff, s.epoch = !enabled, epoch
 }
 
 type fakeNotice struct {

@@ -33,6 +33,7 @@ var (
 	ErrVerbUnknown            = errors.New("that item does not support that verb")
 	ErrVerbInvalid            = errors.New("verb or arguments are invalid")
 	ErrTooManyScripts         = errors.New("too many scripted items")
+	ErrScriptingDisabled      = errors.New("scripting is switched off on this server")
 )
 
 const (
@@ -167,6 +168,9 @@ type WorldStore interface {
 	// changed reports whether a row was actually switched off.
 	DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) (changed bool, err error)
 	DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) (changed bool, err error)
+	// GetWorldScriptControl reads the server-wide scripting switch and the control
+	// epoch in one query (defaults: enabled, epoch 0).
+	GetWorldScriptControl(ctx context.Context) (enabled bool, epoch int64, err error)
 	// AddWorldScriptNotice stores an unread notice for userID and returns its id,
 	// dropping the member's oldest notices beyond MaxScriptNoticesPerUser.
 	// MarkWorldScriptNoticeRead marks one read. TakeWorldScriptNotices returns the
@@ -918,6 +922,20 @@ func (h *WorldHub) NotifyUser(userID int, text string) bool {
 		}
 	}
 	return delivered
+}
+
+// activeRoomIDs lists the rooms that have at least one subscriber.
+func (h *WorldHub) activeRoomIDs() []int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	ids := make([]int, 0, len(h.rooms))
+	for id, subscribers := range h.rooms {
+		if len(subscribers) > 0 {
+			ids = append(ids, id)
+		}
+	}
+	sort.Ints(ids)
+	return ids
 }
 
 // Tell delivers message only to the named user's subscribers in the room.

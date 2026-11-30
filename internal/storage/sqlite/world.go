@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -381,6 +382,56 @@ func changed(res sql.Result, err error) (bool, error) {
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// Keys of world_settings.
+const (
+	settingScriptingEnabled = "scripting_enabled"
+	settingScriptEpoch      = "script_epoch"
+)
+
+// GetWorldScriptControl reads the scripting switch and the control epoch in one
+// query. An absent switch means on and an absent epoch means 0.
+func (s *Store) GetWorldScriptControl(ctx context.Context) (bool, int64, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT key, value FROM world_settings WHERE key IN (?, ?)", settingScriptingEnabled, settingScriptEpoch)
+	if err != nil {
+		return true, 0, err
+	}
+	defer rows.Close()
+	enabled, epoch := true, int64(0)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return true, 0, err
+		}
+		switch key {
+		case settingScriptingEnabled:
+			enabled = value != "0"
+		case settingScriptEpoch:
+			epoch, _ = strconv.ParseInt(value, 10, 64)
+		}
+	}
+	return enabled, epoch, rows.Err()
+}
+
+// SetWorldScriptingEnabled sets the server-wide scripting switch.
+func (s *Store) SetWorldScriptingEnabled(ctx context.Context, enabled bool) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO world_settings (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, settingScriptingEnabled, strconv.Itoa(boolToInt(enabled)))
+	return err
+}
+
+// BumpWorldScriptEpoch increments the control epoch atomically and returns the new
+// value. Running servers reload their scripts when they see it change.
+func (s *Store) BumpWorldScriptEpoch(ctx context.Context) (int64, error) {
+	var value string
+	err := s.db.QueryRowContext(ctx, `INSERT INTO world_settings (key, value) VALUES (?, '1')
+		ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+		RETURNING value`, settingScriptEpoch).Scan(&value)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(value, 10, 64)
 }
 
 // AddWorldScriptNotice stores an unread notice for userID and keeps only the
