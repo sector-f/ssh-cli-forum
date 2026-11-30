@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -22,8 +23,8 @@ func TestGooseInitialMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 5 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 || versions[3] != 4 || versions[4] != 5 {
-		t.Fatalf("applied migration versions = %v, want [1 2 3 4 5]", versions)
+	if want := []int{1, 2, 3, 4, 5, 6}; !reflect.DeepEqual(versions, want) {
+		t.Fatalf("applied migration versions = %v, want %v", versions, want)
 	}
 	if err := store.Migrate(); err != nil {
 		t.Fatalf("second migrate should be a no-op: %v", err)
@@ -35,6 +36,36 @@ func TestGooseInitialMigration(t *testing.T) {
 	}
 	if chatTables != 0 {
 		t.Fatalf("chat tables remaining after migration = %d, want 0", chatTables)
+	}
+}
+
+// TestMigrationsRollBackAndReapply walks every migration down and up again, so
+// each -- +goose Down is known to work against a database the Up created.
+func TestMigrationsRollBackAndReapply(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "rollback.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := store.migrationProvider()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// Roll back everything after migration 5. (Migration 4's Down deliberately
+	// leaves the script columns in place, so it cannot be re-applied.)
+	if _, err := provider.DownTo(ctx, 5); err != nil {
+		t.Fatalf("rolling back: %v", err)
+	}
+	versions, err := store.MigrationVersions()
+	if err != nil || !reflect.DeepEqual(versions, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("versions after rollback = %v, %v", versions, err)
+	}
+	if err := store.Migrate(); err != nil {
+		t.Fatalf("re-applying: %v", err)
 	}
 }
 

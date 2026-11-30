@@ -344,3 +344,29 @@ func TestTrippingOneObjectLeavesTheOthersRunning(t *testing.T) {
 		t.Fatalf("%d objects left, want only the healthy one", k.objects(breakerRoom))
 	}
 }
+
+// The reason a script was switched off is stored with it, so its author can read
+// it later (and after a restart), not only in the in-memory log.
+func TestTripPersistsItsReason(t *testing.T) {
+	k, _, _ := breakerKit(t, 2)
+	k.sayAll("timeout", "timeout")
+	item := k.store.item(10)
+	if item.ScriptEnabled {
+		t.Fatal("script is still enabled")
+	}
+	if want := "disabled automatically after 2 consecutive timeouts"; !strings.Contains(item.ScriptDisabledReason, want) {
+		t.Fatalf("stored reason = %q, want it to contain %q", item.ScriptDisabledReason, want)
+	}
+
+	// A room script's reason is stored the same way.
+	k2 := newKit(t)
+	k2.store.addRoom(breakerRoom, "Workshop", kitAlice)
+	src := k2.script(&fakeScript{run: byText})
+	k2.store.setRoomScript(breakerRoom, src, true)
+	k2.join(breakerRoom, "alice")
+	k2.say(breakerRoom, "alice", "memory")
+	room := k2.store.rooms[breakerRoom]
+	if room.ScriptEnabled || !strings.Contains(room.ScriptDisabledReason, "exceeded memory limits") {
+		t.Fatalf("room after a memory violation: enabled=%v reason=%q", room.ScriptEnabled, room.ScriptDisabledReason)
+	}
+}

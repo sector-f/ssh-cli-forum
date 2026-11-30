@@ -8,8 +8,9 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-const worldRoomSelect = `SELECT r.id, r.slug, r.name, r.description, r.owner_id, u.username, r.created_at, r.script, r.script_enabled
-	FROM world_rooms r JOIN users u ON u.id = r.owner_id`
+const worldRoomSelect = `SELECT r.id, r.slug, r.name, r.description, r.owner_id, u.username, r.created_at, r.script, r.script_enabled,
+	r.script_author_id, COALESCE(sa.username, ''), r.script_updated_at, r.script_disabled_reason
+	FROM world_rooms r JOIN users u ON u.id = r.owner_id LEFT JOIN users sa ON sa.id = r.script_author_id`
 
 func (s *Store) CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO world_rooms (slug, name, description, owner_id, created_at, updated_at)
@@ -55,13 +56,15 @@ func (s *Store) GetWorldRoomByID(ctx context.Context, id int) (service.WorldRoom
 
 func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 	var room service.WorldRoom
-	var created string
+	var created, scriptUpdated string
 	var scriptEnabled int
-	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created, &room.Script, &scriptEnabled)
+	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created, &room.Script, &scriptEnabled,
+		&room.ScriptAuthorID, &room.ScriptAuthor, &scriptUpdated, &room.ScriptDisabledReason)
 	if err != nil {
 		return service.WorldRoom{}, err
 	}
 	room.ScriptEnabled = scriptEnabled != 0
+	room.ScriptUpdatedAt = parseTime(scriptUpdated)
 	room.CreatedAt = parseTime(created)
 	return room, nil
 }
@@ -140,8 +143,9 @@ func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name
 	return err
 }
 
-const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at, i.script, i.script_enabled
-	FROM world_items i JOIN users u ON u.id = i.created_by`
+const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at, i.script, i.script_enabled,
+	i.script_author_id, COALESCE(sa.username, ''), i.script_updated_at, i.script_disabled_reason
+	FROM world_items i JOIN users u ON u.id = i.created_by LEFT JOIN users sa ON sa.id = i.script_author_id`
 
 func (s *Store) ListWorldItems(ctx context.Context, roomID int) ([]service.WorldItem, error) {
 	rows, err := s.db.QueryContext(ctx, worldItemSelect+" WHERE i.room_id = ? ORDER BY i.name COLLATE NOCASE", roomID)
@@ -170,13 +174,15 @@ func (s *Store) GetWorldItemBySlug(ctx context.Context, roomID int, slug string)
 
 func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 	var item service.WorldItem
-	var created string
+	var created, scriptUpdated string
 	var scriptEnabled int
-	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created, &item.Script, &scriptEnabled)
+	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created, &item.Script, &scriptEnabled,
+		&item.ScriptAuthorID, &item.ScriptAuthor, &scriptUpdated, &item.ScriptDisabledReason)
 	if err != nil {
 		return service.WorldItem{}, err
 	}
 	item.ScriptEnabled = scriptEnabled != 0
+	item.ScriptUpdatedAt = parseTime(scriptUpdated)
 	item.CreatedAt = parseTime(created)
 	return item, nil
 }
@@ -284,15 +290,28 @@ func rowsAffectedOrNotFound(res sql.Result, err error, notFound error) error {
 	return nil
 }
 
-func (s *Store) SetWorldRoomScript(ctx context.Context, roomID int, source string, enabled bool) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script = ?, script_enabled = ?, updated_at = ? WHERE id = ?",
-		source, boolToInt(enabled), nowText(), roomID)
+// scriptWriteSQL is the SET clause shared by item and room script saves. Enabling
+// records the author and time and clears the reason; disabling only records the
+// reason, so the previous author and time stay.
+const scriptWriteSQL = `script = ?, script_enabled = ?,
+	script_author_id = CASE WHEN ? THEN ? ELSE script_author_id END,
+	script_updated_at = CASE WHEN ? THEN ? ELSE script_updated_at END,
+	script_disabled_reason = CASE WHEN ? THEN '' ELSE ? END`
+
+func scriptWriteArgs(w service.ScriptWrite) []any {
+	enabled := boolToInt(w.Enabled)
+	return []any{w.Source, enabled, enabled, w.AuthorID, enabled, nowText(), enabled, w.Reason}
+}
+
+func (s *Store) SetWorldRoomScript(ctx context.Context, roomID int, w service.ScriptWrite) error {
+	args := append(scriptWriteArgs(w), nowText(), roomID)
+	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET "+scriptWriteSQL+", updated_at = ? WHERE id = ?", args...)
 	return rowsAffectedOrNotFound(res, err, service.ErrRoomNotFound)
 }
 
-func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script = ?, script_enabled = ? WHERE room_id = ? AND slug = ?",
-		source, boolToInt(enabled), roomID, slug)
+func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug string, w service.ScriptWrite) error {
+	args := append(scriptWriteArgs(w), roomID, slug)
+	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET "+scriptWriteSQL+" WHERE room_id = ? AND slug = ?", args...)
 	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
 }
 
@@ -313,14 +332,14 @@ func (s *Store) CountEnabledWorldItemScriptsByCreator(ctx context.Context, creat
 // DisableWorldItemScript clears the enabled flag only while the stored source is
 // still source. Zero rows affected is not an error: a newer version has been
 // saved, or the item is gone.
-func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int, source string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0 WHERE id = ? AND script = ?", itemID, source)
+func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script = ?", reason, itemID, source)
 	return err
 }
 
 // DisableWorldRoomScript is DisableWorldItemScript for a room's script.
-func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int, source string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0 WHERE id = ? AND script = ?", roomID, source)
+func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script = ?", reason, roomID, source)
 	return err
 }
 

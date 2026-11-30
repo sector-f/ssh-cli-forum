@@ -454,8 +454,8 @@ func TestScriptPermissionsAndValidation(t *testing.T) {
 	if !errorsAs(err, &scriptErr) {
 		t.Fatalf("syntax error result = %v, want *ScriptError", err)
 	}
-	if src, on, err := w.alice.ItemScript(ctx, room, "lamp"); err != nil || src != "tick = 60" || !on {
-		t.Fatalf("stored script after rejected save = %q, %v, %v", src, on, err)
+	if info, err := w.alice.ItemScript(ctx, room, "lamp"); err != nil || info.Source != "tick = 60" || !info.Enabled {
+		t.Fatalf("stored script after rejected save = %+v, %v", info, err)
 	}
 	if err := w.alice.SetItemScript(ctx, room, "lamp", strings.Repeat("-", service.WorldScriptMaxLength+1), true); err != service.ErrScriptTooLong {
 		t.Fatalf("oversized script = %v, want ErrScriptTooLong", err)
@@ -465,7 +465,7 @@ func TestScriptPermissionsAndValidation(t *testing.T) {
 	}
 
 	// Source is only readable by those who may edit it, and is hidden from listings.
-	if _, _, err := w.carol.ItemScript(ctx, room, "lamp"); err != service.ErrPermissionDenied {
+	if _, err := w.carol.ItemScript(ctx, room, "lamp"); err != service.ErrPermissionDenied {
 		t.Fatalf("stranger ItemScript = %v, want permission denied", err)
 	}
 	if _, err := w.carol.ItemScriptLog(ctx, room, "lamp"); err != service.ErrPermissionDenied {
@@ -488,8 +488,8 @@ func TestScriptPermissionsAndValidation(t *testing.T) {
 	if err := w.alice.SetItemScript(ctx, room, "lamp", "tick = 60", false); err != nil {
 		t.Fatal(err)
 	}
-	if src, on, _ := w.alice.ItemScript(ctx, room, "lamp"); src != "tick = 60" || on {
-		t.Fatalf("after disable: %q, %v", src, on)
+	if info, _ := w.alice.ItemScript(ctx, room, "lamp"); info.Source != "tick = 60" || info.Enabled {
+		t.Fatalf("after disable: %q, %v", info.Source, info.Enabled)
 	}
 }
 
@@ -727,8 +727,8 @@ end
 	if got := w.counter(item, "calls"); got != calls {
 		t.Fatalf("script came back after the room reactivated: %d -> %d calls", calls, got)
 	}
-	if src, on, err := w.bob.ItemScript(w.ctx, w.room.ID, "flaky"); err != nil || on || src == "" {
-		t.Fatalf("ItemScript = %q, %v, %v", src, on, err)
+	if info, err := w.bob.ItemScript(w.ctx, w.room.ID, "flaky"); err != nil || info.Enabled || info.Source == "" {
+		t.Fatalf("ItemScript = %+v, %v", info, err)
 	}
 
 	// Saving again re-enables it with a fresh failure count.
@@ -948,10 +948,10 @@ func TestDisableScriptIsConditionalOnSource(t *testing.T) {
 	}
 
 	// A stale source leaves both rows enabled and untouched, and is not an error.
-	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, newer); err != nil {
+	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, newer, "test"); err != nil {
 		t.Fatalf("stale item disable = %v, want nil", err)
 	}
-	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, newer); err != nil {
+	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, newer, "test"); err != nil {
 		t.Fatalf("stale room disable = %v, want nil", err)
 	}
 	if on, src := w.scriptEnabled("lamp"); !on || src != old {
@@ -962,18 +962,18 @@ func TestDisableScriptIsConditionalOnSource(t *testing.T) {
 	}
 
 	// A missing object is not an error either.
-	if err := w.store.DisableWorldItemScript(w.ctx, item.ID+1000, old); err != nil {
+	if err := w.store.DisableWorldItemScript(w.ctx, item.ID+1000, old, "test"); err != nil {
 		t.Fatalf("disable of a missing item = %v, want nil", err)
 	}
-	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID+1000, old); err != nil {
+	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID+1000, old, "test"); err != nil {
 		t.Fatalf("disable of a missing room = %v, want nil", err)
 	}
 
 	// The matching source clears the flag and keeps the source.
-	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, old); err != nil {
+	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, old, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, old); err != nil {
+	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, old, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if on, src := w.scriptEnabled("lamp"); on || src != old {

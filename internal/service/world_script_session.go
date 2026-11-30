@@ -13,13 +13,18 @@ import (
 
 // scriptTarget is the object a script operation refers to.
 type scriptTarget struct {
-	room   WorldRoom
-	item   *WorldItem // nil for the room itself
-	key    objectKey
-	source string
-	on     bool
+	user    User
+	room    WorldRoom
+	item    *WorldItem // nil for the room itself
+	key     objectKey
+	info    ScriptInfo // everything but the verbs, which later commits fill in
+	canEdit bool
 }
 
+// scriptTarget resolves the object a script operation refers to and works out
+// whether the actor may change it: an item's creator, the room's owner and
+// administrators may; a room's script only its owner and administrators. It does
+// not refuse anyone: each operation decides what it requires.
 func (s *WorldSession) scriptTarget(ctx context.Context, roomID int, slug string, isRoom bool) (scriptTarget, error) {
 	user, err := s.actor(ctx)
 	if err != nil {
@@ -29,26 +34,39 @@ func (s *WorldSession) scriptTarget(ctx context.Context, roomID int, slug string
 	if err != nil {
 		return scriptTarget{}, err
 	}
+	ownerOrAdmin := requireRoomOwnerOrAdmin(user, room) == nil
 	if isRoom {
-		if err := requireRoomOwnerOrAdmin(user, room); err != nil {
-			return scriptTarget{}, err
-		}
-		return scriptTarget{room: room, key: objectKey{WorldOwnerRoom, room.ID}, source: room.Script, on: room.ScriptEnabled}, nil
+		return scriptTarget{user: user, room: room, key: objectKey{WorldOwnerRoom, room.ID}, canEdit: ownerOrAdmin, info: ScriptInfo{
+			Source: room.Script, Enabled: room.ScriptEnabled, DisabledReason: room.ScriptDisabledReason,
+			Author: room.ScriptAuthor, AuthorID: room.ScriptAuthorID, UpdatedAt: room.ScriptUpdatedAt, CanEdit: ownerOrAdmin,
+		}}, nil
 	}
 	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 	if err != nil {
 		return scriptTarget{}, err
 	}
-	if item.CreatorID != user.ID {
-		if err := requireRoomOwnerOrAdmin(user, room); err != nil {
-			return scriptTarget{}, err
-		}
+	canEdit := ownerOrAdmin || (item.CreatorID == user.ID && ValidateUserRole(user.Role) == nil)
+	return scriptTarget{user: user, room: room, item: &item, key: objectKey{WorldOwnerItem, item.ID}, canEdit: canEdit, info: ScriptInfo{
+		Source: item.Script, Enabled: item.ScriptEnabled, DisabledReason: item.ScriptDisabledReason,
+		Author: item.ScriptAuthor, AuthorID: item.ScriptAuthorID, UpdatedAt: item.ScriptUpdatedAt, CanEdit: canEdit,
+	}}, nil
+}
+
+// editableScriptTarget is scriptTarget for operations that change a script or read
+// its log: it refuses anyone who may not edit it.
+func (s *WorldSession) editableScriptTarget(ctx context.Context, roomID int, slug string, isRoom bool) (scriptTarget, error) {
+	target, err := s.scriptTarget(ctx, roomID, slug, isRoom)
+	if err != nil {
+		return scriptTarget{}, err
 	}
-	return scriptTarget{room: room, item: &item, key: objectKey{WorldOwnerItem, item.ID}, source: item.Script, on: item.ScriptEnabled}, nil
+	if !target.canEdit {
+		return scriptTarget{}, ErrPermissionDenied
+	}
+	return target, nil
 }
 
 func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, isRoom bool, source string, enabled bool) error {
-	target, err := s.scriptTarget(ctx, roomID, slug, isRoom)
+	target, err := s.editableScriptTarget(ctx, roomID, slug, isRoom)
 	if err != nil {
 		return err
 	}
@@ -65,10 +83,14 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 			return err
 		}
 	}
+	write := ScriptWrite{Source: source, Enabled: enabled, AuthorID: target.user.ID}
+	if !enabled {
+		write.Reason = "disabled by " + target.user.Username
+	}
 	if isRoom {
-		err = s.store.SetWorldRoomScript(ctx, roomID, source, enabled)
+		err = s.store.SetWorldRoomScript(ctx, roomID, write)
 	} else {
-		err = s.store.SetWorldItemScript(ctx, roomID, target.item.Slug, source, enabled)
+		err = s.store.SetWorldItemScript(ctx, roomID, target.item.Slug, write)
 	}
 	if err != nil {
 		return err
@@ -109,18 +131,26 @@ func (s *WorldSession) SetRoomScript(ctx context.Context, roomID int, source str
 	return s.setScript(ctx, roomID, "", true, source, enabled)
 }
 
-func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) (string, bool, error) {
-	target, err := s.scriptTarget(ctx, roomID, slug, false)
-	return target.source, target.on, err
+// ItemScript describes an item's script. For now only those who may edit it can
+// read it.
+func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) (ScriptInfo, error) {
+	target, err := s.editableScriptTarget(ctx, roomID, slug, false)
+	if err != nil {
+		return ScriptInfo{}, err
+	}
+	return target.info, nil
 }
 
-func (s *WorldSession) RoomScript(ctx context.Context, roomID int) (string, bool, error) {
-	target, err := s.scriptTarget(ctx, roomID, "", true)
-	return target.source, target.on, err
+func (s *WorldSession) RoomScript(ctx context.Context, roomID int) (ScriptInfo, error) {
+	target, err := s.editableScriptTarget(ctx, roomID, "", true)
+	if err != nil {
+		return ScriptInfo{}, err
+	}
+	return target.info, nil
 }
 
 func (s *WorldSession) ItemScriptLog(ctx context.Context, roomID int, slug string) ([]string, error) {
-	target, err := s.scriptTarget(ctx, roomID, slug, false)
+	target, err := s.editableScriptTarget(ctx, roomID, slug, false)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +158,7 @@ func (s *WorldSession) ItemScriptLog(ctx context.Context, roomID int, slug strin
 }
 
 func (s *WorldSession) RoomScriptLog(ctx context.Context, roomID int) ([]string, error) {
-	target, err := s.scriptTarget(ctx, roomID, "", true)
+	target, err := s.editableScriptTarget(ctx, roomID, "", true)
 	if err != nil {
 		return nil, err
 	}

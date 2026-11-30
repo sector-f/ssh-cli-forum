@@ -587,8 +587,8 @@ func (rt *WorldScriptRuntime) invoke(obj *scriptObject, ev script.Event) error {
 
 // trip disables a failing object for good: it is closed, never dispatched to
 // again, and its enabled flag is cleared in the database so a restart or room
-// reactivation does not bring it back. The source is left alone, and the flag is
-// only cleared if the stored source is still the one that failed: an author may
+// reactivation does not bring it back. The reason is stored with it so the author
+// can see why. The source is left alone, and the flag is only cleared if the stored source is still the one that failed: an author may
 // have just saved a new version that the runtime has not reloaded yet. Callers
 // may be ranging over the room's slice, so the object is only marked here and
 // prune removes it afterwards.
@@ -597,9 +597,9 @@ func (rt *WorldScriptRuntime) trip(obj *scriptObject, reason string) {
 	obj.script.Close()
 	var err error
 	if obj.key.kind == WorldOwnerRoom {
-		err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id, obj.source)
+		err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id, obj.source, reason)
 	} else {
-		err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id, obj.source)
+		err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id, obj.source, reason)
 	}
 	if err != nil {
 		reason += " (could not record this: " + err.Error() + ")"

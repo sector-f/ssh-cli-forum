@@ -196,31 +196,31 @@ func TestWorldScriptStorage(t *testing.T) {
 	if err != nil || item.Script != "" || item.ScriptEnabled {
 		t.Fatalf("new item = %+v, err = %v; want inert", item, err)
 	}
-	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", "tick = 30", true); err != nil {
+	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", service.ScriptWrite{Source: "tick = 30", Enabled: true, AuthorID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	item, err = store.GetWorldItemBySlug(ctx, room.ID, "parrot")
 	if err != nil || item.Script != "tick = 30" || !item.ScriptEnabled {
 		t.Fatalf("item after SetWorldItemScript = %+v, err = %v", item, err)
 	}
-	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", "tick = 30", false); err != nil {
+	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", service.ScriptWrite{Source: "tick = 30"}); err != nil {
 		t.Fatal(err)
 	}
 	if item, _ = store.GetWorldItemBySlug(ctx, room.ID, "parrot"); item.ScriptEnabled {
 		t.Fatal("item script should be disabled")
 	}
-	if err := store.SetWorldItemScript(ctx, room.ID, "missing", "x", true); err != service.ErrItemNotFound {
+	if err := store.SetWorldItemScript(ctx, room.ID, "missing", service.ScriptWrite{Source: "x", Enabled: true}); err != service.ErrItemNotFound {
 		t.Fatalf("script on missing item error = %v, want ErrItemNotFound", err)
 	}
 
-	if err := store.SetWorldRoomScript(ctx, room.ID, "tick = 60", true); err != nil {
+	if err := store.SetWorldRoomScript(ctx, room.ID, service.ScriptWrite{Source: "tick = 60", Enabled: true, AuthorID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.GetWorldRoomBySlug(ctx, room.Slug)
 	if err != nil || got.Script != "tick = 60" || !got.ScriptEnabled {
 		t.Fatalf("room after SetWorldRoomScript = %+v, err = %v", got, err)
 	}
-	if err := store.SetWorldRoomScript(ctx, 9999, "x", true); err != service.ErrRoomNotFound {
+	if err := store.SetWorldRoomScript(ctx, 9999, service.ScriptWrite{Source: "x", Enabled: true}); err != service.ErrRoomNotFound {
 		t.Fatalf("script on missing room error = %v, want ErrRoomNotFound", err)
 	}
 
@@ -258,5 +258,133 @@ func TestWorldScriptStorage(t *testing.T) {
 	}
 	if err := store.DeleteWorldItem(ctx, room.ID, "parrot"); err != service.ErrItemNotFound {
 		t.Fatalf("second delete error = %v, want ErrItemNotFound", err)
+	}
+}
+
+// A script's author, save time and disabled reason round trip through the store,
+// for items and rooms alike.
+func TestWorldScriptProvenanceRoundTrip(t *testing.T) {
+	w := newScriptWorld(t)
+	ctx := w.ctx
+	if err := w.bob.CreateItem(ctx, w.room.ID, "lamp", "A lamp."); err != nil {
+		t.Fatal(err)
+	}
+	lamp := func() service.WorldItem {
+		t.Helper()
+		item, err := w.store.GetWorldItemBySlug(ctx, w.room.ID, "lamp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	room := func() service.WorldRoom {
+		t.Helper()
+		r, err := w.store.GetWorldRoomByID(ctx, w.room.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	// A fresh object has no provenance at all.
+	if item := lamp(); item.ScriptAuthorID != 0 || item.ScriptAuthor != "" || !item.ScriptUpdatedAt.IsZero() || item.ScriptDisabledReason != "" {
+		t.Fatalf("fresh item has provenance: %+v", item)
+	}
+
+	// Enabling records author (2 = bob) and time.
+	if err := w.store.SetWorldItemScript(ctx, w.room.ID, "lamp", service.ScriptWrite{Source: "x = 1", Enabled: true, AuthorID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	item := lamp()
+	if item.ScriptAuthorID != 2 || item.ScriptAuthor != "bob" || item.ScriptUpdatedAt.IsZero() || item.ScriptDisabledReason != "" {
+		t.Fatalf("after enabling: %+v", item)
+	}
+	saved := item.ScriptUpdatedAt
+
+	// Disabling by someone else keeps the author and time and records the reason.
+	if err := w.store.SetWorldItemScript(ctx, w.room.ID, "lamp", service.ScriptWrite{Source: "x = 1", AuthorID: 1, Reason: "disabled by alice"}); err != nil {
+		t.Fatal(err)
+	}
+	item = lamp()
+	if item.ScriptEnabled || item.ScriptAuthor != "bob" || !item.ScriptUpdatedAt.Equal(saved) || item.ScriptDisabledReason != "disabled by alice" {
+		t.Fatalf("after disabling: %+v (saved at %v)", item, saved)
+	}
+
+	// Re-enabling by alice makes her the author and clears the reason.
+	if err := w.store.SetWorldItemScript(ctx, w.room.ID, "lamp", service.ScriptWrite{Source: "x = 2", Enabled: true, AuthorID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	item = lamp()
+	if !item.ScriptEnabled || item.ScriptAuthor != "alice" || item.ScriptDisabledReason != "" || !item.ScriptUpdatedAt.After(saved) {
+		t.Fatalf("after re-enabling: %+v", item)
+	}
+
+	// The conditional disable records its reason and keeps the author.
+	if err := w.store.DisableWorldItemScript(ctx, item.ID, "x = 2", "disabled automatically: boom"); err != nil {
+		t.Fatal(err)
+	}
+	if item = lamp(); item.ScriptEnabled || item.ScriptDisabledReason != "disabled automatically: boom" || item.ScriptAuthor != "alice" {
+		t.Fatalf("after DisableWorldItemScript: %+v", item)
+	}
+
+	// Rooms behave the same.
+	if err := w.store.SetWorldRoomScript(ctx, w.room.ID, service.ScriptWrite{Source: "y = 1", Enabled: true, AuthorID: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if r := room(); r.ScriptAuthor != "carol" || r.ScriptUpdatedAt.IsZero() || r.ScriptDisabledReason != "" {
+		t.Fatalf("room after enabling: %+v", r)
+	}
+	if err := w.store.DisableWorldRoomScript(ctx, w.room.ID, "y = 1", "too slow"); err != nil {
+		t.Fatal(err)
+	}
+	if r := room(); r.ScriptEnabled || r.ScriptDisabledReason != "too slow" || r.ScriptAuthor != "carol" {
+		t.Fatalf("room after disabling: %+v", r)
+	}
+	if err := w.store.SetWorldRoomScript(ctx, w.room.ID, service.ScriptWrite{Source: "y = 2", Enabled: true, AuthorID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if r := room(); r.ScriptAuthor != "alice" || r.ScriptDisabledReason != "" {
+		t.Fatalf("room after re-enabling: %+v", r)
+	}
+}
+
+// Rows written before migration 00006 have no provenance and must keep working.
+func TestWorldScriptsFromBeforeProvenanceReadAsUnknown(t *testing.T) {
+	w := newScriptWorld(t)
+	if err := w.bob.CreateItem(w.ctx, w.room.ID, "old", "An old thing."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.db.Exec("UPDATE world_items SET script = 'x = 1', script_enabled = 1 WHERE slug = 'old'"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := w.bob.ItemScript(w.ctx, w.room.ID, "old")
+	if err != nil || !info.Enabled || info.Source != "x = 1" || info.Author != "" || info.AuthorID != 0 || !info.UpdatedAt.IsZero() {
+		t.Fatalf("legacy script info = %+v, %v", info, err)
+	}
+}
+
+// Saving and disabling through a session records the acting member and the reason.
+func TestSessionSavesRecordWhoAndWhy(t *testing.T) {
+	w := newScriptWorld(t)
+	w.item("lamp", "x = 1") // saved by bob
+	info, err := w.bob.ItemScript(w.ctx, w.room.ID, "lamp")
+	if err != nil || info.Author != "bob" || info.UpdatedAt.IsZero() || !info.Enabled || !info.CanEdit {
+		t.Fatalf("info after save = %+v, %v", info, err)
+	}
+	// The room's owner switches it off.
+	if err := w.alice.SetItemScript(w.ctx, w.room.ID, "lamp", "x = 1", false); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = w.bob.ItemScript(w.ctx, w.room.ID, "lamp")
+	if info.Enabled || info.DisabledReason != "disabled by alice" || info.Author != "bob" {
+		t.Fatalf("info after alice disabled it = %+v", info)
+	}
+	// And alice re-enabling makes her the last editor.
+	if err := w.alice.SetItemScript(w.ctx, w.room.ID, "lamp", "x = 1", true); err != nil {
+		t.Fatal(err)
+	}
+	info, _ = w.bob.ItemScript(w.ctx, w.room.ID, "lamp")
+	if !info.Enabled || info.DisabledReason != "" || info.Author != "alice" {
+		t.Fatalf("info after alice re-enabled it = %+v", info)
 	}
 }

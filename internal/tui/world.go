@@ -284,17 +284,15 @@ func (m *sessionModel) startScript(target scriptTarget, edit bool) {
 	}
 	// Check permission now so a member who cannot save a script is not made to
 	// type one first.
-	var source string
-	var err error
-	if target.room {
-		source, _, err = m.world.RoomScript(m.ctx, room.id)
-	} else {
-		source, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
-	}
-	if err != nil {
-		m.fail(err)
+	info, ok := m.loadScriptInfo(room.id, target)
+	if !ok {
 		return
 	}
+	if !info.CanEdit {
+		m.fail(service.ErrPermissionDenied)
+		return
+	}
+	source := info.Source
 	target.roomID = room.id
 	m.draftScript = target
 	m.compose = composeScript
@@ -386,21 +384,20 @@ func (m *sessionModel) enableScript(target scriptTarget) {
 	if !ok {
 		return
 	}
-	var source string
-	var err error
-	if target.room {
-		source, _, err = m.world.RoomScript(m.ctx, room.id)
-	} else {
-		source, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
-	}
-	if err != nil {
-		m.fail(err)
+	info, ok := m.loadScriptInfo(room.id, target)
+	if !ok {
 		return
 	}
+	if !info.CanEdit {
+		m.fail(service.ErrPermissionDenied)
+		return
+	}
+	source := info.Source
 	if strings.TrimSpace(source) == "" {
 		m.addOutput("There is no script to enable.")
 		return
 	}
+	var err error
 	if target.room {
 		err = m.world.SetRoomScript(m.ctx, room.id, source, true)
 	} else {
@@ -418,18 +415,19 @@ func (m *sessionModel) disableScript(target scriptTarget) {
 	if !ok {
 		return
 	}
-	var source string
+	info, ok := m.loadScriptInfo(room.id, target)
+	if !ok {
+		return
+	}
+	if !info.CanEdit {
+		m.fail(service.ErrPermissionDenied)
+		return
+	}
 	var err error
 	if target.room {
-		source, _, err = m.world.RoomScript(m.ctx, room.id)
-		if err == nil {
-			err = m.world.SetRoomScript(m.ctx, room.id, source, false)
-		}
+		err = m.world.SetRoomScript(m.ctx, room.id, info.Source, false)
 	} else {
-		source, _, err = m.world.ItemScript(m.ctx, room.id, target.slug)
-		if err == nil {
-			err = m.world.SetItemScript(m.ctx, room.id, target.slug, source, false)
-		}
+		err = m.world.SetItemScript(m.ctx, room.id, target.slug, info.Source, false)
 	}
 	if err != nil {
 		m.fail(err)
@@ -443,28 +441,53 @@ func (m *sessionModel) showScript(target scriptTarget) {
 	if !ok {
 		return
 	}
-	var source string
-	var enabled bool
-	var err error
-	if target.room {
-		source, enabled, err = m.world.RoomScript(m.ctx, room.id)
-	} else {
-		source, enabled, err = m.world.ItemScript(m.ctx, room.id, target.slug)
-	}
-	if err != nil {
-		m.fail(err)
+	info, ok := m.loadScriptInfo(room.id, target)
+	if !ok {
 		return
 	}
-	if source == "" {
+	if info.Source == "" {
 		m.addOutput("There is no script for " + target.label() + ".")
 		return
 	}
-	state := "enabled"
-	if !enabled {
-		state = "disabled"
+	m.addOutput(scriptHeader(target.label(), info))
+	m.addOutput(info.Source)
+}
+
+// loadScriptInfo fetches target's script, reporting any error to the member.
+func (m *sessionModel) loadScriptInfo(roomID int, target scriptTarget) (service.ScriptInfo, bool) {
+	var info service.ScriptInfo
+	var err error
+	if target.room {
+		info, err = m.world.RoomScript(m.ctx, roomID)
+	} else {
+		info, err = m.world.ItemScript(m.ctx, roomID, target.slug)
 	}
-	m.addOutput("Script for " + target.label() + " (" + state + "):")
-	m.addOutput(source)
+	if err != nil {
+		m.fail(err)
+		return service.ScriptInfo{}, false
+	}
+	return info, true
+}
+
+// scriptHeader is the line shown above a script's source: its state, and who
+// last edited it and when.
+func scriptHeader(label string, info service.ScriptInfo) string {
+	state := "enabled"
+	if !info.Enabled {
+		state = "disabled"
+		if info.DisabledReason != "" {
+			state += ": " + info.DisabledReason
+		}
+	}
+	author := info.Author
+	if author == "" {
+		author = "unknown"
+	}
+	edited := "last edited by " + author
+	if !info.UpdatedAt.IsZero() {
+		edited += " on " + info.UpdatedAt.UTC().Format("2006-01-02 15:04")
+	}
+	return "Script for " + label + " (" + state + ") — " + edited
 }
 
 func (m *sessionModel) showScriptLog(target scriptTarget) {

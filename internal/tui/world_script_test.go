@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 
@@ -38,6 +39,10 @@ type scriptWorld struct {
 	ignoreErr      error
 	setCalls       []scriptSave
 	roomSaves      []scriptSave
+
+	scriptInfo *service.ScriptInfo // overrides source/enabled when set
+	readOnly   bool                // the caller may read but not edit
+	scriptErr  error
 }
 
 type scriptSave struct {
@@ -75,11 +80,17 @@ func (w *scriptWorld) UnignoreItem(_ context.Context, _ int, slug string) (bool,
 func (w *scriptWorld) IgnoredItems(context.Context, int) ([]service.WorldItem, error) {
 	return w.ignoredItems, w.ignoreErr
 }
-func (w *scriptWorld) ItemScript(context.Context, int, string) (string, bool, error) {
-	return w.source, w.enabled, nil
+func (w *scriptWorld) info() service.ScriptInfo {
+	if w.scriptInfo != nil {
+		return *w.scriptInfo
+	}
+	return service.ScriptInfo{Source: w.source, Enabled: w.enabled, CanEdit: !w.readOnly}
 }
-func (w *scriptWorld) RoomScript(context.Context, int) (string, bool, error) {
-	return w.source, w.enabled, nil
+func (w *scriptWorld) ItemScript(context.Context, int, string) (service.ScriptInfo, error) {
+	return w.info(), w.scriptErr
+}
+func (w *scriptWorld) RoomScript(context.Context, int) (service.ScriptInfo, error) {
+	return w.info(), w.scriptErr
 }
 func (w *scriptWorld) SetItemScript(_ context.Context, _ int, slug, source string, enabled bool) error {
 	w.setCalls = append(w.setCalls, scriptSave{slug, source, enabled})
@@ -227,6 +238,57 @@ func TestShowScriptAndLog(t *testing.T) {
 	m.execute("script-log parrot")
 	if !strings.Contains(m.outputText(), "12:00:00 boom") {
 		t.Fatalf("script-log output = %q", m.output)
+	}
+}
+
+func TestShowScriptHeaderNamesTheLastEditor(t *testing.T) {
+	edited := time.Date(2026, 11, 29, 14, 2, 59, 0, time.UTC)
+	cases := []struct {
+		name string
+		info service.ScriptInfo
+		want string
+	}{
+		{"enabled", service.ScriptInfo{Source: "x = 1", Enabled: true, Author: "bob", UpdatedAt: edited, CanEdit: true},
+			"Script for guestbook (enabled) \u2014 last edited by bob on 2026-11-29 14:02"},
+		{"disabled with a reason", service.ScriptInfo{Source: "x = 1", DisabledReason: "disabled automatically: too slow", Author: "bob", UpdatedAt: edited, CanEdit: true},
+			"Script for guestbook (disabled: disabled automatically: too slow) \u2014 last edited by bob on 2026-11-29 14:02"},
+		{"disabled, no reason recorded", service.ScriptInfo{Source: "x = 1", Author: "bob", UpdatedAt: edited, CanEdit: true},
+			"Script for guestbook (disabled) \u2014 last edited by bob on 2026-11-29 14:02"},
+		{"unknown author", service.ScriptInfo{Source: "x = 1", Enabled: true, CanEdit: true},
+			"Script for guestbook (enabled) \u2014 last edited by unknown"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := tc.info
+			m := newScriptModel(&scriptWorld{scriptInfo: &info})
+			m.execute("show-script guestbook")
+			lines := m.output
+			if len(lines) != 2 || lines[0] != tc.want || lines[1] != "x = 1" {
+				t.Fatalf("output = %q\nwant header %q", lines, tc.want)
+			}
+		})
+	}
+
+	m := newScriptModel(&scriptWorld{scriptInfo: &service.ScriptInfo{Source: "y = 2", Enabled: true, Author: "alice", UpdatedAt: edited, CanEdit: true}})
+	m.execute("show-room-script")
+	if got, want := m.output[0], "Script for the room (enabled) \u2014 last edited by alice on 2026-11-29 14:02"; got != want {
+		t.Fatalf("room header = %q, want %q", got, want)
+	}
+}
+
+// The pre-checks that spare a member from typing a script they could not save
+// look at CanEdit, not at whether the source could be read.
+func TestScriptCommandsPreCheckCanEdit(t *testing.T) {
+	for _, line := range []string{"program parrot", "edit-script parrot", "program-room", "edit-room-script", "enable-script parrot", "enable-room-script", "unprogram parrot", "unprogram-room"} {
+		w := &scriptWorld{scriptInfo: &service.ScriptInfo{Source: "x = 1", Enabled: true, CanEdit: false}}
+		m := newScriptModel(w)
+		m.execute(line)
+		if got, want := m.outputText(), "Error: "+service.ErrPermissionDenied.Error(); got != want {
+			t.Errorf("%q printed %q, want %q", line, got, want)
+		}
+		if m.compose != composeNone || len(w.setCalls)+len(w.roomSaves) != 0 {
+			t.Errorf("%q started composing or saved for a member who cannot edit", line)
+		}
 	}
 }
 

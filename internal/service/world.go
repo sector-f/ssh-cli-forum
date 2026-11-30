@@ -57,6 +57,12 @@ type WorldRoom struct {
 
 	Script        string
 	ScriptEnabled bool
+	// Provenance of the script: who saved it last (0 and "" if unknown, as for
+	// rows that predate tracking), when, and why it is switched off.
+	ScriptAuthorID       int
+	ScriptAuthor         string
+	ScriptUpdatedAt      time.Time
+	ScriptDisabledReason string
 }
 
 type WorldDoor struct {
@@ -81,6 +87,35 @@ type WorldItem struct {
 
 	Script        string
 	ScriptEnabled bool
+	// Provenance, as for WorldRoom.
+	ScriptAuthorID       int
+	ScriptAuthor         string
+	ScriptUpdatedAt      time.Time
+	ScriptDisabledReason string
+}
+
+// ScriptInfo describes one object's script as the caller may see it.
+type ScriptInfo struct {
+	Source         string
+	Enabled        bool
+	DisabledReason string    // why it is off, if the system or a person switched it off
+	Author         string    // last editor; "" if unknown
+	AuthorID       int       // 0 if unknown
+	UpdatedAt      time.Time // zero if unknown
+	Verbs          []string  // the verbs the script declares, as stored when it was saved
+	CanEdit        bool      // the caller may change, enable and disable it and read its log
+}
+
+// ScriptWrite is what the store persists when a script is saved.
+type ScriptWrite struct {
+	Source  string
+	Enabled bool
+	// AuthorID is the member saving. It, and the save time, are recorded only when
+	// the script is being enabled; disabling keeps the previous author and time
+	// so that "who wrote this" survives a switch-off.
+	AuthorID int
+	// Reason is why the script is being disabled; ignored (and cleared) when enabling.
+	Reason string
 }
 
 // Owner kinds for per-object script state.
@@ -102,15 +137,16 @@ type WorldStore interface {
 	ListWorldItems(ctx context.Context, roomID int) ([]WorldItem, error)
 	GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
 	DeleteWorldItem(ctx context.Context, roomID int, slug string) error
-	SetWorldRoomScript(ctx context.Context, roomID int, source string, enabled bool) error
-	SetWorldItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error
-	// DisableWorldItemScript/DisableWorldRoomScript clear only the enabled flag,
-	// leaving the source intact, and only if the stored source is still source,
-	// the version that failed. If the author has saved a newer version in the
-	// meantime (or the object is gone) nothing matches and nil is returned: that
-	// is not an error, and the new version stays enabled.
-	DisableWorldItemScript(ctx context.Context, itemID int, source string) error
-	DisableWorldRoomScript(ctx context.Context, roomID int, source string) error
+	SetWorldRoomScript(ctx context.Context, roomID int, w ScriptWrite) error
+	SetWorldItemScript(ctx context.Context, roomID int, slug string, w ScriptWrite) error
+	// DisableWorldItemScript/DisableWorldRoomScript clear only the enabled flag
+	// and record reason, leaving the source (and its author and time) intact, and
+	// only if the stored source is still source, the version that failed. If the
+	// author has saved a newer version in the meantime (or the object is gone)
+	// nothing matches and nil is returned: that is not an error, and the new
+	// version stays enabled.
+	DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) error
+	DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) error
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)
@@ -134,8 +170,8 @@ type WorldStore interface {
 type WorldAccess interface {
 	SetItemScript(ctx context.Context, roomID int, slug, source string, enabled bool) error
 	SetRoomScript(ctx context.Context, roomID int, source string, enabled bool) error
-	ItemScript(ctx context.Context, roomID int, slug string) (source string, enabled bool, err error)
-	RoomScript(ctx context.Context, roomID int) (source string, enabled bool, err error)
+	ItemScript(ctx context.Context, roomID int, slug string) (ScriptInfo, error)
+	RoomScript(ctx context.Context, roomID int) (ScriptInfo, error)
 	ItemScriptLog(ctx context.Context, roomID int, slug string) ([]string, error)
 	RoomScriptLog(ctx context.Context, roomID int) ([]string, error)
 	ItemVerbs(ctx context.Context, roomID int, slug string) ([]string, error)

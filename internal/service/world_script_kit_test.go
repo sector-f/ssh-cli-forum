@@ -153,24 +153,26 @@ func (s *fakeStore) CountWorldObjectState(_ context.Context, kind string, id int
 // DisableWorldItemScript has the real store's semantics: the flag is cleared
 // only if the stored source is still the one that failed; a missing object or a
 // newer source is not an error.
-func (s *fakeStore) DisableWorldItemScript(_ context.Context, itemID int, source string) error {
+func (s *fakeStore) DisableWorldItemScript(_ context.Context, itemID int, source, reason string) error {
 	s.disables = append(s.disables, fmt.Sprintf("item %d", itemID))
 	if s.disableErr != nil {
 		return s.disableErr
 	}
 	if it := s.item(itemID); it != nil && it.Script == source {
 		it.ScriptEnabled = false
+		it.ScriptDisabledReason = reason
 	}
 	return nil
 }
 
-func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source string) error {
+func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source, reason string) error {
 	s.disables = append(s.disables, fmt.Sprintf("room %d", roomID))
 	if s.disableErr != nil {
 		return s.disableErr
 	}
 	if r, ok := s.rooms[roomID]; ok && r.Script == source {
 		r.ScriptEnabled = false
+		r.ScriptDisabledReason = reason
 		s.rooms[roomID] = r
 	}
 	return nil
@@ -293,9 +295,10 @@ const (
 	kitAlice = 1
 	kitBob   = 2
 	kitCarol = 3
+	kitDave  = 4 // an administrator
 )
 
-var kitUsers = map[string]int{"alice": kitAlice, "bob": kitBob, "carol": kitCarol}
+var kitUsers = map[string]int{"alice": kitAlice, "bob": kitBob, "carol": kitCarol, "dave": kitDave}
 
 type kit struct {
 	t      *testing.T
