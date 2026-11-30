@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -249,5 +250,36 @@ func TestReplyInsideConversationSendsToIt(t *testing.T) {
 	m.execute("reply")
 	if m.compose != composeNone {
 		t.Fatalf("reply started composing at the root")
+	}
+}
+
+func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
+	fs := newConversationFS()
+	fs.model.conversations.(*testConversationAccess).all[0].MessageCount = 7
+	content, err := messagesDirectory{owner: "alice"}.Display(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(content, "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3    bob") || !strings.Contains(lines[1], "7") || !strings.HasSuffix(lines[1], "Again") {
+		t.Fatalf("unexpected listing:\n%s", content)
+	}
+
+	// Only conversations shared with bob appear in his directory.
+	content, err = messagesDirectory{owner: "bob"}.Display(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(content, "carol") || !strings.Contains(content, "Lunch") {
+		t.Fatalf("bob's listing leaks or omits conversations:\n%s", content)
+	}
+}
+
+func TestMsgCompletesUsernames(t *testing.T) {
+	m, _ := newDMSession()
+	m.users = &testUserSession{profiles: []service.UserProfile{{Username: "alice"}, {Username: "alicia"}, {Username: "bob"}}}
+	got := displayCompletionCandidates(m.completionOptions([]string{"msg"}, "al"))
+	if want := []string{"alice", "alicia"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("msg completion = %v, want %v", got, want)
 	}
 }

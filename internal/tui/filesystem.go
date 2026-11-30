@@ -108,6 +108,7 @@ var (
 	_ displayable = (*topicObject)(nil)
 
 	_ directory   = (*messagesDirectory)(nil)
+	_ displayable = (*messagesDirectory)(nil)
 	_ displayable = (*conversationObject)(nil)
 
 	_ directory = (*usersDirectory)(nil)
@@ -681,6 +682,25 @@ func (d messagesDirectory) listings(fs virtualFilesystem) ([]service.Conversatio
 		return conversations.ListConversations(fs.model.ctx)
 	}
 	return conversations.ListConversationsWith(fs.model.ctx, d.owner)
+}
+
+// Display lists the conversations as a table, most recently active first.
+func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
+	listings, err := d.listings(fs)
+	if err != nil {
+		return "", err
+	}
+	if len(listings) == 0 {
+		return "No conversations.", nil
+	}
+	var content strings.Builder
+	content.WriteString("ID   WITH            MESSAGES  LAST ACTIVITY     SUBJECT\n")
+	for _, listing := range listings {
+		fmt.Fprintf(&content, "%-4d %-15s %-9d %-17s %s\n",
+			listing.DisplayID, listing.OtherUsername, listing.MessageCount,
+			listing.LastActivityAt.Format("2006-01-02 15:04"), listing.Subject)
+	}
+	return strings.TrimRight(content.String(), "\n"), nil
 }
 
 func (d messagesDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {

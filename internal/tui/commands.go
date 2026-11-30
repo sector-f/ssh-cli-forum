@@ -120,7 +120,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "msg", Group: "Messages", Description: "Start a private conversation with a member.",
-			Arguments: []commandArgument{argument("username", "Member to message.")},
+			Arguments: []commandArgument{argument("username", "Member to message.").completedBy(completeDirectory("/users"))},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.startDM(args) }),
 		},
 		{
