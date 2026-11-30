@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sector-f/ssh-cli-forum/internal/clock"
 	"github.com/sector-f/ssh-cli-forum/internal/script"
 )
 
@@ -45,6 +46,12 @@ type WorldScriptConfig struct {
 	OwnerCPUBurst     time.Duration
 	MaxAllocBytes     uint64 // bytes one handler may allocate (script default, 64 MB)
 	MaxStateBytes     int    // bytes of data a script may retain (script default, 4 MB)
+
+	// Clock is the runtime's time source: its tick timer, budget and throttle
+	// refills, and the timestamps of what it publishes (real time by default).
+	// Tests inject a clock.Fake. It does not affect the script engine's own
+	// handler timeout and allocation watchdog, which police real CPU time.
+	Clock clock.Clock
 }
 
 func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
@@ -89,6 +96,9 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	}
 	if c.OwnerCPUBurst <= 0 {
 		c.OwnerCPUBurst = 500 * time.Millisecond
+	}
+	if c.Clock == nil {
+		c.Clock = clock.Real{}
 	}
 	return c
 }
@@ -191,7 +201,10 @@ func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfi
 // safe to call more than once.
 func (rt *WorldScriptRuntime) Start(ctx context.Context) {
 	rt.startOnce.Do(func() {
-		go rt.run()
+		// The ticker is created here, not in the goroutine, so that a test driving
+		// a fake clock can Advance as soon as Start returns without racing it.
+		ticker := rt.clk().NewTicker(rt.cfg.TickCheck)
+		go rt.run(ticker)
 		go func() {
 			select {
 			case <-ctx.Done():
@@ -209,9 +222,8 @@ func (rt *WorldScriptRuntime) Stop() {
 	<-rt.done
 }
 
-func (rt *WorldScriptRuntime) run() {
+func (rt *WorldScriptRuntime) run(ticker clock.Ticker) {
 	defer close(rt.done)
-	ticker := time.NewTicker(rt.cfg.TickCheck)
 	defer ticker.Stop()
 	defer func() {
 		for roomID := range rt.rooms {
@@ -224,11 +236,23 @@ func (rt *WorldScriptRuntime) run() {
 			return
 		case f := <-rt.inbox:
 			f()
-		case now := <-ticker.C:
+		case now := <-ticker.C():
 			rt.tick(now)
 		}
 	}
 }
+
+// clk is the runtime's clock. A runtime built as a bare struct (some white-box
+// tests do) has none and uses real time.
+func (rt *WorldScriptRuntime) clk() clock.Clock {
+	if rt.cfg.Clock == nil {
+		return clock.Real{}
+	}
+	return rt.cfg.Clock
+}
+
+// now reads the runtime's clock. Every time read in the runtime goes through it.
+func (rt *WorldScriptRuntime) now() time.Time { return rt.clk().Now() }
 
 // --- WorldObserver: all methods only enqueue work -------------------------
 
@@ -360,7 +384,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	log := rt.logFor(key)
 	limit := rt.limits[key]
 	if limit == nil {
-		limit = &outputState{bucket: newOutputBucket(rt.cfg.OutputInterval, rt.cfg.OutputBurst, time.Now())}
+		limit = &outputState{bucket: newOutputBucket(rt.cfg.OutputInterval, rt.cfg.OutputBurst, rt.now())}
 		rt.limits[key] = limit
 	}
 	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, out: limit}
@@ -370,7 +394,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	// Loading runs the script's top level, which can be expensive, so it is
 	// charged to the owner like a handler: an expensive load starves the owner's
 	// later events instead of being free.
-	start := time.Now()
+	start := rt.now()
 	s, err := script.New(source, script.Options{
 		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
 		MaxAllocBytes: rt.cfg.MaxAllocBytes, MaxStateBytes: rt.cfg.MaxStateBytes,
@@ -381,7 +405,7 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 		return nil
 	}
 	obj := &scriptObject{key: key, name: name, ownerID: ownerID, source: source, script: s, log: log}
-	obj.schedule(rt, time.Now())
+	obj.schedule(rt, rt.now())
 	return obj
 }
 
@@ -416,7 +440,7 @@ func (rt *WorldScriptRuntime) budget(owner int, now time.Time) *tokenBucket {
 // computing does. The bucket may go negative; a handler can overspend by up to
 // its timeout.
 func (rt *WorldScriptRuntime) charge(owner int, start time.Time) {
-	now := time.Now()
+	now := rt.now()
 	rt.budget(owner, start).spend(now, now.Sub(start))
 }
 
@@ -452,7 +476,7 @@ func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error
 	if obj.tripped {
 		return nil
 	}
-	start := time.Now()
+	start := rt.now()
 	if !rt.budget(obj.ownerID, start).positive(start) {
 		// Out of budget: the event is dropped, not queued, and the handler never
 		// runs, so this is not a failure for the circuit breaker.
@@ -572,7 +596,7 @@ func (rt *WorldScriptRuntime) tick(now time.Time) {
 		}
 		rt.prune(roomID) // reassigning an existing key while ranging is safe
 	}
-	rt.sweepOwners(time.Now()) // not the ticker's reading: it can predate the buckets' own
+	rt.sweepOwners(rt.now()) // not the ticker's reading: it can predate the buckets' own
 }
 
 func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObject {
@@ -764,7 +788,7 @@ type outputState struct {
 // there is no queue, so throttled output cannot accumulate.
 func (e *objectEmitter) allow() bool {
 	o := e.out
-	if o.bucket.take(time.Now()) {
+	if o.bucket.take(e.rt.now()) {
 		o.limited = false
 		return true
 	}
@@ -793,21 +817,21 @@ func (e *objectEmitter) line(text string) (string, bool) {
 func (e *objectEmitter) Say(text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Publish(WorldMessage{Kind: WorldEventSay, RoomID: e.roomID, Username: "[" + e.name + "]",
-			Body: text, Timestamp: time.Now(), SourceItemID: e.itemID, fromScript: true})
+			Body: text, Timestamp: e.rt.now(), SourceItemID: e.itemID, fromScript: true})
 	}
 }
 
 func (e *objectEmitter) Emote(text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Publish(WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
-			Body: "* " + e.name + " " + text, Timestamp: time.Now(), SourceItemID: e.itemID, fromScript: true})
+			Body: "* " + e.name + " " + text, Timestamp: e.rt.now(), SourceItemID: e.itemID, fromScript: true})
 	}
 }
 
 func (e *objectEmitter) Tell(actor, text string) {
 	if text, ok := e.line(text); ok {
 		e.rt.hub.Tell(e.roomID, actor, WorldMessage{Kind: WorldEventEmote, RoomID: e.roomID, Username: e.name,
-			Body: "* " + e.name + " whispers to you: " + text, Timestamp: time.Now(), SourceItemID: e.itemID, fromScript: true})
+			Body: "* " + e.name + " whispers to you: " + text, Timestamp: e.rt.now(), SourceItemID: e.itemID, fromScript: true})
 	}
 }
 
@@ -827,6 +851,7 @@ func (e *objectEmitter) Log(text string) { e.log.add(text) }
 type scriptLog struct {
 	mu    sync.Mutex
 	max   int
+	now   func() time.Time // the runtime's clock; nil means real time
 	lines []string
 }
 
@@ -834,7 +859,11 @@ func (l *scriptLog) add(text string) {
 	if len(text) > scriptLogLineSize {
 		text = text[:scriptLogLineSize]
 	}
-	line := time.Now().Format("15:04:05") + " " + text
+	stamp := time.Now
+	if l.now != nil {
+		stamp = l.now
+	}
+	line := stamp().Format("15:04:05") + " " + text
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, line)
@@ -854,7 +883,7 @@ func (rt *WorldScriptRuntime) logFor(key objectKey) *scriptLog {
 	defer rt.logMu.Unlock()
 	l := rt.logs[key]
 	if l == nil {
-		l = &scriptLog{max: rt.cfg.LogLines}
+		l = &scriptLog{max: rt.cfg.LogLines, now: rt.now}
 		rt.logs[key] = l
 	}
 	return l

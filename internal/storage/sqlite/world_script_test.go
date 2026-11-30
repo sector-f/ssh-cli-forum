@@ -10,14 +10,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sector-f/ssh-cli-forum/internal/clock"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// scriptWorld is a real store + hub + script runtime with fast timings.
+// scriptWorld is a real store + hub + script runtime driven by a fake clock:
+// nothing time-driven (script ticks, output and budget refills) happens until a
+// test calls advance.
 type scriptWorld struct {
 	t     *testing.T
 	store *Store
 	world *service.WorldService
+	clock *clock.Fake // nil if the test installed its own clock through tweak
 	ctx   context.Context
 	room  service.WorldRoom
 	// sessions: alice owns the room, bob and carol are ordinary members.
@@ -49,11 +53,11 @@ func newScriptWorldWith(t *testing.T, tweak func(*service.WorldScriptConfig)) *s
 			t.Fatal(err)
 		}
 	}
+	fake := clock.NewFake(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
 	cfg := service.WorldScriptConfig{
-		Timeout:   500 * time.Millisecond,
-		TickCheck: 5 * time.Millisecond,
-		TickUnit:  10 * time.Millisecond,
-		MinTick:   10 * time.Millisecond,
+		Timeout: 500 * time.Millisecond,
+		MinTick: time.Second, // so that `tick = 1` means once per fake second
+		Clock:   fake,
 	}
 	if tweak != nil {
 		tweak(&cfg)
@@ -62,11 +66,24 @@ func newScriptWorldWith(t *testing.T, tweak func(*service.WorldScriptConfig)) *s
 	t.Cleanup(world.Close)
 	w := &scriptWorld{t: t, store: store, world: world, ctx: ctx,
 		alice: world.NewSession(1), bob: world.NewSession(2), carol: world.NewSession(3)}
+	w.clock, _ = cfg.Clock.(*clock.Fake)
 	w.room, err = w.alice.CreateRoom(ctx, "Workshop", "A room.")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return w
+}
+
+// advance moves the fake clock forward by d and waits for the runtime to finish
+// everything that did. The sync before the step makes sure that anything the
+// test sent earlier (a room activation, a reload) was handled while the clock
+// still read what the test saw, so a freshly loaded script schedules its first
+// tick from the time the test expects.
+func (w *scriptWorld) advance(d time.Duration) {
+	w.t.Helper()
+	w.sync()
+	w.clock.Advance(d)
+	w.sync()
 }
 
 // item places an item as bob and programs it.
@@ -126,42 +143,6 @@ func drain(sub service.WorldSubscription) []service.WorldMessage {
 	}
 }
 
-// collect gathers events for d.
-func collect(sub service.WorldSubscription, d time.Duration) []service.WorldMessage {
-	var got []service.WorldMessage
-	timer := time.After(d)
-	for {
-		select {
-		case m, ok := <-sub.Events:
-			if !ok {
-				return got
-			}
-			got = append(got, m)
-		case <-timer:
-			return got
-		}
-	}
-}
-
-// waitFor returns the first event satisfying match, or fails the test.
-func waitFor(t *testing.T, sub service.WorldSubscription, what string, match func(service.WorldMessage) bool) service.WorldMessage {
-	t.Helper()
-	timeout := time.After(3 * time.Second)
-	for {
-		select {
-		case m, ok := <-sub.Events:
-			if !ok {
-				t.Fatalf("subscription closed while waiting for %s", what)
-			}
-			if match(m) {
-				return m
-			}
-		case <-timeout:
-			t.Fatalf("timed out waiting for %s", what)
-		}
-	}
-}
-
 // mustFind returns the first message in msgs satisfying match, or fails.
 func mustFind(t *testing.T, msgs []service.WorldMessage, what string, match func(service.WorldMessage) bool) service.WorldMessage {
 	t.Helper()
@@ -203,17 +184,14 @@ func TestScriptParrotRepeatsOnTickWithoutHearingItself(t *testing.T) {
 	if err := w.bob.Say(w.ctx, w.room.ID, "squawk"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, alice, "the parrot to repeat the phrase", fromScriptLine("[parrot]", "squawk"))
+	w.advance(time.Second) // one tick: the parrot repeats what it heard
+	mustFind(t, drain(alice), "the parrot to repeat the phrase", fromScriptLine("[parrot]", "squawk"))
 
-	// It must not hear itself and repeat forever.
-	extra := 0
-	for _, m := range collect(alice, 300*time.Millisecond) {
-		if m.Username == "[parrot]" {
-			extra++
-		}
-	}
-	if extra != 0 {
-		t.Fatalf("parrot produced %d further lines, want none", extra)
+	// It must not hear itself and repeat forever: a minute of ticks later it has
+	// said nothing more.
+	w.advance(time.Minute)
+	if got := scriptLines(drain(alice), "parrot"); len(got) != 0 {
+		t.Fatalf("parrot produced %d further lines, want none: %q", len(got), got)
 	}
 }
 
@@ -232,6 +210,20 @@ function on_leave(ev) room.emote("waves goodbye to " .. ev.actor) end
 	m := mustFind(t, drain(alice), "the goodbye emote", func(m service.WorldMessage) bool { return m.Kind == service.WorldEventEmote })
 	if m.Body != "* greeter waves goodbye to bob" {
 		t.Fatalf("emote body = %q", m.Body)
+	}
+}
+
+// Lines a script produces are stamped by the runtime's clock, not the machine's.
+func TestScriptOutputIsTimestampedByTheRuntimeClock(t *testing.T) {
+	w := newScriptWorld(t)
+	w.item("greeter", `function on_enter(ev) room.say("welcome " .. ev.actor) end`)
+	alice := w.join(w.alice)
+	w.advance(90 * time.Minute)
+	w.join(w.bob)
+	w.sync()
+	m := mustFind(t, drain(alice), "the greeting for bob", fromScriptLine("[greeter]", "welcome bob"))
+	if !m.Timestamp.Equal(w.clock.Now()) {
+		t.Fatalf("script line stamped %v, want the fake clock's %v", m.Timestamp, w.clock.Now())
 	}
 }
 
@@ -288,15 +280,13 @@ tick = 1
 function on_tick() for i = 1, 100 do room.say("spam") end end
 `)
 	alice := w.join(w.alice)
-	spam := 0
-	for _, m := range collect(alice, 600*time.Millisecond) {
-		if m.Username == "[spammer]" {
-			spam++
-		}
+	for i := 0; i < 4; i++ { // four ticks in four seconds: well inside the 5s refill
+		w.advance(time.Second)
 	}
-	// 5 per handler, and the token bucket's burst of 5 overall.
-	if spam == 0 || spam > 5 {
-		t.Fatalf("spammer produced %d lines, want between 1 and 5", spam)
+	// 5 per handler (the first tick), and none from the later ticks: the bucket's
+	// burst of 5 is spent and has earned back less than one token.
+	if got := scriptLines(drain(alice), "spammer"); len(got) != 5 {
+		t.Fatalf("spammer produced %d lines, want exactly 5: %q", len(got), got)
 	}
 }
 
@@ -371,16 +361,18 @@ end`)
 			t.Fatalf("the fourth line was delivered: %q", got)
 		}
 	}
-	// The bucket refills with time: eventually the object can speak again.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		w.say("again")
-		if len(scriptLines(collect(alice, 100*time.Millisecond), "whisperer")) > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the object never spoke again after its bucket should have refilled")
-		}
+	// The bucket refills with time: one token per 300ms, to the millisecond.
+	w.advance(299 * time.Millisecond)
+	w.say("early")
+	w.sync()
+	if got := scriptLines(drain(alice), "whisperer"); len(got) != 0 {
+		t.Fatalf("the object spoke %q after 299ms, before a token was earned", got)
+	}
+	w.advance(time.Millisecond)
+	w.say("again")
+	w.sync()
+	if got := scriptLines(drain(alice), "whisperer"); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("after 300ms the object said %q, want exactly its first line", got)
 	}
 }
 
@@ -529,41 +521,35 @@ function on_tick() self:set("n", (self:get("n") or 0) + 1) end
 		return n
 	}
 
+	w.advance(time.Minute)
 	if count() != 0 {
 		t.Fatal("script ran in an empty room")
 	}
 	sub := w.join(w.alice)
-	deadline := time.Now().Add(3 * time.Second)
-	for count() < 3 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if count() < 3 {
-		t.Fatal("script did not tick while the room was occupied")
+	w.advance(3 * time.Second)
+	if got := count(); got != 3 {
+		t.Fatalf("script ticked %v times in 3 seconds, want 3", got)
 	}
 
 	sub.Cancel()
 	w.sync() // the idle notice has been handled
-	settled := count()
-	time.Sleep(250 * time.Millisecond)
-	if got := count(); got != settled {
-		t.Fatalf("script kept ticking in an empty room: %v -> %v", settled, got)
+	w.advance(time.Minute)
+	if got := count(); got != 3 {
+		t.Fatalf("script kept ticking in an empty room: 3 -> %v", got)
 	}
 
 	// Re-entering resumes, and deleting the item stops it for good.
 	w.join(w.alice)
-	deadline = time.Now().Add(3 * time.Second)
-	for count() <= settled && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if count() <= settled {
-		t.Fatal("script did not resume after the room became occupied again")
+	w.advance(2 * time.Second)
+	if got := count(); got != 5 {
+		t.Fatalf("script did not resume after the room became occupied again: %v ticks, want 5", got)
 	}
 	if err := w.bob.DeleteItem(w.ctx, w.room.ID, "counter"); err != nil {
 		t.Fatal(err)
 	}
-	w.sync() // the reload has been handled
-	settled = count()
-	time.Sleep(200 * time.Millisecond)
+	w.sync()           // the reload has been handled
+	settled := count() // deleting the item cleared its memory; a running script would write it again
+	w.advance(time.Minute)
 	if got := count(); got != settled {
 		t.Fatalf("deleted item's script kept running: %v -> %v", settled, got)
 	}
@@ -1275,18 +1261,23 @@ end
 `
 
 // budgetConfig shrinks the owner budget: a small burst that one burner run
-// overspends, and a refill rate fast enough to recover within the test.
+// overspends, and a refill so slow that nothing is earned back during a test.
+// The budget measures real elapsed time inside a handler, which a fake clock
+// cannot show for a real Lua burner, so these end-to-end tests use the real
+// clock (they never wait for it: only exhaustion is asserted here). The
+// deterministic budget tests, including refills, are in package service.
 func budgetConfig(c *service.WorldScriptConfig) {
+	c.Clock = clock.Real{}
 	c.Timeout = 5 * time.Second
 	c.OwnerCPUBurst = 10 * time.Millisecond
-	c.OwnerCPUPerSecond = 250 * time.Millisecond
+	c.OwnerCPUPerSecond = time.Nanosecond
 	c.OutputBurst = 1000 // keep the output throttle out of the way
 	c.OutputInterval = time.Millisecond
 }
 
 // A member's scripts share one budget, and exhausting it must not hurt anyone
 // else: other owners' scripts, including a cheap echo, keep running promptly.
-func TestOwnerCPUBudgetIsolatesOwnersAndRefills(t *testing.T) {
+func TestOwnerCPUBudgetIsolatesOwners(t *testing.T) {
 	w := newScriptWorldWith(t, budgetConfig)
 	// alice's four burners are individually harmless (well under the timeout).
 	var burners []service.WorldItem
@@ -1343,22 +1334,9 @@ func TestOwnerCPUBudgetIsolatesOwnersAndRefills(t *testing.T) {
 	if log := w.itemLog(w.bob, "echo"); strings.Contains(log, "budget") {
 		t.Fatalf("a script within budget was throttled:\n%s", log)
 	}
-
-	// (3) A's scripts run again once the budget has refilled.
-	before := ran()
-	deadline := time.Now().Add(15 * time.Second)
-	for ran() == before {
-		if time.Now().After(deadline) {
-			t.Fatal("alice's scripts never ran again after the budget should have refilled")
-		}
-		time.Sleep(50 * time.Millisecond)
-		if err := w.carol.Say(w.ctx, w.room.ID, "anyone there?"); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
-func TestUseItemIsBusyWhileOwnerIsOverspentAndWorksAfterRefill(t *testing.T) {
+func TestUseItemIsBusyWhileOwnerIsOverspent(t *testing.T) {
 	w := newScriptWorldWith(t, budgetConfig)
 	w.itemAs(w.bob, "gadget", burnerScript+`
 verbs = { poke = function(ev) self:set("poked", (self:get("poked") or 0) + 1) end }
@@ -1378,22 +1356,6 @@ verbs = { poke = function(ev) self:set("poked", (self:get("poked") or 0) + 1) en
 	if n := w.counter(gadget, "poked"); n != 0 {
 		t.Fatalf("the verb ran %d times despite the busy error", n)
 	}
-	// Bob's budget is his own: other items are unaffected (alice owns none here),
-	// and after a refill the verb works.
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		err := w.alice.UseItem(w.ctx, w.room.ID, "gadget", "poke", nil)
-		if err == nil {
-			break
-		}
-		if err != service.ErrScriptBusy || time.Now().After(deadline) {
-			t.Fatalf("UseItem never recovered: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if n := w.counter(gadget, "poked"); n != 1 {
-		t.Fatalf("the verb ran %d times, want 1", n)
-	}
 }
 
 // Time spent loading a script is charged too: a script that is expensive at
@@ -1406,13 +1368,9 @@ function on_say(ev) self:set("n", (self:get("n") or 0) + 1) end
 `)
 	w.join(w.alice) // activating the room loads the script, overspending bob
 	w.say("too soon")
-	deadline := time.Now().Add(15 * time.Second)
-	for w.counter(item, "n") == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the script never ran after its owner's budget should have refilled")
-		}
-		time.Sleep(50 * time.Millisecond)
-		w.say("again")
+	w.sync()
+	if n := w.counter(item, "n"); n != 0 {
+		t.Fatalf("the handler ran %d times right after an expensive load; the event should have been dropped", n)
 	}
 	if !strings.Contains(w.itemLog(w.bob, "slowstart"), "owner CPU budget exhausted") {
 		t.Fatalf("the first event after an expensive load was not dropped:\n%s", w.itemLog(w.bob, "slowstart"))
