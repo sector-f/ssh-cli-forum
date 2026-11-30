@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,17 +63,83 @@ func TestScriptingHelpNumbersComeFromTheLimits(t *testing.T) {
 	if def.Engine.Timeout != 100*time.Millisecond || def.Runtime.MaxScriptedItemsPerRoom != 10 || def.MaxSourceBytes != service.WorldScriptMaxLength {
 		t.Fatalf("DefaultScriptLimits = %+v", def)
 	}
-	// Change a limit and the text follows; nothing is hard-coded.
-	custom := def
-	custom.Runtime.MaxScriptedItemsPerRoom = 77
-	custom.Runtime.MaxConsecutiveTimeouts = 9
-	custom.Engine.MaxKeyLength = 33
-	c := text(custom)
-	for _, want := range []string{"77 scripted items", "times out 9 times", "keys up to 33 bytes"} {
-		if !strings.Contains(c, want) {
-			t.Errorf("help text did not follow the limit: lacks %q", want)
+	// Change every limit, one at a time, and the text follows; nothing is hard-coded.
+	// A field the text does not show must be listed, with the reason, in
+	// limitsNotInTheHelp, so a limit added to ScriptLimits that nobody decided about
+	// fails here.
+	paths := limitFieldPaths(reflect.TypeOf(def), "")
+	for i, path := range paths {
+		custom := def
+		f := reflect.ValueOf(&custom).Elem()
+		for _, name := range strings.Split(path, ".") {
+			f = f.FieldByName(name)
+		}
+		reason, listed := limitsNotInTheHelp[path]
+		// A different sentinel for every field, far from every default (the check
+		// below proves it). Durations are whole seconds so that they print as such.
+		n := int64(7001 + 13*i)
+		if f.Type() == reflect.TypeOf(time.Duration(0)) {
+			n *= int64(time.Second)
+		}
+		switch f.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			if f.Int() == n {
+				t.Fatalf("the sentinel for %s equals its default", path)
+			}
+			f.SetInt(n)
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			if f.Uint() == uint64(n) {
+				t.Fatalf("the sentinel for %s equals its default", path)
+			}
+			f.SetUint(uint64(n))
+		default:
+			if !listed {
+				t.Errorf("limit %s has kind %s, which this test cannot vary: list it in limitsNotInTheHelp with a reason, or teach the test", path, f.Kind())
+			}
+			continue
+		}
+		changed := text(custom) != d
+		switch {
+		case listed && changed:
+			t.Errorf("%s is listed in limitsNotInTheHelp (%s), but the help text follows it: remove the entry", path, reason)
+		case !listed && !changed:
+			t.Errorf("the help text ignores %s: a number is hard-coded in it, or the limit is not shown (then list it in limitsNotInTheHelp with a reason)", path)
 		}
 	}
+	for path := range limitsNotInTheHelp {
+		if !slices.Contains(paths, path) {
+			t.Errorf("limitsNotInTheHelp lists %s, which is not a field of ScriptLimits", path)
+		}
+	}
+}
+
+// limitFieldPaths lists every leaf field of the struct type typ as a dotted path,
+// such as "Runtime.MinTick", descending into nested structs.
+func limitFieldPaths(typ reflect.Type, prefix string) []string {
+	var paths []string
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		path := prefix + field.Name
+		if field.Type.Kind() == reflect.Struct {
+			paths = append(paths, limitFieldPaths(field.Type, path+".")...)
+		} else {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// limitsNotInTheHelp are the fields of service.ScriptLimits that the scripting help
+// deliberately does not print, each with why. Everything else must change the text.
+var limitsNotInTheHelp = map[string]string{
+	"Runtime.Timeout":       "the runtime passes it to the engine as the handler timeout; the help prints the engine's own Engine.Timeout",
+	"Runtime.MaxEmits":      "passed to the engine like Runtime.Timeout; the help prints Engine.MaxEmits",
+	"Runtime.MaxAllocBytes": "passed to the engine like Runtime.Timeout; the help prints Engine.MaxAllocBytes",
+	"Runtime.MaxStateBytes": "passed to the engine like Runtime.Timeout; the help prints Engine.MaxStateBytes",
+	"Runtime.TickCheck":     "how often the server looks for due ticks: an implementation detail, a script only sees its own interval (Runtime.MinTick)",
+	"Runtime.LogLines":      "how many log lines the author's 'script log' keeps; the help does not promise a number",
+	"Runtime.Clock":         "the runtime's time source, not a limit",
+	"Runtime.Logf":          "the server-log hook, not a limit",
 }
 
 func TestHelpTabCompletesTopicsAndCommands(t *testing.T) {
