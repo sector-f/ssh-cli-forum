@@ -188,11 +188,25 @@ func TestReplyMarkIsClearedAfterAHandlerError(t *testing.T) {
 		return nil
 	})
 	exhaustAmbient(k, sub) // enter and say used both ambient tokens
-	if err := k.use(replyRoom, 10, "alice", "hi"); err != ErrScriptFailed {
-		t.Fatalf("use = %v, want ErrScriptFailed", err)
+	k.use(replyRoom, 10, "alice", "hi")
+	msgs := drain(sub.Events)
+	var said []string
+	for _, m := range msgs {
+		if m.fromScript && m.Kind == WorldEventSay {
+			said = append(said, m.Username+": "+m.Body)
+		}
 	}
-	if got := scriptLines(sub); !eq(got, "[parrot]: from verb") {
-		t.Fatalf("a failing verb's line was lost: %q", got)
+	if !eq(said, "[parrot]: from verb") {
+		t.Fatalf("a failing verb's line was lost: %q", said)
+	}
+	var told []string
+	for _, m := range msgs {
+		if m.fromScript && m.Kind == WorldEventEmote && m.Username == "" {
+			told = append(told, m.Body)
+		}
+	}
+	if !eq(told, "* parrot did not respond (its script failed).") {
+		t.Fatalf("the invoker was told %q", told)
 	}
 	k.examine(replyRoom, 10, "alice")
 	drain(sub.Events)
@@ -241,7 +255,7 @@ func TestThrottleLogLinesAreSeparatePerBucket(t *testing.T) {
 // Replies cost the owner's CPU budget like any handler, and the budget check
 // comes first: a reply to a busy owner is refused, whatever the reply bucket holds.
 func TestRepliesStillChargeAndRespectTheOwnerBudget(t *testing.T) {
-	k, _, _ := replyKit(t, nil)
+	k, sub, _ := replyKit(t, nil)
 	slow := k.script(&fakeScript{verbs: []string{"hi"}, run: func(ev script.Event, out script.Emitter) error {
 		if ev.Kind == "verb" {
 			out.Say("done")
@@ -255,8 +269,10 @@ func TestRepliesStillChargeAndRespectTheOwnerBudget(t *testing.T) {
 	if err := k.use(replyRoom, 11, "alice", "hi"); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.use(replyRoom, 11, "alice", "hi"); err != ErrScriptBusy {
-		t.Fatalf("second use = %v, want ErrScriptBusy: the first reply overspent carol's budget", err)
+	drain(sub.Events)
+	k.use(replyRoom, 11, "alice", "hi")
+	if got := systemLines(sub); !eq(got, "* anvil is busy right now; try again in a moment.") {
+		t.Fatalf("second use: alice was told %q, want the busy line: the first reply overspent carol's budget", got)
 	}
 }
 

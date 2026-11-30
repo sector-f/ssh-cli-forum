@@ -33,7 +33,6 @@ var (
 	ErrVerbUnknown            = errors.New("that item does not support that verb")
 	ErrVerbInvalid            = errors.New("verb or arguments are invalid")
 	ErrTooManyScripts         = errors.New("too many scripted items")
-	ErrScriptFailed           = errors.New("the script failed; its author can see details in the script log")
 )
 
 const (

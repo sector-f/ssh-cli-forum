@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,6 +129,10 @@ var ErrScriptRuntimeStopped = errors.New("script runtime is not running")
 var ErrScriptBusy = errors.New("that item is busy right now; try again in a moment")
 
 const (
+	// maxConcurrentCompiles bounds the compiles that run in members' goroutines
+	// (see compileLimited), so spamming saves cannot eat the machine.
+	maxConcurrentCompiles = 2
+
 	scriptInboxSize   = 1024
 	maxVerbLength     = 40
 	maxVerbArgs       = 16
@@ -169,6 +175,25 @@ func (rt *WorldScriptRuntime) compile(src string, opts script.Options, store scr
 		factory = newLuaScript
 	}
 	return factory(src, opts, store, emit)
+}
+
+// compileLimited is compile for a throwaway sandbox built in the caller's own
+// goroutine, not on the run loop: save-time source checks and verb lookups. It
+// touches nothing the loop owns (the engine factory is stateless, and the store
+// and emitter it is given are the inert nopStore/readOnlyStore/discardEmitter).
+// At most maxConcurrentCompiles run at once; waiting for a slot respects ctx.
+func (rt *WorldScriptRuntime) compileLimited(ctx context.Context, src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error) {
+	if rt.compileSlots != nil {
+		select {
+		case rt.compileSlots <- struct{}{}:
+			defer func() { <-rt.compileSlots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-rt.done:
+			return nil, ErrScriptRuntimeStopped
+		}
+	}
+	return rt.compile(src, opts, store, emit)
 }
 
 type objectKey struct {
@@ -215,6 +240,11 @@ type WorldScriptRuntime struct {
 
 	startOnce sync.Once
 
+	// compileSlots bounds how many throwaway compiles (save-time checks and verb
+	// lookups for legacy scripts) run at once, off the run loop, in members'
+	// goroutines. Nil (a bare-struct runtime) means unbounded.
+	compileSlots chan struct{}
+
 	// owned by the run loop goroutine:
 	rooms map[int][]*scriptObject
 	// limits holds each object's output throttle. It is keyed by object, not held
@@ -248,6 +278,8 @@ func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfi
 		limits:    make(map[objectKey]*outputState),
 		owners:    make(map[int]*tokenBucket),
 		logs:      make(map[objectKey]*scriptLog),
+
+		compileSlots: make(chan struct{}, maxConcurrentCompiles),
 	}
 	rt.ctx, rt.stop = context.WithCancel(context.Background())
 	hub.SetObserver(rt)
@@ -693,62 +725,92 @@ func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObjec
 
 // --- verbs --------------------------------------------------------------------
 
-// ItemVerbs lists the verbs the item's script declares. It works whether or not
-// the room is currently active; an item without a usable script has no verbs.
-func (rt *WorldScriptRuntime) ItemVerbs(ctx context.Context, roomID int, item WorldItem) ([]string, error) {
+// ItemVerbs finds the verbs of a script whose verbs were never stored (saved
+// before they were recorded) by compiling it in a throwaway, side-effect-free
+// sandbox, in the caller's goroutine: it never waits for the run loop. It then
+// stores what it found, conditionally on the stored source still being item's, so
+// the question is asked once. An item without a usable script has no verbs, and
+// neither does one that no longer compiles.
+func (rt *WorldScriptRuntime) ItemVerbs(ctx context.Context, item WorldItem) ([]string, error) {
+	if !item.ScriptEnabled || strings.TrimSpace(item.Script) == "" {
+		return nil, nil
+	}
+	s, err := rt.compileLimited(ctx, item.Script, script.Options{Name: item.Name, Timeout: rt.cfg.Timeout},
+		readOnlyStore{rt: rt, key: objectKey{WorldOwnerItem, item.ID}}, discardEmitter{})
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrScriptRuntimeStopped) {
+			return nil, err
+		}
+		// It does not compile: it has no verbs, and [] is recorded below.
+	}
 	var verbs []string
-	err := rt.call(ctx, func() error {
-		if obj := rt.findObject(roomID, objectKey{WorldOwnerItem, item.ID}); obj != nil {
-			verbs = obj.script.Verbs()
-			return nil
-		}
-		if _, active := rt.rooms[roomID]; active || !item.ScriptEnabled || item.Script == "" {
-			return nil
-		}
-		// Room is idle: compile in a throwaway, side-effect-free sandbox just to
-		// read the verb table.
-		s, err := rt.compile(item.Script, script.Options{Name: item.Name, Timeout: rt.cfg.Timeout},
-			readOnlyStore{rt: rt, key: objectKey{WorldOwnerItem, item.ID}}, discardEmitter{})
-		if err != nil {
-			return nil
-		}
-		defer s.Close()
+	if s != nil {
 		verbs = s.Verbs()
-		if !item.VerbsKnown {
-			rt.backfillVerbs(item, verbs)
-		}
-		return nil
-	})
-	return verbs, err
+		s.Close()
+	}
+	if !item.VerbsKnown {
+		rt.backfillVerbs(item, verbs)
+	}
+	return verbs, nil
 }
 
-// UseItem runs verb on the item's live script on behalf of actor.
-func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, actor, verb string, args []string) error {
-	return rt.call(ctx, func() error {
-		obj := rt.findObject(roomID, objectKey{WorldOwnerItem, itemID})
-		if obj == nil {
-			return ErrItemNotScripted
-		}
-		known := false
-		for _, v := range obj.script.Verbs() {
-			if v == verb {
-				known = true
-				break
-			}
-		}
-		if !known {
-			return ErrVerbUnknown
-		}
-		err := rt.dispatch(obj, script.Event{Kind: "verb", Actor: actor, Verb: verb, Args: args})
-		rt.prune(roomID)
-		if errors.Is(err, ErrScriptBusy) {
-			return ErrScriptBusy
-		}
-		if err != nil {
-			return ErrScriptFailed
-		}
+// UseItem queues verb on the item's live script on behalf of actor and returns at
+// once: it never waits for the run loop, and the caller learns nothing about how
+// the handler went except through what the script says. The session has already
+// checked everything that can be checked without the loop (the actor is present,
+// the item is scripted, the verb is one it advertises). The loop re-checks against
+// the live script and, for the problems only it can see, tells the invoker with a
+// system line. It returns ErrScriptBusy immediately if the inbox is full.
+func (rt *WorldScriptRuntime) UseItem(roomID int, item WorldItem, actor, verb string, args []string) error {
+	f := func() { rt.runVerb(roomID, item, actor, verb, args) }
+	select {
+	case <-rt.done:
+		return ErrScriptRuntimeStopped
+	default:
+	}
+	select {
+	case rt.inbox <- f:
 		return nil
-	})
+	default:
+		return ErrScriptBusy
+	}
+}
+
+// runVerb is UseItem's closure, on the run loop.
+func (rt *WorldScriptRuntime) runVerb(roomID int, item WorldItem, actor, verb string, args []string) {
+	obj := rt.findObject(roomID, objectKey{WorldOwnerItem, item.ID})
+	if obj == nil {
+		rt.tellSystem(roomID, actor, item.Name+" no longer responds to commands.")
+		return
+	}
+	known := false
+	for _, v := range obj.script.Verbs() {
+		if v == verb {
+			known = true
+			break
+		}
+	}
+	if !known {
+		rt.tellSystem(roomID, actor, item.Name+" does not respond to "+strconv.Quote(verb)+".")
+		return
+	}
+	err := rt.dispatch(obj, script.Event{Kind: "verb", Actor: actor, Verb: verb, Args: args})
+	rt.prune(roomID)
+	switch {
+	case errors.Is(err, ErrScriptBusy):
+		rt.tellSystem(roomID, actor, item.Name+" is busy right now; try again in a moment.")
+	case err != nil:
+		rt.tellSystem(roomID, actor, item.Name+" did not respond (its script failed).")
+	}
+}
+
+// tellSystem sends the runtime's own line ("* ...") to username's sessions in the
+// room. It is not script output: it has no source item (so ignoring the item does
+// not hide it) and does not use the script's output buckets. It is marked
+// fromScript so that scripts, which never hear scripts, do not hear it.
+func (rt *WorldScriptRuntime) tellSystem(roomID int, username, text string) {
+	rt.hub.Tell(roomID, username, WorldMessage{Kind: WorldEventEmote, RoomID: roomID,
+		Body: "* " + text, Timestamp: rt.now(), fromScript: true})
 }
 
 // Forget drops the runtime's bookkeeping (author log, output throttle) for an
@@ -777,19 +839,19 @@ func (rt *WorldScriptRuntime) Examine(roomID, itemID int, actor string) {
 
 // CheckSource compiles source in a throwaway sandbox and reports any error, so
 // authors see mistakes before a script is saved. It also returns the verbs the
-// script declares, which are stored with it.
+// script declares, which are stored with it. It runs in the caller's goroutine
+// (bounded by compileLimited), never on the run loop.
 func (rt *WorldScriptRuntime) CheckSource(ctx context.Context, source string) ([]string, error) {
-	var verbs []string
-	err := rt.call(ctx, func() error {
-		s, err := rt.compile(source, script.Options{Name: "check", Timeout: rt.cfg.Timeout}, nopStore{}, discardEmitter{})
-		if err != nil {
-			return &ScriptError{Err: err}
+	s, err := rt.compileLimited(ctx, source, script.Options{Name: "check", Timeout: rt.cfg.Timeout}, nopStore{}, discardEmitter{})
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrScriptRuntimeStopped) {
+			return nil, err
 		}
-		verbs = s.Verbs()
-		s.Close()
-		return nil
-	})
-	return verbs, err
+		return nil, &ScriptError{Err: err}
+	}
+	verbs := s.Verbs()
+	s.Close()
+	return verbs, nil
 }
 
 // ScriptError wraps a compile or load failure in an author's script.

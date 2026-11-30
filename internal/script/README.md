@@ -286,6 +286,18 @@ Tunables live in `WorldScriptConfig`; zero fields take the defaults in
 
 `WorldService.Sync` is a test-only barrier on the inbox; see section 10.
 
+**Invariant: nothing a member does waits for the run loop.** Every command a
+member can type returns without waiting for the loop, even if the loop is stuck in
+a handler: `use` and `examine` only queue; `verbs` and `ScriptInfo.Verbs` read
+stored data; saving a script compiles its source in the member's own goroutine
+(`rt.compileLimited`: a throwaway engine with `nopStore` and `discardEmitter`,
+touching nothing the loop owns, at most 2 at a time, waiting respects the
+caller's context). `TestMemberCommandsDoNotWaitForTheRunLoop` wedges the loop
+inside a handler and checks this. **The one exception** is lifecycle enqueues
+(`Join`'s room activation, `Reload`, `Forget`): they must not be lost, so they are
+lossless and wait for space, which can block only when the 1024-slot inbox is
+full.
+
 ### Why scripts only run while a room has occupants
 
 `WorldHub` (`internal/service/world.go`) calls the observer's `RoomActivated`
@@ -370,7 +382,8 @@ per object, 500 bytes each) and resets on restart.
                     length <= WorldScriptMaxLength (16 KiB)
                     if enabling: checkScriptCaps (per room / per creator)
                     runtime.CheckSource  (compile + run top level in a throwaway sandbox,
-                                          on the run loop; errors -> *ScriptError)
+                                          in the caller's goroutine, at most 2 at a time;
+                                          errors -> *ScriptError; returns the script's verbs)
                     store.SetWorld*Script
                     runtime.Reload(roomID)  (rebuilds the room's scripts if it is active)
 ```
@@ -383,14 +396,26 @@ the breaker disabled is re-enabled the same way.
 The global `verbs` table is the **single source** for both dispatch and listing:
 `Script.Verbs()` reads it, and `Dispatch` looks the handler up in it.
 
-- `verbs <item>` -> `WorldSession.ItemVerbs` -> `runtime.ItemVerbs`: uses the live
-  script if the room is active, otherwise compiles a read-only throwaway copy.
-- `use <item> <verb> args` -> `WorldSession.UseItem` (the member must be in the
-  room; verb and arguments are validated: 40-character verb, at most 16 arguments
-  of 500 characters, no control characters) -> `runtime.UseItem`, which checks the
-  verb is in `Verbs()` (`ErrVerbUnknown`), dispatches a `verb` event and maps
-  failures: `ErrScriptBusy` when the owner is out of CPU budget, `ErrScriptFailed`
-  for any other error, `ErrItemNotScripted` if the item has no live script.
+- `verbs <item>` -> `WorldSession.ItemVerbs`: answers from the verb list stored
+  with the script (`world_items.script_verbs`) with no runtime involvement. Only a
+  script saved before verbs were recorded (NULL) needs a throwaway compile, in the
+  caller's goroutine, once; the result is stored (`SetWorldItemVerbsIfSource`,
+  conditional on the source), and the runtime also stores it when it loads such a
+  script.
+- `use <item> <verb> args` -> `WorldSession.UseItem` is **fire-and-forget**, like
+  `examine`. In the caller's goroutine it validates the actor, their presence, the
+  item, that its script is enabled, the verb text (40 characters) and arguments (at
+  most 16 of 500 characters, no control characters), and that the verb is one of
+  the stored verbs (`ErrVerbUnknown`, instantly, for a typo). Then it queues a
+  closure (never waiting: `ErrScriptBusy` if the inbox is full) and returns nil.
+  The loop re-checks the live script and dispatches a `verb` event. Problems only
+  the loop can see reach the invoker as a **system line** through `hub.Tell` (an
+  emote with no speaker and no source item, so it is neither script output nor
+  hideable with `ignore`):
+  `* <item> is busy right now; try again in a moment.` (the owner's budget is spent),
+  `* <item> did not respond (its script failed).` (the handler returned an error),
+  `* <item> no longer responds to commands.` (the script is not running any more;
+  `* <item> does not respond to "<verb>".` for a verb the live script lacks).
 - `examine` -> `WorldSession.ExamineItem` -> `runtime.Examine` queues an
   `examine` event when the item has an enabled script and the examiner is in the
   room. It is fire-and-forget; the output arrives as ordinary room events.
@@ -686,13 +711,17 @@ runtime's `newScript` field is the seam. The kit
   kinds...)` is a handler that takes fake time only for some event kinds.
 - A runtime that is **never started**: the test goroutine is the run loop. The
   hub still enqueues closures on `rt.inbox` exactly as in production; `k.pump()`
-  runs them in order until the inbox is empty. Requests that wait on the loop
-  (`UseItem`, `ItemVerbs`, `CheckSource`) go through `k.use`, `k.verbs`,
-  `k.check`, which run the request on a helper goroutine while pumping on the test
-  goroutine, so every closure still runs on one goroutine. `k.advance(d)` steps the
-  fake clock and feeds its ticker to `rt.tick`. Fixtures: `k.join`, `k.leave`,
-  `k.say`, `k.examine`, `scriptLines(sub)`, `k.logOf`, `k.engineOf(src)`. You can
-  also call loop-owned methods directly (`rt.activate`, `rt.tick`, `rt.reload`,
+  runs them in order until the inbox is empty. `k.use` queues a verb through
+  `rt.UseItem` and pumps, so the run loop's answer is a system line to read with
+  `systemLines(sub)`; `k.verbs` and `k.check` run the (loop-free) throwaway compile
+  on a helper goroutine while pumping, so every closure still runs on one
+  goroutine. `k.joinSession(room, user)` gives a real `WorldSession` that has
+  joined the room (its `UseItem` is where the synchronous checks live).
+  `k.advance(d)` steps the fake clock and feeds its ticker to `rt.tick`.
+  Fixtures: `k.join`, `k.leave`, `k.say`, `k.examine`, `scriptLines(sub)`,
+  `k.logOf`, `k.engineOf(src)`. The fake store and engine factory are safe to call
+  from several goroutines, because compile checks run in members' goroutines. You
+  can also call loop-owned methods directly (`rt.activate`, `rt.tick`, `rt.reload`,
   `rt.deactivate`).
 
 ```go

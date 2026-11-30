@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -125,8 +126,8 @@ func TestPlainErrorsNeverTripAndAreAllLogged(t *testing.T) {
 }
 
 // Bad input from another member (a verb argument) must not switch an honest
-// script off: UseItem reports ErrScriptFailed but the breaker stays quiet.
-func TestFailingVerbsNeverTripAndReportScriptFailed(t *testing.T) {
+// script off: the invoker is told it failed but the breaker stays quiet.
+func TestFailingVerbsNeverTripAndTellTheInvokerTheyFailed(t *testing.T) {
 	k := newKit(t, func(c *WorldScriptConfig) { c.MaxConsecutiveTimeouts = 2 })
 	k.store.addRoom(breakerRoom, "Workshop", kitAlice)
 	src := k.script(&fakeScript{verbs: []string{"boom"}, run: func(ev script.Event, _ script.Emitter) error {
@@ -136,10 +137,13 @@ func TestFailingVerbsNeverTripAndReportScriptFailed(t *testing.T) {
 		return nil
 	}})
 	k.store.addItem(breakerRoom, 10, "calc", kitBob, src)
-	k.join(breakerRoom, "carol")
+	carol := k.join(breakerRoom, "carol")
 	for i := 0; i < 10; i++ {
-		if err := k.use(breakerRoom, 10, "carol", "boom"); err != ErrScriptFailed {
-			t.Fatalf("verb = %v, want ErrScriptFailed", err)
+		if err := k.use(breakerRoom, 10, "carol", "boom"); err != nil {
+			t.Fatalf("UseItem = %v, want nil: it only queues", err)
+		}
+		if got := systemLines(carol); !eq(got, "* calc did not respond (its script failed).") {
+			t.Fatalf("carol was told %q after a failing verb", got)
 		}
 	}
 	if tripped(k, 10) {
@@ -171,8 +175,19 @@ func TestMemoryViolationsTripImmediately(t *testing.T) {
 func TestTrippedScriptHasNoVerbsAndRefusesUse(t *testing.T) {
 	k, _, _ := breakerKit(t, 1)
 	k.sayAll("timeout")
-	if err := k.use(breakerRoom, 10, "alice", "poke"); err != ErrItemNotScripted {
+	// The member's own command is refused at once: the stored flag says it is off.
+	bob, sub := k.joinSession(breakerRoom, kitCarol)
+	if err := bob.UseItem(context.Background(), breakerRoom, "spinner", "poke", nil); err != ErrItemNotScripted {
 		t.Fatalf("UseItem on a tripped script = %v, want ErrItemNotScripted", err)
+	}
+	// A request that was queued before the trip reaches the loop and is told so.
+	stale := *k.store.item(10)
+	if err := k.rt.UseItem(breakerRoom, stale, "carol", "poke", nil); err != nil {
+		t.Fatal(err)
+	}
+	k.pump()
+	if got := systemLines(sub); !eq(got, "* spinner no longer responds to commands.") {
+		t.Fatalf("carol was told %q", got)
 	}
 	verbs, err := k.verbs(breakerRoom, *k.store.item(10))
 	if err != nil || len(verbs) != 0 {
@@ -191,10 +206,13 @@ func TestVerbTimeoutsCountTowardTheBreaker(t *testing.T) {
 		return nil
 	}})
 	k.store.addItem(breakerRoom, 10, "spinner", kitBob, src)
-	k.join(breakerRoom, "alice")
+	alice := k.join(breakerRoom, "alice")
 	for i := 0; i < 2; i++ {
-		if err := k.use(breakerRoom, 10, "alice", "spin"); err != ErrScriptFailed {
-			t.Fatalf("spin = %v, want ErrScriptFailed", err)
+		if err := k.use(breakerRoom, 10, "alice", "spin"); err != nil {
+			t.Fatalf("spin = %v, want nil", err)
+		}
+		if got := systemLines(alice); !eq(got, "* spinner did not respond (its script failed).") {
+			t.Fatalf("alice was told %q", got)
 		}
 	}
 	if !tripped(k, 10) {

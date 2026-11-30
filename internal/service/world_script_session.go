@@ -201,7 +201,7 @@ func (s *WorldSession) itemVerbs(ctx context.Context, roomID int, item WorldItem
 	if item.VerbsKnown {
 		return item.Verbs, nil
 	}
-	return s.runtime.ItemVerbs(ctx, roomID, item)
+	return s.runtime.ItemVerbs(ctx, item)
 }
 
 func validVerbText(text string, max int) bool {
@@ -217,6 +217,13 @@ func validVerbText(text string, max int) bool {
 }
 
 // UseItem invokes an item's verb on behalf of the member, who must be present.
+// It is fire-and-forget, like ExamineItem: everything that can be checked cheaply
+// is checked here, in the caller's goroutine (the actor, their presence, the item,
+// that it has an enabled script, that the verb is valid and is one of the item's
+// stored verbs), then the verb is queued for the run loop and nil returned. What
+// the script says arrives as ordinary room events, and the problems only the loop
+// can see (its owner's CPU budget is spent, the handler failed, the script has
+// gone) arrive as a system line. ErrScriptBusy means the loop's inbox is full.
 func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb string, args []string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
@@ -237,7 +244,24 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 			return ErrVerbInvalid
 		}
 	}
-	return s.runtime.UseItem(ctx, roomID, item.ID, user.Username, verb, args)
+	if !item.ScriptEnabled || strings.TrimSpace(item.Script) == "" {
+		return ErrItemNotScripted
+	}
+	// A script saved before verbs were recorded has no list yet: the loop checks
+	// the verb against the live script instead.
+	if item.VerbsKnown && !containsString(item.Verbs, verb) {
+		return ErrVerbUnknown
+	}
+	return s.runtime.UseItem(roomID, item, user.Username, verb, args)
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
 
 // IgnoreItem stops the caller (every session of theirs, at once) from seeing

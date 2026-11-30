@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -177,13 +176,16 @@ func TestUseItemIsBusyWhileTheOwnerIsOverspentAndWorksAfterRefill(t *testing.T) 
 	k := cpuKit(t)
 	src := k.script(func() *fakeScript { f := k.slow(time.Second, "say"); f.verbs = []string{"poke"}; return f }())
 	k.store.addItem(cpuRoom, 10, "gadget", kitBob, src)
-	k.join(cpuRoom, "alice")
+	alice := k.join(cpuRoom, "alice")
 	eng := k.engineOf(src)
+	busy := "* gadget is busy right now; try again in a moment."
 
 	k.say(cpuRoom, "alice", "heat up") // costs a full second: 500ms burst overspent
-	err := k.use(cpuRoom, 10, "alice", "poke")
-	if !errors.Is(err, ErrScriptBusy) || err != ErrScriptBusy {
-		t.Fatalf("UseItem while the owner is overspent = %v, want ErrScriptBusy", err)
+	if err := k.use(cpuRoom, 10, "alice", "poke"); err != nil {
+		t.Fatalf("UseItem = %v: it only queues, the busy answer is a system line", err)
+	}
+	if got := systemLines(alice); !eq(got, busy) {
+		t.Fatalf("alice was told %q while the owner is overspent, want %q", got, busy)
 	}
 	if got := eng.count("verb"); got != 0 {
 		t.Fatalf("the verb ran %d times despite the busy error", got)
@@ -193,12 +195,14 @@ func TestUseItemIsBusyWhileTheOwnerIsOverspentAndWorksAfterRefill(t *testing.T) 
 	}
 	// 500ms of debt takes 10s to repay.
 	k.advance(10 * time.Second)
-	if err := k.use(cpuRoom, 10, "alice", "poke"); err != ErrScriptBusy {
-		t.Fatalf("UseItem when the balance is exactly zero = %v, want still busy", err)
+	k.use(cpuRoom, 10, "alice", "poke")
+	if got := systemLines(alice); !eq(got, busy) {
+		t.Fatalf("alice was told %q when the balance is exactly zero, want still busy", got)
 	}
 	k.advance(time.Millisecond)
-	if err := k.use(cpuRoom, 10, "alice", "poke"); err != nil {
-		t.Fatalf("UseItem after the refill = %v", err)
+	k.use(cpuRoom, 10, "alice", "poke")
+	if got := systemLines(alice); len(got) != 0 {
+		t.Fatalf("alice was told %q after the refill", got)
 	}
 	if got := eng.count("verb"); got != 1 {
 		t.Fatalf("the verb ran %d times, want 1", got)
@@ -258,7 +262,7 @@ func TestBudgetCheckPrecedesTheHandlerForEveryEventKind(t *testing.T) {
 	k := cpuKit(t)
 	src := k.script(&fakeScript{verbs: []string{"poke"}, tick: 10, cost: 2 * time.Second}) // every event costs
 	k.store.addItem(cpuRoom, 10, "burner", kitBob, src)
-	k.join(cpuRoom, "alice")
+	alice := k.join(cpuRoom, "alice")
 	eng := k.engineOf(src)
 	base := len(eng.events) // the enter event ran and overspent the owner
 	if base != 1 {
@@ -267,8 +271,10 @@ func TestBudgetCheckPrecedesTheHandlerForEveryEventKind(t *testing.T) {
 	k.say(cpuRoom, "alice", "x")
 	k.examine(cpuRoom, 10, "alice")
 	k.advance(10 * time.Second) // a tick is due
-	if err := k.use(cpuRoom, 10, "alice", "poke"); err != ErrScriptBusy {
-		t.Fatalf("verb = %v, want ErrScriptBusy", err)
+	drain(alice.Events)
+	k.use(cpuRoom, 10, "alice", "poke")
+	if got := systemLines(alice); !eq(got, "* burner is busy right now; try again in a moment.") {
+		t.Fatalf("verb: alice was told %q, want the busy line", got)
 	}
 	if len(eng.events) != base {
 		t.Fatalf("events reached an overspent owner's script: %v", eng.kinds())

@@ -308,39 +308,104 @@ func TestExamineIsDroppedWhenTheInboxIsFull(t *testing.T) {
 
 // --- UseItem, ItemVerbs, CheckSource ----------------------------------------------------
 
+// UseItem checks what it can in the caller's goroutine, so a typo or a plain item
+// is refused at once, and queues the rest.
 func TestUseItemRules(t *testing.T) {
 	k := lifeKit(t)
 	src := k.script(&fakeScript{verbs: []string{"sign"}})
 	k.store.addItem(lifeRoom, 10, "book", kitBob, src)
+	k.store.item(10).Verbs, k.store.item(10).VerbsKnown = []string{"sign"}, true
 	k.store.addItem(lifeRoom, 11, "rock", kitBob, "")
-	k.join(lifeRoom, "alice")
+	alice, sub := k.joinSession(lifeRoom, kitAlice)
 	eng := k.engineOf(src)
+	ctx := context.Background()
 
-	if err := k.use(lifeRoom, 10, "alice", "dance"); err != ErrVerbUnknown {
+	use := func(slug, verb string, args ...string) error { return alice.UseItem(ctx, lifeRoom, slug, verb, args) }
+	if err := use("book", "dance"); err != ErrVerbUnknown {
 		t.Fatalf("unknown verb = %v, want ErrVerbUnknown", err)
 	}
-	if err := k.use(lifeRoom, 11, "alice", "sign"); err != ErrItemNotScripted {
+	if err := use("rock", "sign"); err != ErrItemNotScripted {
 		t.Fatalf("plain item = %v, want ErrItemNotScripted", err)
 	}
-	if err := k.use(lifeRoom, 99, "alice", "sign"); err != ErrItemNotScripted {
-		t.Fatalf("missing item = %v, want ErrItemNotScripted", err)
+	if err := use("nothing", "sign"); err != ErrItemNotFound {
+		t.Fatalf("missing item = %v, want ErrItemNotFound", err)
 	}
+	if err := use("book", "sign", "bad\x1b[2Jarg"); err != ErrVerbInvalid {
+		t.Fatalf("control characters = %v, want ErrVerbInvalid", err)
+	}
+	if err := k.sessionFor(kitCarol).UseItem(ctx, lifeRoom, "book", "sign", nil); err != ErrPermissionDenied {
+		t.Fatalf("a member who is not in the room = %v, want ErrPermissionDenied", err)
+	}
+	k.pump()
 	if got := eng.count("verb"); got != 0 {
 		t.Fatalf("a refused request reached the script (%d verbs)", got)
 	}
-	if err := k.use(lifeRoom, 10, "alice", "sign", "a", "b"); err != nil {
+	if got := systemLines(sub); len(got) != 0 {
+		t.Fatalf("refusals were also told as system lines: %q", got)
+	}
+	if err := use("book", "sign", "a", "b"); err != nil {
 		t.Fatalf("known verb = %v", err)
 	}
+	if got := eng.count("verb"); got != 0 {
+		t.Fatal("UseItem ran the handler before the loop got to it")
+	}
+	k.pump()
 	ev := eng.events[len(eng.events)-1]
 	if ev.Kind != "verb" || ev.Verb != "sign" || ev.Actor != "alice" || strings.Join(ev.Args, ",") != "a,b" {
 		t.Fatalf("verb event = %+v", ev)
 	}
-	// In an idle room nobody can use anything: there is no live script.
+
+	// A script that is enabled in the database but not running (it failed to load)
+	// is reported by the loop: there is nothing live to run the verb.
 	k2 := lifeKit(t)
-	src2 := k2.script(&fakeScript{verbs: []string{"sign"}})
-	k2.store.addItem(lifeRoom, 10, "book", kitBob, src2)
-	if err := k2.use(lifeRoom, 10, "alice", "sign"); err != ErrItemNotScripted {
-		t.Fatalf("UseItem in an idle room = %v, want ErrItemNotScripted", err)
+	broken := k2.script(&fakeScript{loadErr: errors.New("boom"), verbs: []string{"sign"}})
+	k2.store.addItem(lifeRoom, 10, "book", kitBob, broken)
+	k2.store.item(10).Verbs, k2.store.item(10).VerbsKnown = []string{"sign"}, true
+	alice2, sub2 := k2.joinSession(lifeRoom, kitAlice)
+	if err := alice2.UseItem(ctx, lifeRoom, "book", "sign", nil); err != nil {
+		t.Fatalf("UseItem = %v, want nil: the loop reports it", err)
+	}
+	k2.pump()
+	if got := systemLines(sub2); !eq(got, "* book no longer responds to commands.") {
+		t.Fatalf("alice was told %q", got)
+	}
+}
+
+// A script saved before verbs were recorded cannot be checked in the caller's
+// goroutine; the loop checks the verb against the live script and says so.
+func TestUseItemOfALegacyScriptIsCheckedByTheLoop(t *testing.T) {
+	k := lifeKit(t)
+	src := k.script(&fakeScript{verbs: []string{"sign"}})
+	k.store.addItem(lifeRoom, 10, "book", kitBob, src)               // VerbsKnown is false
+	alice, sub := k.joinSession(lifeRoom, kitAlice)                  // loading the room backfills the verbs...
+	k.store.item(10).Verbs, k.store.item(10).VerbsKnown = nil, false // ...so undo that: say the write was lost
+	if err := alice.UseItem(context.Background(), lifeRoom, "book", "dance", nil); err != nil {
+		t.Fatalf("UseItem = %v, want nil", err)
+	}
+	k.pump()
+	if got := systemLines(sub); !eq(got, `* book does not respond to "dance".`) {
+		t.Fatalf("alice was told %q", got)
+	}
+	if err := alice.UseItem(context.Background(), lifeRoom, "book", "sign", nil); err != nil {
+		t.Fatal(err)
+	}
+	k.pump()
+	if got := k.engineOf(src).count("verb"); got != 1 {
+		t.Fatalf("the known verb ran %d times, want 1", got)
+	}
+}
+
+// When the loop's inbox is full the request is refused on the spot.
+func TestUseItemRefusesAtOnceWhenTheInboxIsFull(t *testing.T) {
+	k := lifeKit(t)
+	src := k.script(&fakeScript{verbs: []string{"sign"}})
+	k.store.addItem(lifeRoom, 10, "book", kitBob, src)
+	for i := 0; i < scriptInboxSize; i++ {
+		k.rt.inbox <- func() {}
+	}
+	err := k.rt.UseItem(lifeRoom, *k.store.item(10), "alice", "sign", nil)
+	if err != ErrScriptBusy {
+		t.Fatalf("UseItem into a full inbox = %v, want ErrScriptBusy", err)
 	}
 }
 
@@ -381,11 +446,12 @@ func TestItemVerbsOfAnActiveAndAnIdleRoom(t *testing.T) {
 		t.Fatalf("ItemVerbs(broken) = %v, %v", verbs, err)
 	}
 
-	// Active room: the live engine answers, with no further compile.
+	// Active room: the answer no longer comes from the live engine (that would
+	// mean waiting for the run loop); it is the same throwaway compile, closed again.
 	k.join(lifeRoom, "alice")
 	built := len(k.engines)
 	verbs, err = k.verbs(lifeRoom, book)
-	if err != nil || strings.Join(verbs, ",") != "read,sign" || len(k.engines) != built {
+	if err != nil || strings.Join(verbs, ",") != "read,sign" || len(k.engines) != built+1 || k.engines[built].closes != 1 {
 		t.Fatalf("ItemVerbs (active) = %v, %v with %d new engines", verbs, err, len(k.engines)-built)
 	}
 }

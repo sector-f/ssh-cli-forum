@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,11 @@ type stateKey struct {
 
 type fakeStore struct {
 	WorldStore // nil: methods the runtime should not reach panic
+
+	// mu makes the store's methods safe to call from several goroutines (the run
+	// loop and members' goroutines). The test helpers (addItem, item, ...) do not
+	// lock: tests use them only while nothing else is running.
+	mu sync.Mutex
 
 	rooms map[int]WorldRoom
 	items map[int][]WorldItem // by room, in creation order
@@ -121,6 +127,8 @@ func (s *fakeStore) deleteItem(id int) {
 }
 
 func (s *fakeStore) GetWorldRoomByID(_ context.Context, id int) (WorldRoom, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, ok := s.rooms[id]
 	if !ok {
 		return WorldRoom{}, ErrRoomNotFound
@@ -129,6 +137,8 @@ func (s *fakeStore) GetWorldRoomByID(_ context.Context, id int) (WorldRoom, erro
 }
 
 func (s *fakeStore) GetWorldItemBySlug(_ context.Context, roomID int, slug string) (WorldItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, it := range s.items[roomID] {
 		if it.Slug == slug {
 			return it, nil
@@ -138,20 +148,28 @@ func (s *fakeStore) GetWorldItemBySlug(_ context.Context, roomID int, slug strin
 }
 
 func (s *fakeStore) ListWorldItems(_ context.Context, roomID int) ([]WorldItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return append([]WorldItem(nil), s.items[roomID]...), nil
 }
 
 func (s *fakeStore) GetWorldObjectState(_ context.Context, kind string, id int, key string) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	v, ok := s.state[stateKey{kind, id, key}]
 	return v, ok, nil
 }
 
 func (s *fakeStore) SetWorldObjectState(_ context.Context, kind string, id int, key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.state[stateKey{kind, id, key}] = value
 	return nil
 }
 
 func (s *fakeStore) CountWorldObjectState(_ context.Context, kind string, id int) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	n := 0
 	for k := range s.state {
 		if k.kind == kind && k.id == id {
@@ -165,6 +183,8 @@ func (s *fakeStore) CountWorldObjectState(_ context.Context, kind string, id int
 // only if the stored source is still the one that failed; a missing object or a
 // newer source is not an error.
 func (s *fakeStore) DisableWorldItemScript(_ context.Context, itemID int, source, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.disables = append(s.disables, fmt.Sprintf("item %d", itemID))
 	if s.disableErr != nil {
 		return s.disableErr
@@ -177,6 +197,8 @@ func (s *fakeStore) DisableWorldItemScript(_ context.Context, itemID int, source
 }
 
 func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.disables = append(s.disables, fmt.Sprintf("room %d", roomID))
 	if s.disableErr != nil {
 		return s.disableErr
@@ -190,6 +212,8 @@ func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source
 }
 
 func (s *fakeStore) SetWorldItemScript(_ context.Context, roomID int, slug string, w ScriptWrite) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := range s.items[roomID] {
 		it := &s.items[roomID][i]
 		if it.Slug != slug {
@@ -208,6 +232,8 @@ func (s *fakeStore) SetWorldItemScript(_ context.Context, roomID int, slug strin
 }
 
 func (s *fakeStore) SetWorldRoomScript(_ context.Context, roomID int, w ScriptWrite) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, ok := s.rooms[roomID]
 	if !ok {
 		return ErrRoomNotFound
@@ -223,6 +249,8 @@ func (s *fakeStore) SetWorldRoomScript(_ context.Context, roomID int, w ScriptWr
 }
 
 func (s *fakeStore) CountEnabledWorldItemScripts(_ context.Context, roomID, exclude int) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	n := 0
 	for _, it := range s.items[roomID] {
 		if it.ID != exclude && it.ScriptEnabled && it.Script != "" {
@@ -233,6 +261,8 @@ func (s *fakeStore) CountEnabledWorldItemScripts(_ context.Context, roomID, excl
 }
 
 func (s *fakeStore) CountEnabledWorldItemScriptsByCreator(_ context.Context, creator, exclude int) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	n := 0
 	for _, list := range s.items {
 		for _, it := range list {
@@ -247,6 +277,8 @@ func (s *fakeStore) CountEnabledWorldItemScriptsByCreator(_ context.Context, cre
 // SetWorldItemVerbsIfSource has the real store's condition: only while the stored
 // source is still source and the verbs are unknown.
 func (s *fakeStore) SetWorldItemVerbsIfSource(_ context.Context, itemID int, source string, verbs []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.backfills = append(s.backfills, fmt.Sprintf("item %d", itemID))
 	if it := s.item(itemID); it != nil && it.Script == source && !it.VerbsKnown {
 		it.Verbs, it.VerbsKnown = append([]string{}, verbs...), true
@@ -255,11 +287,15 @@ func (s *fakeStore) SetWorldItemVerbsIfSource(_ context.Context, itemID int, sou
 }
 
 func (s *fakeStore) AddWorldItemIgnore(_ context.Context, userID, itemID int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.ignores[[2]int{userID, itemID}] = true
 	return nil
 }
 
 func (s *fakeStore) RemoveWorldItemIgnore(_ context.Context, userID, itemID int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	key := [2]int{userID, itemID}
 	had := s.ignores[key]
 	delete(s.ignores, key)
@@ -267,6 +303,8 @@ func (s *fakeStore) RemoveWorldItemIgnore(_ context.Context, userID, itemID int)
 }
 
 func (s *fakeStore) ListWorldItemIgnores(_ context.Context, userID int) ([]int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var ids []int
 	for key := range s.ignores {
 		if key[0] == userID {
@@ -385,6 +423,7 @@ type kit struct {
 	ticker clock.Ticker // the runtime's tick source, fed by advance
 
 	scripts  map[string]*fakeScript
+	engMu    sync.Mutex    // the factory is called from members' goroutines (compile checks) too
 	engines  []*fakeEngine // every engine ever built, in order
 	nextSrc  int
 	nextSess uint64
@@ -416,6 +455,8 @@ func newKit(t *testing.T, tweak ...func(*WorldScriptConfig)) *kit {
 
 // script registers a behaviour and returns the source string that selects it.
 func (k *kit) script(spec *fakeScript) string {
+	k.engMu.Lock()
+	defer k.engMu.Unlock()
 	k.nextSrc++
 	src := fmt.Sprintf("fake-script-%d", k.nextSrc)
 	k.scripts[src] = spec
@@ -423,7 +464,9 @@ func (k *kit) script(spec *fakeScript) string {
 }
 
 func (k *kit) factory(src string, opts script.Options, _ script.Store, emit script.Emitter) (scriptEngine, error) {
+	k.engMu.Lock()
 	spec := k.scripts[src]
+	k.engMu.Unlock()
 	if spec == nil {
 		return nil, fmt.Errorf("unknown fake script %q", src)
 	}
@@ -432,7 +475,9 @@ func (k *kit) factory(src string, opts script.Options, _ script.Store, emit scri
 		return nil, spec.loadErr
 	}
 	e := &fakeEngine{src: src, spec: spec, kit: k, out: emit}
+	k.engMu.Lock()
 	k.engines = append(k.engines, e)
+	k.engMu.Unlock()
 	return e, nil
 }
 
@@ -525,6 +570,20 @@ func (k *kit) join(roomID int, user string) WorldSubscription {
 	return sub
 }
 
+// joinSession puts a real WorldSession for the member (user id) in roomID, through
+// JoinRoom, and runs the runtime until it has handled it.
+func (k *kit) joinSession(roomID, userID int) (*WorldSession, WorldSubscription) {
+	k.t.Helper()
+	s := k.sessionFor(userID)
+	sub, err := s.JoinRoom(context.Background(), roomID)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	k.t.Cleanup(sub.Cancel)
+	k.pump()
+	return s, sub
+}
+
 // leave cancels sub and runs the runtime until it has handled it.
 func (k *kit) leave(sub WorldSubscription) {
 	sub.Cancel()
@@ -537,17 +596,27 @@ func (k *kit) say(roomID int, user, text string) {
 	k.pump()
 }
 
-// use invokes verb on an item through the real UseItem path.
+// use queues verb on an item through the runtime's UseItem and runs the loop until
+// it has handled it. UseItem only queues, so the error is the queueing error
+// (ErrScriptBusy for a full inbox); what the loop tells the invoker arrives as a
+// system line (see systemLines). The session-level checks (presence, scripted,
+// verb known) are tested through WorldSession.UseItem instead.
 func (k *kit) use(roomID, itemID int, actor, verb string, args ...string) error {
 	k.t.Helper()
-	return k.await(func() error { return k.rt.UseItem(context.Background(), roomID, itemID, actor, verb, args) })
+	item := WorldItem{ID: itemID, Name: fmt.Sprintf("item-%d", itemID)}
+	if it := k.store.item(itemID); it != nil {
+		item = *it
+	}
+	err := k.rt.UseItem(roomID, item, actor, verb, args)
+	k.pump()
+	return err
 }
 
 func (k *kit) verbs(roomID int, item WorldItem) ([]string, error) {
 	k.t.Helper()
 	var verbs []string
 	err := k.await(func() (err error) {
-		verbs, err = k.rt.ItemVerbs(context.Background(), roomID, item)
+		verbs, err = k.rt.ItemVerbs(context.Background(), item)
 		return err
 	})
 	return verbs, err
@@ -597,11 +666,12 @@ func (k *kit) objects(roomID int) int { return len(k.rt.rooms[roomID]) }
 // a subscription's Events channel.
 
 // scriptLines drains sub and renders only what scripts said: "[name]: text" for
-// say, the verbatim body for emotes and whispers.
+// say, the verbatim body for emotes and whispers. The runtime's own system lines
+// (see systemLines) are not script output and are left out.
 func scriptLines(sub WorldSubscription) []string {
 	var out []string
 	for _, m := range drain(sub.Events) {
-		if !m.fromScript {
+		if !m.fromScript || isSystemLine(m) {
 			continue
 		}
 		if m.Kind == WorldEventSay {
@@ -611,6 +681,23 @@ func scriptLines(sub WorldSubscription) []string {
 		}
 	}
 	return out
+}
+
+// systemLines drains sub and renders only the runtime's own lines (not script
+// output): emotes with no speaker and no source item, which UseItem uses to
+// report what only the run loop can see.
+func systemLines(sub WorldSubscription) []string {
+	var out []string
+	for _, m := range drain(sub.Events) {
+		if isSystemLine(m) {
+			out = append(out, m.Body)
+		}
+	}
+	return out
+}
+
+func isSystemLine(m WorldMessage) bool {
+	return m.fromScript && m.Kind == WorldEventEmote && m.Username == "" && m.SourceItemID == 0
 }
 
 // speak emits n distinct lines through out: a handler that says a lot.

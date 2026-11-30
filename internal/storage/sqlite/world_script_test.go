@@ -253,6 +253,7 @@ verbs = {
 	if err := w.alice.UseItem(w.ctx, w.room.ID, "guestbook", "sign", []string{"hello", "there"}); err != nil {
 		t.Fatalf("UseItem: %v", err)
 	}
+	w.sync() // UseItem only queues the verb
 	mustFind(t, drain(alice), "the sign confirmation", fromScriptLine("[guestbook]", "signed by alice"))
 	if v, ok, err := w.store.GetWorldObjectState(w.ctx, service.WorldOwnerItem, item.ID, "entry"); err != nil || !ok || v != `"alice: hello there"` {
 		t.Fatalf("stored entry = %q, %v, %v", v, ok, err)
@@ -319,6 +320,7 @@ verbs = {
 	if err := w.alice.UseItem(w.ctx, w.room.ID, "greeter", "hi", nil); err != nil {
 		t.Fatalf("UseItem: %v", err)
 	}
+	w.sync() // UseItem only queues the verb
 	got := scriptLines(drain(alice), "greeter")
 	want := []string{"* greeter whispers to you: hello there, alice", "* greeter waves at alice"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
@@ -1115,5 +1117,30 @@ func TestSyncIsSafeFromManyGoroutines(t *testing.T) {
 	w.sync()
 	if got := w.counter(item, "n"); got != 50 {
 		t.Fatalf("handler ran %d times, want 50", got)
+	}
+}
+
+// A verb whose handler fails is not reported by UseItem (which only queues it);
+// the invoker alone is told with a system line, after the loop has run it. The
+// line is not script output: it has no source item, so it cannot be ignored away
+// by ignoring the item, and nobody else in the room sees it.
+func TestUseTellsOnlyTheInvokerWhenTheVerbFails(t *testing.T) {
+	w := newScriptWorld(t)
+	w.item("calc", `verbs = { boom = function(ev) error("no") end }`)
+	alice, bob := w.join(w.alice), w.join(w.bob)
+	if err := w.alice.UseItem(w.ctx, w.room.ID, "calc", "boom", nil); err != nil {
+		t.Fatalf("UseItem = %v, want nil", err)
+	}
+	w.sync()
+	msg := mustFind(t, drain(alice), "the failure line", func(m service.WorldMessage) bool {
+		return m.Kind == service.WorldEventEmote && m.Body == "* calc did not respond (its script failed)."
+	})
+	if msg.SourceItemID != 0 || msg.Username != "" {
+		t.Fatalf("the line is attributed to a script: %+v", msg)
+	}
+	for _, m := range drain(bob) {
+		if m.Kind == service.WorldEventEmote {
+			t.Fatalf("bob saw alice's failure line: %+v", m)
+		}
 	}
 }
