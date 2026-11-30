@@ -234,6 +234,8 @@ verbs = {
 }
 
 func TestScriptOutputIsRateLimited(t *testing.T) {
+	// The default throttle: a burst of 5 and a refill of one line per 5 seconds,
+	// far slower than this test, so exactly the burst gets through.
 	w := newScriptWorld(t)
 	w.item("spammer", `
 tick = 1
@@ -246,9 +248,133 @@ function on_tick() for i = 1, 100 do room.say("spam") end end
 			spam++
 		}
 	}
-	// 5 per handler, 30 per minute per object.
-	if spam == 0 || spam > 30 {
-		t.Fatalf("spammer produced %d lines, want between 1 and 30", spam)
+	// 5 per handler, and the token bucket's burst of 5 overall.
+	if spam == 0 || spam > 5 {
+		t.Fatalf("spammer produced %d lines, want between 1 and 5", spam)
+	}
+}
+
+// scriptLines returns the bodies of the lines the named script spoke or emoted.
+func scriptLines(msgs []service.WorldMessage, name string) []string {
+	var out []string
+	for _, m := range msgs {
+		if m.Username == "["+name+"]" || m.Username == name {
+			out = append(out, m.Body)
+		}
+	}
+	return out
+}
+
+// A handler is capped at 5 calls, and across handlers the bucket's burst caps
+// the total; everything beyond is dropped, never queued for later.
+func TestScriptOutputBurstIsEnforcedAcrossEvents(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.OutputBurst = 7
+		c.OutputInterval = time.Hour // no refill during the test
+	})
+	w.item("chatty", `function on_say(ev) for i = 1, 20 do room.say("line " .. i) end end`)
+	alice := w.join(w.alice)
+
+	w.say("one")
+	if got := scriptLines(collect(alice, 400*time.Millisecond), "chatty"); len(got) != 5 {
+		t.Fatalf("first event produced %d lines, want the per-handler cap of 5: %q", len(got), got)
+	}
+	w.say("two")
+	w.say("three")
+	got := scriptLines(collect(alice, 400*time.Millisecond), "chatty")
+	if len(got) != 2 {
+		t.Fatalf("later events produced %d lines, want the 2 left in a burst of 7: %q", len(got), got)
+	}
+	// Dropped means gone: nothing arrives later either.
+	if late := scriptLines(collect(alice, 300*time.Millisecond), "chatty"); len(late) != 0 {
+		t.Fatalf("throttled lines were delivered late: %q", late)
+	}
+	log := w.scriptLog("chatty")
+	if n := strings.Count(log, "output throttled"); n != 1 {
+		t.Fatalf("log mentions the throttle %d times, want exactly once:\n%s", n, log)
+	}
+	if !strings.Contains(log, "once every 1h0m0s (burst 7)") {
+		t.Fatalf("log does not explain the rule:\n%s", log)
+	}
+}
+
+func TestScriptOutputTellSharesTheBucketAndRefills(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) {
+		c.OutputBurst = 3
+		c.OutputInterval = 300 * time.Millisecond
+	})
+	w.item("whisperer", `function on_say(ev)
+  room.say("a")
+  room.tell(ev.actor, "b")
+  room.emote("c")
+  room.tell(ev.actor, "d")
+end`)
+	alice := w.join(w.alice)
+	w.say("hi")
+	// alice is the actor: she sees a, the whisper b and the emote c, but d is dropped.
+	got := scriptLines(collect(alice, 200*time.Millisecond), "whisperer")
+	if len(got) != 3 {
+		t.Fatalf("got %q, want exactly three lines (say, tell, emote)", got)
+	}
+	for _, line := range got {
+		if strings.HasSuffix(line, "whispers to you: d") {
+			t.Fatalf("the fourth line was delivered: %q", got)
+		}
+	}
+	// The bucket refills with time: eventually the object can speak again.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		w.say("again")
+		if len(scriptLines(collect(alice, 100*time.Millisecond), "whisperer")) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the object never spoke again after its bucket should have refilled")
+		}
+	}
+}
+
+// The documented guestbook answers an examine with ONE line, because every
+// line costs a token from the item's output bucket.
+func TestScriptGuestbookExampleSendsOneLine(t *testing.T) {
+	w := newScriptWorld(t)
+	w.item("guestbook", `
+verbs = {
+  sign = function(ev)
+    local entries = self:get("entries") or {}
+    table.insert(entries, { who = ev.actor, note = table.concat(ev.args, " ") })
+    while #entries > 100 do table.remove(entries, 1) end
+    self:set("entries", entries)
+  end,
+}
+
+function on_examine(ev)
+  local entries = self:get("entries") or {}
+  if #entries == 0 then
+    room.tell(ev.actor, "The guestbook is blank. Be the first to `+"`sign`"+` it.")
+    return
+  end
+  local parts = {}
+  for i = math.max(1, #entries - 2), #entries do
+    parts[#parts + 1] = ("%s: %s"):format(entries[i].who, entries[i].note)
+  end
+  local line = "Latest entries - " .. table.concat(parts, " | ")
+  room.tell(ev.actor, line:sub(1, 900))
+end
+`)
+	alice := w.join(w.alice)
+	for i := 1; i <= 6; i++ {
+		if err := w.alice.UseItem(w.ctx, w.room.ID, "guestbook", "sign", []string{fmt.Sprintf("note%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.alice.ExamineItem(w.ctx, w.room.ID, "guestbook"); err != nil {
+		t.Fatal(err)
+	}
+	got := scriptLines(collect(alice, 400*time.Millisecond), "guestbook")
+	want := "* guestbook whispers to you: Latest entries - alice: note4 | alice: note5 | alice: note6"
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("examine produced %q, want exactly [%q]", got, want)
 	}
 }
 
@@ -823,8 +949,8 @@ end
 	}
 }
 
-func TestScriptOutputCeilingSurvivesReload(t *testing.T) {
-	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.MaxEmitsPerMinute = 3 })
+func TestScriptOutputThrottleSurvivesReload(t *testing.T) {
+	w := newScriptWorldWith(t, func(c *service.WorldScriptConfig) { c.OutputBurst = 3 })
 	const src = `function on_say(ev) room.say("echo " .. ev.text) end`
 	w.item("echo", src)
 	alice := w.join(w.alice)
@@ -834,18 +960,18 @@ func TestScriptOutputCeilingSurvivesReload(t *testing.T) {
 		waitFor(t, alice, "echo", fromScriptLine("[echo]", fmt.Sprintf("echo m%d", i)))
 	}
 	// Re-saving reloads the room's scripts with fresh emitters; the object's
-	// per-minute allowance must not start over.
+	// token bucket must not be refilled by it.
 	if err := w.bob.SetItemScript(w.ctx, w.room.ID, "echo", src, true); err != nil {
 		t.Fatal(err)
 	}
 	w.say("after reload")
 	for _, m := range collect(alice, 300*time.Millisecond) {
 		if m.Username == "[echo]" {
-			t.Fatalf("object spoke again after a reload despite hitting its ceiling: %q", m.Body)
+			t.Fatalf("object spoke again after a reload despite emptying its bucket: %q", m.Body)
 		}
 	}
-	if !strings.Contains(w.scriptLog("echo"), "rate limit") {
-		t.Fatalf("log does not mention the rate limit:\n%s", w.scriptLog("echo"))
+	if !strings.Contains(w.scriptLog("echo"), "output throttled") {
+		t.Fatalf("log does not mention the throttle:\n%s", w.scriptLog("echo"))
 	}
 }
 

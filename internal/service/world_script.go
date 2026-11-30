@@ -13,9 +13,14 @@ import (
 // WorldScriptConfig tunes the script runtime. Zero fields take the defaults
 // documented on each; tests shrink the durations.
 type WorldScriptConfig struct {
-	Timeout                   time.Duration // per-handler wall-clock budget (100ms)
-	MaxEmits                  int           // say/emote/tell calls per handler (5)
-	MaxEmitsPerMinute         int           // per-object ceiling (30)
+	Timeout  time.Duration // per-handler wall-clock budget (100ms)
+	MaxEmits int           // say/emote/tell calls per handler (5)
+	// OutputInterval and OutputBurst throttle each object's output (say, emote and
+	// tell all take one token) with a token bucket: it holds OutputBurst tokens
+	// (5, starting full) and earns one per OutputInterval (5s). Lines that find no
+	// whole token are dropped, never queued.
+	OutputInterval            time.Duration
+	OutputBurst               int
 	MaxStateKeys              int           // distinct memory keys per object (64)
 	TickCheck                 time.Duration // how often due ticks are looked for (1s)
 	TickUnit                  time.Duration // the unit of a script's `tick = N` (1s)
@@ -42,8 +47,11 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	if c.MaxEmits <= 0 {
 		c.MaxEmits = 5
 	}
-	if c.MaxEmitsPerMinute <= 0 {
-		c.MaxEmitsPerMinute = 30
+	if c.OutputInterval <= 0 {
+		c.OutputInterval = 5 * time.Second
+	}
+	if c.OutputBurst <= 0 {
+		c.OutputBurst = 5
 	}
 	if c.MaxStateKeys <= 0 {
 		c.MaxStateKeys = 64
@@ -121,11 +129,11 @@ type WorldScriptRuntime struct {
 
 	// owned by the run loop goroutine:
 	rooms map[int][]*scriptObject
-	// limits holds each object's output rate state. It is keyed by object, not
-	// held by the per-activation emitter, so emptying and refilling a room or
-	// re-saving a script does not reset the per-minute ceiling. Emitters only run
-	// inside script handlers, which only run on the run loop goroutine.
-	limits map[objectKey]*rateState
+	// limits holds each object's output throttle. It is keyed by object, not held
+	// by the per-activation emitter, so emptying and refilling a room or
+	// re-saving a script does not refill the bucket. Emitters only run inside
+	// script handlers, which only run on the run loop goroutine.
+	limits map[objectKey]*outputState
 
 	logMu sync.Mutex
 	logs  map[objectKey]*scriptLog
@@ -141,7 +149,7 @@ func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfi
 		inbox:  make(chan func(), scriptInboxSize),
 		done:   make(chan struct{}),
 		rooms:  make(map[int][]*scriptObject),
-		limits: make(map[objectKey]*rateState),
+		limits: make(map[objectKey]*outputState),
 		logs:   make(map[objectKey]*scriptLog),
 	}
 	rt.ctx, rt.stop = context.WithCancel(context.Background())
@@ -315,10 +323,10 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	log := rt.logFor(key)
 	limit := rt.limits[key]
 	if limit == nil {
-		limit = &rateState{}
+		limit = &outputState{bucket: newOutputBucket(rt.cfg.OutputInterval, rt.cfg.OutputBurst, time.Now())}
 		rt.limits[key] = limit
 	}
-	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, rate: limit}
+	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, out: limit}
 	s, err := script.New(source, script.Options{
 		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
 		MaxAllocBytes: rt.cfg.MaxAllocBytes, MaxStateBytes: rt.cfg.MaxStateBytes,
@@ -522,7 +530,7 @@ func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, a
 	})
 }
 
-// Forget drops the runtime's bookkeeping (author log, output rate state) for an
+// Forget drops the runtime's bookkeeping (author log, output throttle) for an
 // object that no longer exists. It is queued behind any pending Reload.
 func (rt *WorldScriptRuntime) Forget(kind string, id int) {
 	key := objectKey{kind, id}
@@ -618,7 +626,7 @@ func (discardEmitter) Occupants() []string { return nil }
 func (discardEmitter) Log(string)          {}
 
 // objectEmitter publishes a script's output into its room. Everything passes
-// through sanitizeWorldLine and a per-minute ceiling.
+// through sanitizeWorldLine and the object's output token bucket.
 //
 // Script output cannot impersonate a member. Every script-originated line is
 // either "[name]: ..." (spoken lines, where the brackets cannot occur in a
@@ -630,38 +638,34 @@ type objectEmitter struct {
 	roomID int
 	name   string
 	log    *scriptLog
-	rate   *rateState
+	out    *outputState
 }
 
-// rateState is an object's sliding one-minute window of emitted lines.
-type rateState struct {
-	recent  []time.Time
+// outputState is an object's output throttle: a token bucket plus whether the
+// author has already been told that lines are being dropped.
+type outputState struct {
+	bucket  *tokenBucket
 	limited bool
 }
 
+// allow takes one token. With none available the line is dropped on the spot:
+// there is no queue, so throttled output cannot accumulate.
 func (e *objectEmitter) allow() bool {
-	r := e.rate
-	now := time.Now()
-	cutoff := now.Add(-time.Minute)
-	kept := r.recent[:0]
-	for _, t := range r.recent {
-		if t.After(cutoff) {
-			kept = append(kept, t)
-		}
+	o := e.out
+	if o.bucket.take(time.Now()) {
+		o.limited = false
+		return true
 	}
-	r.recent = kept
-	if len(r.recent) >= e.rt.cfg.MaxEmitsPerMinute {
-		if !r.limited {
-			r.limited = true
-			e.log.add(fmt.Sprintf("rate limit of %d lines per minute reached; output dropped", e.rt.cfg.MaxEmitsPerMinute))
-		}
-		return false
+	if !o.limited {
+		o.limited = true
+		cfg := e.rt.cfg
+		e.log.add(fmt.Sprintf("output throttled: this object may speak once every %v (burst %d); extra lines are dropped",
+			cfg.OutputInterval, cfg.OutputBurst))
 	}
-	r.limited = false
-	r.recent = append(r.recent, now)
-	return true
+	return false
 }
 
+// line validates text and then takes a token, so a rejected line costs nothing.
 func (e *objectEmitter) line(text string) (string, bool) {
 	text, err := sanitizeWorldLine(text)
 	if err != nil {
