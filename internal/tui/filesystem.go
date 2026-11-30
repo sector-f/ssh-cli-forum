@@ -420,10 +420,15 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 }
 
 // itemLine is how look lists an item: its name, and for a scripted item the
-// verbs it answers to ("Guestbook — sign, read") or just "(scripted)".
+// verbs it answers to ("Guestbook — sign, read") or just "(scripted)". A script
+// that is on but kept from running (the room's policy, or scripting being switched
+// off) offers nothing and says so.
 func itemLine(item service.WorldItem) string {
 	if !item.ScriptEnabled {
 		return item.Name
+	}
+	if !item.ScriptActive {
+		return item.Name + " (script not running here)"
 	}
 	if len(item.Verbs) == 0 {
 		return item.Name + " (scripted)"

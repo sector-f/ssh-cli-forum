@@ -508,6 +508,8 @@ func (m *sessionModel) showScript(target scriptTarget) {
 			line += " Not running: " + info.NotRunning + "."
 		}
 		m.addOutput(line)
+	} else if info.NotRunning != "" {
+		m.addOutput("Not running: " + info.NotRunning + ".")
 	}
 	m.addOutput(info.Source)
 }
@@ -748,7 +750,11 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput(strings.Repeat("-", len([]rune(item.Name))))
 	m.addOutput(item.Description)
 	m.addOutput("Placed by " + item.Creator + ".")
-	if item.ScriptEnabled {
+	if item.ScriptEnabled && !item.ScriptActive {
+		m.addOutput("(script not running here)")
+		m.addOutput("Script by " + item.ScriptAuthor + ", last edited " + item.ScriptUpdatedAt.UTC().Format("2006-01-02") +
+			". Read it with 'script show " + item.Slug + "' to see why it is not running.")
+	} else if item.ScriptEnabled {
 		if len(item.Verbs) == 0 {
 			m.addOutput("Verbs: none")
 		} else {
@@ -819,7 +825,7 @@ func (m *sessionModel) tryVerbFirst(args []string) bool {
 		return false
 	}
 	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[1])
-	if err != nil || !item.ScriptEnabled {
+	if err != nil || !item.ScriptActive {
 		return false
 	}
 	for _, verb := range item.Verbs {

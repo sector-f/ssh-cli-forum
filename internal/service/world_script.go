@@ -447,15 +447,13 @@ func (rt *WorldScriptRuntime) Reload(roomID int) {
 // editor is authorID from running (and from being enabled), or "" if it does not.
 // Under "owner" only scripts last edited by the room's owner run.
 func scriptPolicyBlocks(policy string, ownerID, authorID int) string {
-	switch policy {
-	case ScriptPolicyOff:
-		return "scripts are switched off in this room"
-	case ScriptPolicyOwner:
-		if authorID != ownerID {
-			return "this room only runs scripts written by its owner"
-		}
+	if ScriptMayRun(policy, ownerID, authorID) {
+		return ""
 	}
-	return ""
+	if policy == ScriptPolicyOff {
+		return "scripts are switched off in this room"
+	}
+	return "this room only runs scripts written by its owner"
 }
 
 func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {

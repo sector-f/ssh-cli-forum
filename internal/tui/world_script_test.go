@@ -467,7 +467,7 @@ func TestIgnoredCommandListsItems(t *testing.T) {
 }
 
 func TestExamineCommandUsesExamineItem(t *testing.T) {
-	w := &scriptWorld{examineItem: service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "bob", ScriptEnabled: true}}
+	w := &scriptWorld{examineItem: service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "bob", ScriptEnabled: true, ScriptActive: true}}
 	m := newScriptModel(w)
 	m.execute("examine guestbook")
 	if !reflect.DeepEqual(w.examined, []string{"guestbook"}) {
@@ -484,7 +484,7 @@ func TestExamineCommandUsesExamineItem(t *testing.T) {
 func TestExamineShowsVerbsAndScriptAuthor(t *testing.T) {
 	updated := time.Date(2026, 11, 29, 14, 2, 0, 0, time.UTC)
 	scripted := service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "alice",
-		ScriptEnabled: true, Verbs: []string{"sign", "read"}, ScriptAuthor: "bob", ScriptUpdatedAt: updated}
+		ScriptEnabled: true, ScriptActive: true, Verbs: []string{"sign", "read"}, ScriptAuthor: "bob", ScriptUpdatedAt: updated}
 	m := newScriptModel(&scriptWorld{examineItem: scripted})
 	m.execute("examine guestbook")
 	out := m.outputText()
@@ -1175,8 +1175,8 @@ func TestScriptShowMentionsThePolicyThatKeepsAScriptQuiet(t *testing.T) {
 // with no verbs, a plain rock and a disabled clock.
 func verbItems() []service.WorldItem {
 	return []service.WorldItem{
-		{ID: 1, Slug: "guestbook", Name: "Guestbook", ScriptEnabled: true, Verbs: []string{"read", "say", "sign"}},
-		{ID: 2, Slug: "parrot", Name: "Parrot", ScriptEnabled: true},
+		{ID: 1, Slug: "guestbook", Name: "Guestbook", ScriptEnabled: true, ScriptActive: true, Verbs: []string{"read", "say", "sign"}},
+		{ID: 2, Slug: "parrot", Name: "Parrot", ScriptEnabled: true, ScriptActive: true},
 		{ID: 3, Slug: "rock", Name: "Rock"},
 		{ID: 4, Slug: "clock", Name: "Clock", Verbs: []string{"wind"}}, // disabled
 	}
@@ -1323,13 +1323,13 @@ func TestExamineHintsDependOnTheItemHavingVerbs(t *testing.T) {
 		m.execute("examine thing")
 		return m.outputText()
 	}
-	withVerbs := examine(service.WorldItem{ScriptEnabled: true, Verbs: []string{"sign"}})
+	withVerbs := examine(service.WorldItem{ScriptEnabled: true, ScriptActive: true, Verbs: []string{"sign"}})
 	for _, want := range []string{"It seems to respond to commands; try 'verbs thing'.", "'ignore thing'"} {
 		if !strings.Contains(withVerbs, want) {
 			t.Errorf("an item with verbs: examine lacks %q:\n%s", want, withVerbs)
 		}
 	}
-	noVerbs := examine(service.WorldItem{ScriptEnabled: true})
+	noVerbs := examine(service.WorldItem{ScriptEnabled: true, ScriptActive: true})
 	if strings.Contains(noVerbs, "respond to commands") || strings.Contains(noVerbs, "try 'verbs") {
 		t.Errorf("an item with no verbs gets the verbs hint:\n%s", noVerbs)
 	}
@@ -1339,5 +1339,59 @@ func TestExamineHintsDependOnTheItemHavingVerbs(t *testing.T) {
 	plain := examine(service.WorldItem{})
 	if strings.Contains(plain, "ignore") || strings.Contains(plain, "verbs") {
 		t.Errorf("a plain item's examine has hints:\n%s", plain)
+	}
+}
+
+// An item whose script is on but kept from running (a room policy of owner or off,
+// or scripting switched off server-wide: the service says so with ScriptActive)
+// offers nothing: look says it is quiet, examine says so instead of advertising
+// verbs, and its verbs are not commands.
+func TestQuietScriptItemsOfferNothing(t *testing.T) {
+	quiet := service.WorldItem{ID: 1, Slug: "guestbook", Name: "Guestbook", Description: "A big book.", Creator: "bob",
+		ScriptEnabled: true, Verbs: []string{"read", "sign"}, ScriptAuthor: "carol", ScriptUpdatedAt: time.Date(2026, 11, 29, 14, 2, 0, 0, time.UTC)}
+	w := &scriptWorld{room: service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop", Owner: "alice"},
+		items: []service.WorldItem{quiet}, examineItem: quiet}
+	m := newScriptModel(w)
+
+	m.execute("look")
+	out := m.outputText()
+	if !strings.Contains(out, "  Guestbook (script not running here)\n") || strings.Contains(out, "sign") {
+		t.Errorf("look does not show the quiet item as quiet, without verbs:\n%s", out)
+	}
+
+	m = newScriptModel(w)
+	m.execute("examine guestbook")
+	out = m.outputText()
+	if !strings.Contains(out, "(script not running here)") || !strings.Contains(out, "Script by carol") {
+		t.Errorf("examine does not say the script is not running:\n%s", out)
+	}
+	for _, bad := range []string{"Verbs:", "respond to commands", "'ignore guestbook'"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("examine of a quiet item contains %q:\n%s", bad, out)
+		}
+	}
+
+	m = newScriptModel(w)
+	m.execute("sign guestbook hi")
+	if got, want := m.outputText(), "Unknown command: sign. Type 'help' for commands."; got != want || w.usedVerb != "" {
+		t.Errorf("verb-first on a quiet item printed %q (verb %q), want %q", got, w.usedVerb, want)
+	}
+}
+
+// `script show` says why a script is not running, with or without a room policy.
+func TestShowScriptSaysWhyItIsNotRunning(t *testing.T) {
+	for _, tc := range []struct{ name, policy, why string }{
+		{"policy", service.ScriptPolicyOwner, "this room only runs scripts written by its owner"},
+		{"switched off", service.ScriptPolicyOpen, "scripting is switched off on this server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := service.ScriptInfo{Source: "x = 1", Enabled: true, Author: "bob", UpdatedAt: time.Now(), CanEdit: true,
+				RoomPolicy: tc.policy, NotRunning: tc.why}
+			m := newScriptModel(&scriptWorld{scriptInfo: &info})
+			m.execute("script show guestbook")
+			if !strings.Contains(m.outputText(), "Not running: "+tc.why+".") {
+				t.Fatalf("script show does not explain:\n%s", m.outputText())
+			}
+		})
 	}
 }

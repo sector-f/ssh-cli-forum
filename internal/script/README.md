@@ -329,9 +329,17 @@ script's last editor would not be the owner; under `off` nobody) and at **load**
 (`loadRoom` does not load a script the policy keeps out and writes `not running:
 <why>` to its log).
 The stored flags are never changed by a policy, so setting it back restores
-everything. Switching a script off is always allowed. The per-room cap still
-counts enabled scripts, running or not; the owner can switch squatters' scripts
-off.
+everything. Switching a script off is always allowed. There is one definition of
+what a policy lets run, `service.ScriptMayRun`; the load and save checks, the
+per-room cap and what members see all follow it. The per-room cap
+(`CountRunnableWorldItemScripts`) counts only the scripts the policy lets run, so
+strangers' quiet scripts cannot hold the owner's slots (its SQL is tested against
+`ScriptMayRun`); the per-member cap does not depend on the policy. The service
+computes `WorldItem.ScriptActive` (enabled, allowed by the policy, scripting not
+switched off); `look` shows an enabled-but-inactive item as `(script not running
+here)`, `examine` says the same, and verbs of such an item are neither listed nor
+usable (`use` returns `ErrItemNotScripted`). `script show` says why it is not
+running.
 
 ### Why scripts only run while a room has occupants
 

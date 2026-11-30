@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -224,10 +225,10 @@ func TestStoreEnabledScriptCounts(t *testing.T) {
 	}
 	f.s.SetWorldItemScript(f.ctx, f.room.ID, "b", service.ScriptWrite{Source: "x = 1", Reason: "off", AuthorID: 2}) // disabled: not counted
 
-	if n, err := f.s.CountEnabledWorldItemScripts(f.ctx, f.room.ID, 0); err != nil || n != 2 {
+	if n, err := f.s.CountRunnableWorldItemScripts(f.ctx, f.room.ID, 0, service.ScriptPolicyOpen, 1); err != nil || n != 2 {
 		t.Fatalf("room count = %d, %v; want a and c", n, err)
 	}
-	if n, _ := f.s.CountEnabledWorldItemScripts(f.ctx, f.room.ID, a.ID); n != 1 {
+	if n, _ := f.s.CountRunnableWorldItemScripts(f.ctx, f.room.ID, a.ID, service.ScriptPolicyOpen, 1); n != 1 {
 		t.Fatalf("room count excluding a = %d, want 1", n)
 	}
 	if n, err := f.s.CountEnabledWorldItemScriptsByCreator(f.ctx, 2, 0); err != nil || n != 2 {
@@ -235,6 +236,38 @@ func TestStoreEnabledScriptCounts(t *testing.T) {
 	}
 	if n, _ := f.s.CountEnabledWorldItemScriptsByCreator(f.ctx, 2, a.ID); n != 1 {
 		t.Fatalf("bob's count excluding a = %d, want 1", n)
+	}
+}
+
+// The per-room cap counts only scripts the room's policy lets run. The SQL says
+// that on its own, so it is checked against the service's one definition,
+// service.ScriptMayRun, for every policy, owner and author in a small table.
+func TestStoreRunnableScriptCountAgreesWithScriptMayRun(t *testing.T) {
+	f := newWorldFixture(t)
+	authors := []int{1, 2, 3}
+	for _, author := range authors {
+		f.scripted("by"+strconv.Itoa(author), 2, author, "x = 1")
+	}
+	// Disabled and blank scripts never count, whatever the policy.
+	f.scripted("quiet", 2, 1, "x = 1")
+	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "quiet", service.ScriptWrite{Source: "x = 1", AuthorID: 1, Reason: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	f.item("plain", 2)
+
+	for _, policy := range []string{service.ScriptPolicyOpen, service.ScriptPolicyOwner, service.ScriptPolicyOff, ""} {
+		for _, owner := range []int{1, 2, 3, 4} {
+			want := 0
+			for _, author := range authors {
+				if service.ScriptMayRun(policy, owner, author) {
+					want++
+				}
+			}
+			got, err := f.s.CountRunnableWorldItemScripts(f.ctx, f.room.ID, 0, policy, owner)
+			if err != nil || got != want {
+				t.Errorf("policy %q owner %d: SQL counts %d (%v), ScriptMayRun says %d", policy, owner, got, err, want)
+			}
+		}
 	}
 }
 

@@ -97,7 +97,7 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 	var verbs []string
 	if enabled && strings.TrimSpace(source) != "" {
 		if !isRoom {
-			if err := s.checkScriptCaps(ctx, *target.item); err != nil {
+			if err := s.checkScriptCaps(ctx, target.room, *target.item); err != nil {
 				return err
 			}
 		}
@@ -124,11 +124,13 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 
 // checkScriptCaps enforces the limits on enabled scripted items, per room and
 // per creating member, for an item that is about to have a script enabled. The
-// item itself does not count against its own limit. The check is best effort: a
-// concurrent save by the same member could slip one item past a cap.
-func (s *WorldSession) checkScriptCaps(ctx context.Context, item WorldItem) error {
+// item itself does not count against its own limit. The room's cap counts only
+// the scripts the room's policy lets run, so ones it keeps quiet do not hold slots
+// (see ScriptMayRun); the per-member cap does not depend on any policy. The check
+// is best effort: a concurrent save by the same member could slip one item past a cap.
+func (s *WorldSession) checkScriptCaps(ctx context.Context, room WorldRoom, item WorldItem) error {
 	cfg := s.runtime.cfg
-	inRoom, err := s.store.CountEnabledWorldItemScripts(ctx, item.RoomID, item.ID)
+	inRoom, err := s.store.CountRunnableWorldItemScripts(ctx, room.ID, item.ID, room.ScriptPolicy, room.OwnerID)
 	if err != nil {
 		return err
 	}
@@ -176,12 +178,16 @@ func (s *WorldSession) RoomScript(ctx context.Context, roomID int) (ScriptInfo, 
 	return s.withPolicy(target.info, target), nil
 }
 
-// withPolicy adds the room's script policy to info, and why that policy keeps an
-// enabled script from running, if it does.
+// withPolicy adds the room's script policy to info, and why an enabled script is
+// not running: scripting being switched off server-wide, or the room's policy.
 func (s *WorldSession) withPolicy(info ScriptInfo, target scriptTarget) ScriptInfo {
 	info.RoomPolicy = target.room.ScriptPolicy
 	if info.Enabled {
-		info.NotRunning = scriptPolicyBlocks(target.room.ScriptPolicy, target.room.OwnerID, info.AuthorID)
+		if s.runtime.scriptingOff() {
+			info.NotRunning = "scripting is switched off on this server"
+		} else {
+			info.NotRunning = scriptPolicyBlocks(target.room.ScriptPolicy, target.room.OwnerID, info.AuthorID)
+		}
 	}
 	return info
 }
@@ -234,14 +240,25 @@ func (s *WorldSession) ItemVerbs(ctx context.Context, roomID int, slug string) (
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
 		return nil, err
 	}
 	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 	if err != nil {
 		return nil, err
 	}
+	if !s.scriptActive(room, item) {
+		return nil, nil // a script that is not running offers nothing
+	}
 	return s.itemVerbs(item), nil
+}
+
+// scriptActive says whether item's script is on and actually runs: enabled, let
+// run by room's policy, and scripting not switched off server-wide.
+func (s *WorldSession) scriptActive(room WorldRoom, item WorldItem) bool {
+	return item.ScriptEnabled && strings.TrimSpace(item.Script) != "" &&
+		ScriptMayRun(room.ScriptPolicy, room.OwnerID, item.ScriptAuthorID) && !s.runtime.scriptingOff()
 }
 
 // itemVerbs answers from the verb list stored when the script was saved, without
@@ -286,6 +303,10 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 	if !s.hub.HasSession(roomID, s.sessionID) {
 		return ErrPermissionDenied
 	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
 	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 	if err != nil {
 		return err
@@ -303,6 +324,9 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 	}
 	if s.runtime.scriptingOff() {
 		return ErrScriptingDisabled
+	}
+	if !s.scriptActive(room, item) {
+		return ErrItemNotScripted // the room's policy keeps its script quiet
 	}
 	if !containsString(item.Verbs, verb) {
 		return ErrVerbUnknown

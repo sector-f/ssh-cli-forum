@@ -247,6 +247,123 @@ func TestAStrangerCannotSquatOnScriptSlotsUnderOwnerOrOff(t *testing.T) {
 	}
 }
 
+// Slots held by scripts the policy keeps quiet do not count against the room's
+// cap: strangers fill it under "open", the owner switches to "owner" and can then
+// add their own, and switching back counts everything again.
+func TestScriptsThePolicyKeepsQuietDoNotHoldRoomSlots(t *testing.T) {
+	ctx := context.Background()
+	k := newKit(t, func(c *WorldScriptConfig) { c.MaxScriptedItemsPerRoom, c.MaxScriptedItemsPerMember = 3, 10 })
+	k.store.addRoom(polRoom, "Workshop", kitAlice)
+	src := k.script(&fakeScript{})
+	for i, name := range []string{"c1", "c2", "c3"} {
+		k.store.addItem(polRoom, 10+i, name, kitCarol, "")
+	}
+	k.store.addItem(polRoom, 20, "mine", kitAlice, "")
+	k.store.addItem(polRoom, 21, "mine-too", kitAlice, "")
+	alice, carol := k.sessionFor(kitAlice), k.sessionFor(kitCarol)
+	save := func(s *WorldSession, name string) error {
+		return k.await(func() error { return s.SetItemScript(ctx, polRoom, name, src, true) })
+	}
+	for _, name := range []string{"c1", "c2", "c3"} {
+		if err := save(carol, name); err != nil {
+			t.Fatalf("carol enabling %s under open: %v", name, err)
+		}
+	}
+	if err := save(alice, "mine"); !errors.Is(err, ErrTooManyScripts) {
+		t.Fatalf("the owner under open with the room full = %v, want ErrTooManyScripts", err)
+	}
+
+	if err := alice.SetScriptPolicy(ctx, polRoom, ScriptPolicyOwner); err != nil {
+		t.Fatal(err)
+	}
+	k.pump()
+	if err := save(alice, "mine"); err != nil {
+		t.Fatalf("the owner under owner policy, with strangers' scripts quiet = %v", err)
+	}
+	for _, id := range []int{10, 11, 12} {
+		if !k.store.item(id).ScriptEnabled {
+			t.Fatalf("item %d was switched off in the database by the policy", id)
+		}
+	}
+
+	// Back to open everything counts again: 3 + 1 > 3, so nothing more fits.
+	if err := alice.SetScriptPolicy(ctx, polRoom, ScriptPolicyOpen); err != nil {
+		t.Fatal(err)
+	}
+	k.pump()
+	if err := save(alice, "mine-too"); !errors.Is(err, ErrTooManyScripts) {
+		t.Fatalf("a second owner script after switching back to open = %v, want ErrTooManyScripts", err)
+	}
+}
+
+// What a member sees of a scripted item follows whether its script runs: under
+// "owner" only the owner's scripts are active, under "off" and while scripting is
+// off server-wide none, and an item that is quiet offers no verbs and cannot be used.
+func TestQuietScriptsAreNotActiveAndOfferNothing(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name       string
+		policy     string
+		globalOff  bool
+		wantActive map[string]bool
+	}{
+		{"open", ScriptPolicyOpen, false, map[string]bool{"alices": true, "bobs": true}},
+		{"owner", ScriptPolicyOwner, false, map[string]bool{"alices": true, "bobs": false}},
+		{"off", ScriptPolicyOff, false, map[string]bool{"alices": false, "bobs": false}},
+		{"scripting off server-wide", ScriptPolicyOpen, true, map[string]bool{"alices": false, "bobs": false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k, _ := policyKit(t, tc.policy)
+			for _, id := range []int{10, 11} {
+				k.store.item(id).Verbs = []string{"poke"}
+			}
+			if tc.globalOff {
+				k.store.setControl(false, 0)
+				k.rt.pollControl()
+			}
+			carol, _ := k.joinSession(polRoom, kitCarol)
+			items, err := carol.ListItems(ctx, polRoom)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, it := range items {
+				want, listed := tc.wantActive[it.Slug]
+				if !listed {
+					continue
+				}
+				if !it.ScriptEnabled || it.ScriptActive != want {
+					t.Errorf("ListItems %s: enabled %v active %v, want active %v", it.Slug, it.ScriptEnabled, it.ScriptActive, want)
+				}
+				got, err := carol.GetItemBySlug(ctx, polRoom, it.Slug)
+				if err != nil || got.ScriptActive != want {
+					t.Errorf("GetItemBySlug %s: active %v (%v), want %v", it.Slug, got.ScriptActive, err, want)
+				}
+				examined, err := carol.ExamineItem(ctx, polRoom, it.Slug)
+				if err != nil || examined.ScriptActive != want {
+					t.Errorf("ExamineItem %s: active %v (%v), want %v", it.Slug, examined.ScriptActive, err, want)
+				}
+				verbs, err := carol.ItemVerbs(ctx, polRoom, it.Slug)
+				if err != nil || (len(verbs) > 0) != want {
+					t.Errorf("ItemVerbs %s = %v (%v), want offered %v", it.Slug, verbs, err, want)
+				}
+				info, err := carol.ItemScript(ctx, polRoom, it.Slug)
+				if err != nil || (info.NotRunning != "") == want {
+					t.Errorf("ItemScript %s: NotRunning %q (%v), want a reason exactly when quiet", it.Slug, info.NotRunning, err)
+				}
+				err = carol.UseItem(ctx, polRoom, it.Slug, "poke", nil)
+				switch {
+				case want && err != nil:
+					t.Errorf("UseItem %s = %v, want nil", it.Slug, err)
+				case !want && tc.globalOff && !errors.Is(err, ErrScriptingDisabled):
+					t.Errorf("UseItem %s while scripting is off = %v, want ErrScriptingDisabled", it.Slug, err)
+				case !want && !tc.globalOff && !errors.Is(err, ErrItemNotScripted):
+					t.Errorf("UseItem %s of a quiet script = %v, want ErrItemNotScripted", it.Slug, err)
+				}
+			}
+		})
+	}
+}
+
 // ScriptInfo tells a reader the policy and, if it applies, why a script is quiet.
 func TestScriptInfoReportsThePolicy(t *testing.T) {
 	k, _ := policyKit(t, ScriptPolicyOwner)

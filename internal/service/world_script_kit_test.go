@@ -515,12 +515,14 @@ func (s *fakeStore) SetWorldRoomScript(_ context.Context, roomID int, w ScriptWr
 	return nil
 }
 
-func (s *fakeStore) CountEnabledWorldItemScripts(_ context.Context, roomID, exclude int) (int, error) {
+// CountRunnableWorldItemScripts uses ScriptMayRun directly; the real store's SQL
+// is checked against it in internal/storage/sqlite.
+func (s *fakeStore) CountRunnableWorldItemScripts(_ context.Context, roomID, exclude int, policy string, ownerID int) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for _, it := range s.items[roomID] {
-		if it.ID != exclude && it.ScriptEnabled && it.Script != "" {
+		if it.ID != exclude && it.ScriptEnabled && it.Script != "" && ScriptMayRun(policy, ownerID, it.ScriptAuthorID) {
 			n++
 		}
 	}

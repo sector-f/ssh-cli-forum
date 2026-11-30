@@ -362,10 +362,16 @@ func encodeVerbs(verbs []string) string {
 	return string(data)
 }
 
-func (s *Store) CountEnabledWorldItemScripts(ctx context.Context, roomID, excludeItemID int) (int, error) {
+// CountRunnableWorldItemScripts expresses service.ScriptMayRun in SQL: every
+// enabled script under "open" (or any policy that is neither "owner" nor "off"),
+// those last edited by ownerID under "owner", none under "off". A test checks it
+// against ScriptMayRun for a table of cases.
+func (s *Store) CountRunnableWorldItemScripts(ctx context.Context, roomID, excludeItemID int, policy string, ownerID int) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM world_items WHERE room_id = ? AND id <> ? AND script_enabled = 1 AND script <> ''",
-		roomID, excludeItemID).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM world_items
+		WHERE room_id = ? AND id <> ? AND script_enabled = 1 AND script <> ''
+		AND CASE ? WHEN 'off' THEN 0 WHEN 'owner' THEN script_author_id = ? ELSE 1 END`,
+		roomID, excludeItemID, policy, ownerID).Scan(&n)
 	return n, err
 }
 

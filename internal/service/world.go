@@ -86,6 +86,20 @@ func ValidScriptPolicy(policy string) bool {
 	return false
 }
 
+// ScriptMayRun is the one definition of what a room's script policy lets run: under
+// "open" (or no policy) every script, under "owner" only scripts whose last editor
+// is the room's owner, under "off" none. Save-time and load-time checks, the
+// per-room cap (its SQL is tested against this) and what look shows all use it.
+func ScriptMayRun(policy string, ownerID, authorID int) bool {
+	switch policy {
+	case ScriptPolicyOff:
+		return false
+	case ScriptPolicyOwner:
+		return authorID == ownerID
+	}
+	return true
+}
+
 // ScriptPolicyLabel is how a policy reads to a member.
 func ScriptPolicyLabel(policy string) string {
 	switch policy {
@@ -122,6 +136,11 @@ type WorldItem struct {
 	// Verbs are the verbs the script declared when it was saved (names, sorted).
 	// A script with none, or an empty one, has an empty list.
 	Verbs []string
+	// ScriptActive is computed by the service, never stored: the script is enabled,
+	// its room's policy lets it run and scripting is not switched off server-wide.
+	// An item with ScriptEnabled but not ScriptActive is quiet, and its Verbs are
+	// not on offer.
+	ScriptActive bool
 	// Provenance, as for WorldRoom.
 	ScriptAuthorID       int
 	ScriptAuthor         string
@@ -140,7 +159,7 @@ type ScriptInfo struct {
 	Verbs          []string  // the verbs the script declares, as stored when it was saved
 	CanEdit        bool      // the caller may change, enable and disable it and read its log
 	// RoomPolicy is the script policy of the room the object is in. NotRunning is
-	// why the policy keeps this script from running, or "" if it does not.
+	// why an enabled script is not running (scripting switched off, or the policy), or "" if it is.
 	RoomPolicy string
 	NotRunning string
 }
@@ -216,9 +235,10 @@ type WorldStore interface {
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)
-	// CountEnabledWorldItemScripts counts items in roomID with a non-empty,
-	// enabled script, not counting excludeItemID.
-	CountEnabledWorldItemScripts(ctx context.Context, roomID, excludeItemID int) (int, error)
+	// CountRunnableWorldItemScripts counts items in roomID with a non-empty, enabled
+	// script that the room's policy lets run (ScriptMayRun, given the policy and
+	// the room's owner), not counting excludeItemID.
+	CountRunnableWorldItemScripts(ctx context.Context, roomID, excludeItemID int, policy string, ownerID int) (int, error)
 	// CountEnabledWorldItemScriptsByCreator is the same across all rooms for the
 	// items created by creatorID.
 	CountEnabledWorldItemScriptsByCreator(ctx context.Context, creatorID, excludeItemID int) (int, error)
@@ -505,11 +525,13 @@ func (s *WorldSession) ListItems(ctx context.Context, roomID int) ([]WorldItem, 
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
 		return nil, err
 	}
 	items, err := s.store.ListWorldItems(ctx, roomID)
 	for i := range items {
+		items[i].ScriptActive = s.scriptActive(room, items[i])
 		items[i].Script = "" // source is only available through ItemScript
 	}
 	return items, err
@@ -527,10 +549,12 @@ func (s *WorldSession) lookupItem(ctx context.Context, roomID int, slug string) 
 	if err != nil {
 		return User{}, WorldItem{}, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
 		return User{}, WorldItem{}, err
 	}
 	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	item.ScriptActive = s.scriptActive(room, item)
 	item.Script = ""
 	return user, item, err
 }
@@ -543,7 +567,7 @@ func (s *WorldSession) ExamineItem(ctx context.Context, roomID int, slug string)
 	if err != nil {
 		return item, err
 	}
-	if item.ScriptEnabled && s.hub.HasSession(roomID, s.sessionID) {
+	if item.ScriptActive && s.hub.HasSession(roomID, s.sessionID) {
 		s.runtime.Examine(roomID, item.ID, user.Username)
 	}
 	return item, nil

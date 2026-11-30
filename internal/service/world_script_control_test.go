@@ -224,18 +224,22 @@ func TestSessionMethodsRefuseWhileScriptingIsOff(t *testing.T) {
 	if k.store.controlReads != reads {
 		t.Fatal("refusing needed a control read")
 	}
-	// Switching a script off is still allowed, and look/verbs are unchanged.
+	// Switching a script off is still allowed. While scripting is off, nothing runs,
+	// so no verbs are on offer.
 	if err := bob.SetItemScript(ctx, ctlRoom, "clock", a, false); err != nil {
 		t.Fatalf("disabling while off = %v", err)
 	}
 	k.store.item(10).ScriptEnabled = true
 	k.store.item(10).Verbs = []string{"poke"} // as the author's last enabled save recorded
-	if verbs, err := bob.ItemVerbs(ctx, ctlRoom, "clock"); err != nil || len(verbs) != 1 {
-		t.Fatalf("ItemVerbs while off = %v, %v", verbs, err)
+	if verbs, err := bob.ItemVerbs(ctx, ctlRoom, "clock"); err != nil || len(verbs) != 0 {
+		t.Fatalf("ItemVerbs while off = %v, %v; want none", verbs, err)
 	}
 
 	k.store.setControl(true, 0)
 	k.advance(time.Second)
+	if verbs, err := bob.ItemVerbs(ctx, ctlRoom, "clock"); err != nil || len(verbs) != 1 {
+		t.Fatalf("ItemVerbs after turning it on = %v, %v", verbs, err)
+	}
 	if err := bob.UseItem(ctx, ctlRoom, "clock", "poke", nil); err != nil {
 		t.Fatalf("UseItem after turning it on = %v", err)
 	}
