@@ -55,7 +55,9 @@ func Run(cfg Config) error {
 		}
 	}()
 
-	world := service.NewWorldService(store, store)
+	world := service.NewWorldServiceWithConfig(store, store, service.WorldScriptConfig{
+		Logf: func(format string, args ...any) { logger.Sugar().Warnf(format, args...) },
+	})
 	defer world.Close()
 	accounts := service.NewAccountService(store)
 

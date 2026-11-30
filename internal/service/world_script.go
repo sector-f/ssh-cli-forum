@@ -65,6 +65,10 @@ type WorldScriptConfig struct {
 	// Tests inject a clock.Fake. It does not affect the script engine's own
 	// handler timeout and allocation watchdog, which police real CPU time.
 	Clock clock.Clock
+	// Logf receives the runtime's operational messages for the server log, such as
+	// the control poll starting to fail or recovering. It is called from the run
+	// loop and must not block. Nil discards them.
+	Logf func(format string, args ...any)
 }
 
 func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
@@ -118,6 +122,9 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	}
 	if c.Clock == nil {
 		c.Clock = clock.Real{}
+	}
+	if c.Logf == nil {
+		c.Logf = func(string, ...any) {}
 	}
 	return c
 }
@@ -264,6 +271,12 @@ type WorldScriptRuntime struct {
 	// off mirrors scriptsOff for goroutines that are not the run loop, so that
 	// session methods can refuse without touching the database or the loop.
 	off atomic.Bool
+	// controlFailingSince and controlErr describe a control poll that is failing
+	// now (zero and nil when it is not). The run loop writes them; ScriptingStatus
+	// reads them from members' goroutines, hence the mutex.
+	controlMu           sync.Mutex
+	controlFailingSince time.Time
+	controlErr          error
 
 	logMu sync.Mutex
 	logs  map[objectKey]*scriptLog
@@ -788,16 +801,53 @@ func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObjec
 // pollControl reads the server-wide control record and acts on any change. It is
 // one cheap query, made at the start of every tick (and by Refresh), on the run
 // loop; it is how changes made outside this process (forumctl, another server
-// process on the same database) take effect live. A failed read changes nothing.
+// process on the same database) take effect live.
+//
+// A failed read changes nothing: scripts keep running (failing open), but the
+// kill switch is not being heard, so that is made visible. It is logged once when
+// the polling starts failing and once when it recovers, not on every tick, and
+// ScriptingStatus reports it while it lasts.
 func (rt *WorldScriptRuntime) pollControl() {
-	if rt.store == nil {
-		return
-	}
 	enabled, epoch, err := rt.store.GetWorldScriptControl(rt.ctx)
 	if err != nil {
+		if rt.ctx.Err() == nil { // a poll cut short by shutting down is not a failure
+			rt.controlPollFailed(err)
+		}
 		return
 	}
+	rt.controlPollSucceeded()
 	rt.applyControl(enabled, epoch)
+}
+
+func (rt *WorldScriptRuntime) controlPollFailed(err error) {
+	rt.controlMu.Lock()
+	first := rt.controlFailingSince.IsZero()
+	if first {
+		rt.controlFailingSince = rt.now()
+	}
+	rt.controlErr = err
+	rt.controlMu.Unlock()
+	if first {
+		rt.cfg.Logf("script control poll failed; scripts keep running but the scripting switch and epoch are not being read: %v", err)
+	}
+}
+
+func (rt *WorldScriptRuntime) controlPollSucceeded() {
+	rt.controlMu.Lock()
+	since := rt.controlFailingSince
+	rt.controlFailingSince, rt.controlErr = time.Time{}, nil
+	rt.controlMu.Unlock()
+	if !since.IsZero() {
+		rt.cfg.Logf("script control poll recovered after %v", rt.now().Sub(since).Round(time.Second))
+	}
+}
+
+// controlHealth reports a failing control poll: since when, and the latest error.
+// The zero time means it is working.
+func (rt *WorldScriptRuntime) controlHealth() (since time.Time, err error) {
+	rt.controlMu.Lock()
+	defer rt.controlMu.Unlock()
+	return rt.controlFailingSince, rt.controlErr
 }
 
 // applyControl acts on a control record:

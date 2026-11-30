@@ -70,6 +70,7 @@ type fakeStore struct {
 	scriptingOff bool
 	epoch        int64
 	controlReads int
+	controlErr   error // when set, GetWorldScriptControl fails with it
 
 	bans       map[int]string // userID -> reason
 	banners    []string
@@ -287,7 +288,17 @@ func (s *fakeStore) GetWorldScriptControl(context.Context) (bool, int64, error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.controlReads++
+	if s.controlErr != nil {
+		return false, 0, s.controlErr
+	}
 	return !s.scriptingOff, s.epoch, nil
+}
+
+// setControlError makes every control read fail with err until it is called with nil.
+func (s *fakeStore) setControlError(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.controlErr = err
 }
 
 // setControl is an administrator (or forumctl) changing the control record.

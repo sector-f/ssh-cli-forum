@@ -440,7 +440,11 @@ func (s *WorldSession) ScriptingStatus(ctx context.Context) (ScriptingStatus, er
 	if err != nil {
 		return ScriptingStatus{}, err
 	}
-	return admin.Status(ctx)
+	status, err := admin.Status(ctx)
+	if since, pollErr := s.runtime.controlHealth(); !since.IsZero() {
+		status.ControlFailingSince, status.ControlError = since, pollErr.Error()
+	}
+	return status, err
 }
 
 // SetScriptingEnabled switches scripting on or off server-wide. Administrators only.

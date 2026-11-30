@@ -124,6 +124,11 @@ type ScriptingStatus struct {
 	// Epoch counts out-of-process changes to script state. A running server
 	// reloads its loaded rooms whenever it sees it change.
 	Epoch int64
+	// ControlFailingSince and ControlError are set only on a running server (not by
+	// forumctl, which reads the database itself) while its control poll is failing:
+	// scripts keep running, but a switch-off or epoch change would not be noticed.
+	ControlFailingSince time.Time
+	ControlError        string
 }
 
 // String is the one-line description both forumctl and the in-app admin commands print.
@@ -132,7 +137,12 @@ func (s ScriptingStatus) String() string {
 	if !s.Enabled {
 		state = "off"
 	}
-	return fmt.Sprintf("Scripting is %s (control epoch %d).", state, s.Epoch)
+	text := fmt.Sprintf("Scripting is %s (control epoch %d).", state, s.Epoch)
+	if !s.ControlFailingSince.IsZero() {
+		text += fmt.Sprintf(" WARNING: this server's control poll has been failing since %s (%s); scripts keep running, but a switch-off made elsewhere would not be noticed.",
+			s.ControlFailingSince.UTC().Format("2006-01-02 15:04:05 MST"), s.ControlError)
+	}
+	return text
 }
 
 // ScriptAdmin provides the administrator's scripting controls. Changes are made

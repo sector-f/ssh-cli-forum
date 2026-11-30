@@ -318,6 +318,13 @@ runtime reads both in one query (`GetWorldScriptControl`) at the start of every
   out-of-process change (a script disabled, a ban, a policy change) takes effect
   live. Whoever makes such a change bumps the epoch.
 
+A poll that fails to read the record changes nothing (scripts keep running: it
+fails open), but it is not silent: `WorldScriptConfig.Logf` (wired to the server
+log in `internal/app`) gets one line when polling starts failing and one when it
+recovers, not one per tick, and `ScriptingStatus` (`script-admin status` in the
+app) carries `ControlFailingSince`/`ControlError` while it lasts. `forumctl`
+reads the database itself and prints only the record.
+
 ### Per-room policy
 
 `world_rooms.script_policy` (migration `00011`, a CHECK for the three values) is
