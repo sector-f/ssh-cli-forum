@@ -434,6 +434,112 @@ func (s *Store) BumpWorldScriptEpoch(ctx context.Context) (int64, error) {
 	return strconv.ParseInt(value, 10, 64)
 }
 
+// scriptedObjectSelect is the shared projection of ListWorldScriptedObjects and
+// ListEnabledWorldScriptsByAuthor: rooms first, then items, each with a path.
+const scriptedObjectSelect = `
+SELECT 'room' AS kind, r.id AS id, r.slug AS path, r.name AS name, r.name AS room_name, u.username AS owner, r.owner_id AS owner_id,
+       COALESCE(sa.username, '') AS author, r.script_author_id AS author_id, r.script_enabled AS enabled,
+       length(CAST(r.script AS BLOB)) AS bytes, r.script_updated_at AS updated, r.script_disabled_reason AS reason
+  FROM world_rooms r JOIN users u ON u.id = r.owner_id LEFT JOIN users sa ON sa.id = r.script_author_id
+ WHERE r.script <> ''
+UNION ALL
+SELECT 'item', i.id, r.slug || '/' || i.slug, i.name, r.name, u.username, i.created_by,
+       COALESCE(sa.username, ''), i.script_author_id, i.script_enabled,
+       length(CAST(i.script AS BLOB)), i.script_updated_at, i.script_disabled_reason
+  FROM world_items i JOIN world_rooms r ON r.id = i.room_id JOIN users u ON u.id = i.created_by LEFT JOIN users sa ON sa.id = i.script_author_id
+ WHERE i.script <> ''`
+
+func (s *Store) queryScriptedObjects(ctx context.Context, where string, args ...any) ([]service.ScriptedObject, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT * FROM ("+scriptedObjectSelect+") "+where+" ORDER BY path", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var objects []service.ScriptedObject
+	for rows.Next() {
+		var o service.ScriptedObject
+		var enabled int
+		var updated string
+		if err := rows.Scan(&o.Kind, &o.ID, &o.Path, &o.Name, &o.RoomName, &o.Owner, &o.OwnerID, &o.Author, &o.AuthorID,
+			&enabled, &o.SourceBytes, &updated, &o.DisabledReason); err != nil {
+			return nil, err
+		}
+		o.Enabled = enabled != 0
+		o.UpdatedAt = parseTime(updated)
+		objects = append(objects, o)
+	}
+	return objects, rows.Err()
+}
+
+// ListWorldScriptedObjects lists every room and item that has a script.
+func (s *Store) ListWorldScriptedObjects(ctx context.Context) ([]service.ScriptedObject, error) {
+	return s.queryScriptedObjects(ctx, "")
+}
+
+// ListEnabledWorldScriptsByAuthor lists the enabled scripts userID last edited.
+func (s *Store) ListEnabledWorldScriptsByAuthor(ctx context.Context, userID int) ([]service.ScriptedObject, error) {
+	return s.queryScriptedObjects(ctx, "WHERE author_id = ? AND enabled = 1", userID)
+}
+
+// ForceDisableWorldItemScript switches an item's script off whatever it contains,
+// and reports whether it had been on.
+func (s *Store) ForceDisableWorldItemScript(ctx context.Context, itemID int, reason string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script_enabled = 1", reason, itemID)
+	return changed(res, err)
+}
+
+// ForceDisableWorldRoomScript is ForceDisableWorldItemScript for a room's script.
+func (s *Store) ForceDisableWorldRoomScript(ctx context.Context, roomID int, reason string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script_enabled = 1", reason, roomID)
+	return changed(res, err)
+}
+
+// AddWorldScriptBan suspends userID's scripting; banning again updates the
+// reason and the administrator.
+func (s *Store) AddWorldScriptBan(ctx context.Context, userID, bannedBy int, reason string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO world_script_bans (user_id, banned_by, reason, created_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET banned_by = excluded.banned_by, reason = excluded.reason`, userID, bannedBy, reason, nowText())
+	return err
+}
+
+// RemoveWorldScriptBan lifts a suspension and reports whether there was one.
+func (s *Store) RemoveWorldScriptBan(ctx context.Context, userID int) (bool, error) {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM world_script_bans WHERE user_id = ?", userID)
+	return changed(res, err)
+}
+
+// GetWorldScriptBan reports whether userID's scripting is suspended, and why.
+func (s *Store) GetWorldScriptBan(ctx context.Context, userID int) (string, bool, error) {
+	var reason string
+	err := s.db.QueryRowContext(ctx, "SELECT reason FROM world_script_bans WHERE user_id = ?", userID).Scan(&reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return reason, err == nil, err
+}
+
+// ListWorldScriptBans lists the suspended members, oldest suspension first.
+func (s *Store) ListWorldScriptBans(ctx context.Context) ([]service.ScriptBan, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT b.user_id, u.username, a.username, b.reason, b.created_at
+		FROM world_script_bans b JOIN users u ON u.id = b.user_id JOIN users a ON a.id = b.banned_by
+		ORDER BY b.created_at, b.user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var bans []service.ScriptBan
+	for rows.Next() {
+		var b service.ScriptBan
+		var created string
+		if err := rows.Scan(&b.UserID, &b.Username, &b.BannedBy, &b.Reason, &created); err != nil {
+			return nil, err
+		}
+		b.CreatedAt = parseTime(created)
+		bans = append(bans, b)
+	}
+	return bans, rows.Err()
+}
+
 // AddWorldScriptNotice stores an unread notice for userID and keeps only the
 // member's newest service.MaxScriptNoticesPerUser.
 func (s *Store) AddWorldScriptNotice(ctx context.Context, userID int, text string) (int, error) {

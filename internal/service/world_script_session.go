@@ -77,6 +77,19 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 	if len(source) > WorldScriptMaxLength {
 		return ErrScriptTooLong
 	}
+	if enabled {
+		// A suspended member cannot turn scripts on (they can still turn them off).
+		reason, banned, err := s.store.GetWorldScriptBan(ctx, target.user.ID)
+		if err != nil {
+			return err
+		}
+		if banned {
+			if reason != "" {
+				return fmt.Errorf("%w: %s", ErrScriptingSuspended, reason)
+			}
+			return ErrScriptingSuspended
+		}
+	}
 	var verbs []string
 	if enabled && strings.TrimSpace(source) != "" {
 		if !isRoom {
@@ -335,4 +348,108 @@ func (s *WorldSession) IgnoredItems(ctx context.Context, roomID int) ([]WorldIte
 		items[i].Script = "" // source is only available through ItemScript
 	}
 	return items, err
+}
+
+// --- administration -----------------------------------------------------------
+
+// requireScriptAdmin re-checks the admin capability: the TUI hides these
+// commands from everyone else, but the service does not rely on that.
+func (s *WorldSession) requireScriptAdmin(ctx context.Context) (User, *ScriptAdmin, error) {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return User{}, nil, err
+	}
+	if !user.HasCapability(CapabilityAdmin) {
+		return User{}, nil, ErrPermissionDenied
+	}
+	return user, NewScriptAdmin(s.store), nil
+}
+
+// afterAdminChange makes an administrator's action take effect at once in this
+// process (the runtime would see the bumped epoch at its next tick anyway) and
+// shows the notices it stored to any member who is connected.
+func (s *WorldSession) afterAdminChange(ctx context.Context, notices []IssuedNotice) {
+	for _, n := range notices {
+		if s.hub.NotifyUser(n.UserID, n.Text) {
+			_ = s.store.MarkWorldScriptNoticeRead(ctx, n.ID)
+		}
+	}
+	s.runtime.Refresh()
+}
+
+// ScriptingStatus is the server-wide scripting state. Administrators only.
+func (s *WorldSession) ScriptingStatus(ctx context.Context) (ScriptingStatus, error) {
+	_, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return ScriptingStatus{}, err
+	}
+	return admin.Status(ctx)
+}
+
+// SetScriptingEnabled switches scripting on or off server-wide. Administrators only.
+func (s *WorldSession) SetScriptingEnabled(ctx context.Context, enabled bool) error {
+	_, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := admin.SetEnabled(ctx, enabled); err != nil {
+		return err
+	}
+	s.afterAdminChange(ctx, nil)
+	return nil
+}
+
+// ListScriptedObjects lists every scripted room and item. Administrators only.
+func (s *WorldSession) ListScriptedObjects(ctx context.Context) ([]ScriptedObject, error) {
+	_, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return admin.List(ctx)
+}
+
+// DisableScript switches off the script on target (a room, or room/item). It
+// reports whether it had been on. Administrators only.
+func (s *WorldSession) DisableScript(ctx context.Context, target, reason string) (bool, error) {
+	_, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return false, err
+	}
+	changed, notices, err := admin.Disable(ctx, target, reason)
+	if err != nil {
+		return false, err
+	}
+	s.afterAdminChange(ctx, notices)
+	return changed, nil
+}
+
+// BanScripter suspends a member's scripting and switches off the scripts they
+// last edited, returning their paths. Administrators only.
+func (s *WorldSession) BanScripter(ctx context.Context, username, reason string) ([]string, error) {
+	user, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	disabled, notices, err := admin.Ban(ctx, user.ID, username, reason)
+	s.afterAdminChange(ctx, notices) // whatever was done before an error still applies
+	return disabled, err
+}
+
+// UnbanScripter lifts a suspension and reports whether there was one.
+// Administrators only.
+func (s *WorldSession) UnbanScripter(ctx context.Context, username string) (bool, error) {
+	_, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return false, err
+	}
+	return admin.Unban(ctx, username)
+}
+
+// ScriptBans lists the suspended members. Administrators only.
+func (s *WorldSession) ScriptBans(ctx context.Context) ([]ScriptBan, error) {
+	_, admin, err := s.requireScriptAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return admin.Bans(ctx)
 }

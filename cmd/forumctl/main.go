@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -311,24 +312,17 @@ func worldCommand() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					fmt.Fprintln(cmd.OutOrStdout(), scriptingStatusText(status))
+					fmt.Fprintln(cmd.OutOrStdout(), status.String())
 					return nil
 				})
 			},
 		},
 		scriptingSwitchCommand("on", true),
 		scriptingSwitchCommand("off", false),
+		scriptsListCommand(), scriptsDisableCommand(), scriptsBanCommand(), scriptsUnbanCommand(), scriptsBansCommand(),
 	)
 	cmd.AddCommand(scripts)
 	return cmd
-}
-
-func scriptingStatusText(status service.ScriptingStatus) string {
-	state := "on"
-	if !status.Enabled {
-		state = "off"
-	}
-	return fmt.Sprintf("Scripting is %s (control epoch %d).", state, status.Epoch)
 }
 
 func scriptingSwitchCommand(name string, enabled bool) *cobra.Command {
@@ -345,7 +339,156 @@ func scriptingSwitchCommand(name string, enabled bool) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), scriptingStatusText(status))
+				fmt.Fprintln(cmd.OutOrStdout(), status.String())
+				return nil
+			})
+		},
+	}
+}
+
+func scriptsListCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "list", Short: "List every scripted room and item",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withDB(func(s *sqlite.Store) error {
+				objects, err := service.NewScriptAdmin(s).List(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if len(objects) == 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "No room or item has a script.")
+					return nil
+				}
+				for _, line := range service.FormatScriptList(objects) {
+					fmt.Fprintln(cmd.OutOrStdout(), line)
+				}
+				return nil
+			})
+		},
+	}
+}
+
+func scriptsDisableCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "disable <target> [reason...]", Short: "Switch off one script and tell its author",
+		Long: "The target is a room (room-slug) or an item (room-slug/item-slug). The reason is stored with the script and shown to its author.",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withDB(func(s *sqlite.Store) error {
+				changed, _, err := service.NewScriptAdmin(s).Disable(cmd.Context(), args[0], strings.Join(args[1:], " "))
+				if err != nil {
+					return err
+				}
+				if !changed {
+					fmt.Fprintln(cmd.OutOrStdout(), "That script was already switched off.")
+					return nil
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Switched off the script on %s. Its author will see a notice.\n", args[0])
+				return nil
+			})
+		},
+	}
+}
+
+func scriptsBanCommand() *cobra.Command {
+	var by string
+	cmd := &cobra.Command{
+		Use: "ban <username> [reason...]", Short: "Suspend a member's scripting and switch off their scripts",
+		Long: "The member can no longer enable scripts, and every script they last edited is switched off. " +
+			"The ban is recorded as made by --by (default: the oldest active administrator account).",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withDB(func(s *sqlite.Store) error {
+				admin, err := banningAdministrator(cmd.Context(), s, by)
+				if err != nil {
+					return err
+				}
+				disabled, _, err := service.NewScriptAdmin(s).Ban(cmd.Context(), admin, args[0], strings.Join(args[1:], " "))
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s can no longer enable scripts. %d script(s) switched off.\n", args[0], len(disabled))
+				for _, path := range disabled {
+					fmt.Fprintln(cmd.OutOrStdout(), "  "+path)
+				}
+				return nil
+			})
+		},
+	}
+	cmd.Flags().StringVar(&by, "by", "", "Administrator to record the ban as made by")
+	return cmd
+}
+
+// banningAdministrator finds the account a ban is recorded against: the named
+// administrator, or the oldest active one.
+func banningAdministrator(ctx context.Context, s *sqlite.Store, name string) (int, error) {
+	if name != "" {
+		user, err := s.GetUserByUsername(ctx, name)
+		if err != nil {
+			return 0, err
+		}
+		if !user.HasCapability(service.CapabilityAdmin) {
+			return 0, fmt.Errorf("%s is not an administrator", name)
+		}
+		return user.ID, nil
+	}
+	users, err := s.ListUsers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var best *service.User
+	for i := range users {
+		u := &users[i]
+		if u.HasCapability(service.CapabilityAdmin) && u.Status == service.StatusActive &&
+			(best == nil || u.CreatedAt.Before(best.CreatedAt) || (u.CreatedAt.Equal(best.CreatedAt) && u.ID < best.ID)) {
+			best = u
+		}
+	}
+	if best == nil {
+		return 0, service.ErrScriptNoAdmin
+	}
+	return best.ID, nil
+}
+
+func scriptsUnbanCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "unban <username>", Short: "Lift a scripting suspension (their scripts stay off until they enable them)",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withDB(func(s *sqlite.Store) error {
+				was, err := service.NewScriptAdmin(s).Unban(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				if !was {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s's scripting was not suspended.\n", args[0])
+					return nil
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "%s may script again. Scripts that were switched off stay off until they enable them.\n", args[0])
+				return nil
+			})
+		},
+	}
+}
+
+func scriptsBansCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "bans", Short: "List the members whose scripting is suspended",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withDB(func(s *sqlite.Store) error {
+				bans, err := service.NewScriptAdmin(s).Bans(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if len(bans) == 0 {
+					fmt.Fprintln(cmd.OutOrStdout(), "Nobody's scripting is suspended.")
+					return nil
+				}
+				for _, line := range service.FormatScriptBans(bans) {
+					fmt.Fprintln(cmd.OutOrStdout(), line)
+				}
 				return nil
 			})
 		},

@@ -45,6 +45,12 @@ type scriptWorld struct {
 	reads  []string // the script reads that were made, in order, as "ItemScript slug" etc.
 	logErr error
 
+	adminCalls []string
+	adminErr   error
+	alreadyOff bool
+	scripted   []service.ScriptedObject
+	bans       []service.ScriptBan
+
 	scriptInfo *service.ScriptInfo // overrides source/enabled when set
 	readOnly   bool                // the caller may read but not edit
 	scriptErr  error
@@ -120,6 +126,39 @@ func (w *scriptWorld) TakeScriptNotices(context.Context) ([]service.ScriptNotice
 	n := w.notices
 	w.notices = nil // taking marks them read
 	return n, w.noticeErr
+}
+
+// The script administration calls, recorded as "Method arg arg".
+func (w *scriptWorld) admin(call string, args ...string) {
+	w.adminCalls = append(w.adminCalls, strings.TrimSpace(call+" "+strings.Join(args, "|")))
+}
+func (w *scriptWorld) ScriptingStatus(context.Context) (service.ScriptingStatus, error) {
+	w.admin("ScriptingStatus")
+	return service.ScriptingStatus{Enabled: true, Epoch: 3}, w.adminErr
+}
+func (w *scriptWorld) SetScriptingEnabled(_ context.Context, enabled bool) error {
+	w.admin("SetScriptingEnabled", fmt.Sprint(enabled))
+	return w.adminErr
+}
+func (w *scriptWorld) ListScriptedObjects(context.Context) ([]service.ScriptedObject, error) {
+	w.admin("ListScriptedObjects")
+	return w.scripted, w.adminErr
+}
+func (w *scriptWorld) DisableScript(_ context.Context, target, reason string) (bool, error) {
+	w.admin("DisableScript", target, reason)
+	return !w.alreadyOff, w.adminErr
+}
+func (w *scriptWorld) BanScripter(_ context.Context, username, reason string) ([]string, error) {
+	w.admin("BanScripter", username, reason)
+	return []string{"workshop/clock", "workshop/lamp"}, w.adminErr
+}
+func (w *scriptWorld) UnbanScripter(_ context.Context, username string) (bool, error) {
+	w.admin("UnbanScripter", username)
+	return !w.alreadyOff, w.adminErr
+}
+func (w *scriptWorld) ScriptBans(context.Context) ([]service.ScriptBan, error) {
+	w.admin("ScriptBans")
+	return w.bans, w.adminErr
 }
 
 func newScriptModel(world *scriptWorld) *sessionModel {
@@ -898,5 +937,111 @@ func TestScriptCompletion(t *testing.T) {
 	m.completeInput()
 	if got := m.input.Value(); got != "script write " {
 		t.Errorf("tab completed %q, want %q", got, "script write ")
+	}
+}
+
+func adminModel(w *scriptWorld) *sessionModel {
+	m := newScriptModel(w)
+	m.user = service.User{ID: 9, Username: "dave", Role: service.RoleAdmin, Status: service.StatusActive}
+	return m
+}
+
+// The script-admin commands are for administrators: a member is refused at the
+// command, before anything reaches the service, and does not see them in help.
+func TestScriptAdminCommandsAreAdministratorOnly(t *testing.T) {
+	for _, line := range []string{"script-admin list", "script-admin status", "script-admin on", "script-admin off",
+		"script-admin disable workshop/lamp too loud", "script-admin ban bob spam", "script-admin unban bob", "script-admin bans", "script-admin frobnicate"} {
+		w := &scriptWorld{}
+		m := newScriptModel(w) // a member
+		m.execute(line)
+		if got, want := m.outputText(), "Error: "+service.ErrPermissionDenied.Error(); got != want {
+			t.Errorf("%q as a member printed %q, want %q", line, got, want)
+		}
+		if len(w.adminCalls) != 0 {
+			t.Errorf("%q as a member reached the service: %v", line, w.adminCalls)
+		}
+	}
+	member := newScriptModel(&scriptWorld{})
+	member.help(nil)
+	if strings.Contains(member.outputText(), "script-admin") {
+		t.Errorf("a member's help lists script-admin:\n%s", member.outputText())
+	}
+	if contains(commandNamesForContext(member), "script-admin") {
+		t.Error("script-admin is offered to a member for completion")
+	}
+	admin := adminModel(&scriptWorld{})
+	admin.help(nil)
+	for _, want := range []string{"Administration:", "script-admin list", "script-admin status", "script-admin on", "script-admin off",
+		"script-admin disable <target> [reason...]", "script-admin ban <user> [reason...]", "script-admin unban <user>", "script-admin bans"} {
+		if !strings.Contains(admin.outputText(), want) {
+			t.Errorf("an administrator's help lacks %q:\n%s", want, admin.outputText())
+		}
+	}
+	if !contains(commandNamesForContext(admin), "script-admin") {
+		t.Error("script-admin is not offered to an administrator")
+	}
+}
+
+func TestScriptAdminSubcommandsReachTheService(t *testing.T) {
+	cases := []struct {
+		line string
+		call string
+		out  string
+	}{
+		{"script-admin status", "ScriptingStatus", "Scripting is on (control epoch 3)."},
+		{"script-admin on", "SetScriptingEnabled true", "Scripting is switched on."},
+		{"script-admin off", "SetScriptingEnabled false", "Scripting is switched off."},
+		{"script-admin list", "ListScriptedObjects", "workshop/lamp"},
+		{"script-admin disable workshop/lamp too loud", "DisableScript workshop/lamp|too loud", "Switched off the script on workshop/lamp."},
+		{"script-admin disable workshop", "DisableScript workshop|", "Switched off the script on workshop."},
+		{"script-admin ban bob spamming the lounge", "BanScripter bob|spamming the lounge", "bob can no longer enable scripts. 2 script(s) switched off."},
+		{"script-admin unban bob", "UnbanScripter bob", "bob may script again."},
+		{"script-admin bans", "ScriptBans", "bob"},
+	}
+	for _, tc := range cases {
+		w := &scriptWorld{
+			scripted: []service.ScriptedObject{{Path: "workshop/lamp", Owner: "bob", Author: "bob", Enabled: true, SourceBytes: 12}},
+			bans:     []service.ScriptBan{{Username: "bob", BannedBy: "dave", Reason: "spam"}},
+		}
+		m := adminModel(w)
+		m.execute(tc.line)
+		if len(w.adminCalls) != 1 || w.adminCalls[0] != tc.call {
+			t.Errorf("%q made calls %q, want [%q]", tc.line, w.adminCalls, tc.call)
+		}
+		if !strings.Contains(m.outputText(), tc.out) {
+			t.Errorf("%q printed %q, want it to contain %q", tc.line, m.outputText(), tc.out)
+		}
+	}
+
+	// Messages for the unusual answers, and service errors are shown.
+	m := adminModel(&scriptWorld{alreadyOff: true})
+	m.execute("script-admin disable workshop/lamp")
+	if !strings.Contains(m.outputText(), "already switched off") {
+		t.Errorf("disable of a disabled script printed %q", m.outputText())
+	}
+	m = adminModel(&scriptWorld{alreadyOff: true})
+	m.execute("script-admin unban bob")
+	if !strings.Contains(m.outputText(), "was not suspended") {
+		t.Errorf("unban of an unbanned member printed %q", m.outputText())
+	}
+	m = adminModel(&scriptWorld{})
+	m.execute("script-admin list")
+	if !strings.Contains(m.outputText(), "No room or item has a script.") {
+		t.Errorf("empty list printed %q", m.outputText())
+	}
+	m = adminModel(&scriptWorld{})
+	m.execute("script-admin bans")
+	if !strings.Contains(m.outputText(), "Nobody's scripting is suspended.") {
+		t.Errorf("empty bans printed %q", m.outputText())
+	}
+	m = adminModel(&scriptWorld{adminErr: service.ErrScriptTargetInvalid})
+	m.execute("script-admin disable a/b/c")
+	if got, want := m.outputText(), "Error: "+service.ErrScriptTargetInvalid.Error(); got != want {
+		t.Errorf("service error printed %q, want %q", got, want)
+	}
+	m = adminModel(&scriptWorld{})
+	m.execute("script-admin disable")
+	if !strings.Contains(m.outputText(), "Usage: script-admin disable <target> [reason...]") {
+		t.Errorf("missing target printed %q", m.outputText())
 	}
 }

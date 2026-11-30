@@ -236,6 +236,12 @@ Administrator accounts have additional commands in the SSH interface:
 | `users` | List member accounts. |
 | `user suspend <username>` | Suspend an account. |
 | `user activate <username>` | Reactivate an account. |
+| `script-admin list` | List every scripted room and item: path (`room` or `room/item`), owner, last editor, on/off, size, last edit, and why it is off. |
+| `script-admin status` / `on` / `off` | Show, or set, the server-wide scripting switch. While off no script runs (rooms still display normally); nothing is deleted. |
+| `script-admin disable <target> [reason...]` | Switch off one script (`room` or `room/item`). The reason is stored with it and the author gets a notice. |
+| `script-admin ban <user> [reason...]` | Suspend a member's scripting: they can no longer enable scripts and every script they last edited is switched off. Everyone else can script immediately; this is a deny list. |
+| `script-admin unban <user>` | Lift a suspension. Their scripts stay off until they enable them again. |
+| `script-admin bans` | List suspended members. |
 
 ## Manage the database with forumctl
 
@@ -270,7 +276,16 @@ go run ./cmd/forumctl --db ./forum.db user activate alice
 go run ./cmd/forumctl --db ./forum.db world scripts status
 go run ./cmd/forumctl --db ./forum.db world scripts off
 go run ./cmd/forumctl --db ./forum.db world scripts on
+
+# Moderate scripts (targets are `room` or `room/item`; a running server notices within a second)
+go run ./cmd/forumctl --db ./forum.db world scripts list
+go run ./cmd/forumctl --db ./forum.db world scripts disable workshop/parrot too noisy
+go run ./cmd/forumctl --db ./forum.db world scripts ban alice spamming the lounge
+go run ./cmd/forumctl --db ./forum.db world scripts bans
+go run ./cmd/forumctl --db ./forum.db world scripts unban alice
 ```
+
+`world scripts ban` records the administrator it is made by with `--by <username>`, by default the oldest active administrator account. Notices that forumctl creates are shown to the member the next time they log in or run `notices`.
 
 The server and database-management commands apply pending migrations automatically, except for `db status`, which only reports the current migration state. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
 

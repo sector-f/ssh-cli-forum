@@ -168,14 +168,13 @@ type WorldStore interface {
 	// changed reports whether a row was actually switched off.
 	DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) (changed bool, err error)
 	DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) (changed bool, err error)
-	// GetWorldScriptControl reads the server-wide scripting switch and the control
-	// epoch in one query (defaults: enabled, epoch 0).
-	GetWorldScriptControl(ctx context.Context) (enabled bool, epoch int64, err error)
-	// AddWorldScriptNotice stores an unread notice for userID and returns its id,
-	// dropping the member's oldest notices beyond MaxScriptNoticesPerUser.
-	// MarkWorldScriptNoticeRead marks one read. TakeWorldScriptNotices returns the
-	// member's unread notices, oldest first, and marks them read.
-	AddWorldScriptNotice(ctx context.Context, userID int, text string) (int, error)
+	// The script administration methods, including GetWorldScriptControl (the
+	// server-wide switch and epoch, read in one query; defaults: enabled, 0) and
+	// AddWorldScriptNotice (stores an unread notice for a member and returns its
+	// id, dropping their oldest beyond MaxScriptNoticesPerUser).
+	ScriptAdminStore
+	// MarkWorldScriptNoticeRead marks one notice read. TakeWorldScriptNotices
+	// returns a member's unread notices, oldest first, and marks them read.
 	MarkWorldScriptNoticeRead(ctx context.Context, id int) error
 	TakeWorldScriptNotices(ctx context.Context, userID int) ([]ScriptNotice, error)
 	// SetWorldItemVerbsIfSource records the verbs of a script whose verbs were not
@@ -222,6 +221,20 @@ type WorldAccess interface {
 	// TakeScriptNotices returns the caller's unread script notices (oldest first)
 	// and marks them read.
 	TakeScriptNotices(ctx context.Context) ([]ScriptNotice, error)
+
+	// Script administration. Every one of these checks the administrator
+	// capability itself; the terminal also hides the commands from everyone else.
+	ScriptingStatus(ctx context.Context) (ScriptingStatus, error)
+	SetScriptingEnabled(ctx context.Context, enabled bool) error
+	ListScriptedObjects(ctx context.Context) ([]ScriptedObject, error)
+	// DisableScript switches off the script on target ("room" or "room/item") and
+	// reports whether it had been on. BanScripter suspends a member's scripting and
+	// returns the paths of the scripts it switched off. UnbanScripter reports
+	// whether there was a suspension.
+	DisableScript(ctx context.Context, target, reason string) (changed bool, err error)
+	BanScripter(ctx context.Context, username, reason string) (disabled []string, err error)
+	UnbanScripter(ctx context.Context, username string) (wasBanned bool, err error)
+	ScriptBans(ctx context.Context) ([]ScriptBan, error)
 
 	ListRooms(ctx context.Context) ([]WorldRoom, error)
 	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)

@@ -147,6 +147,38 @@ func commandRegistry() []command {
 			},
 		},
 		{
+			Name: "script-admin", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
+			Description: "Moderate world scripting.",
+			Subcommands: []command{
+				{Name: "list", Description: "List every scripted room and item.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listScriptedObjects() })},
+				{Name: "status", Description: "Show whether scripting is switched on.", Handler: commandCallNoArgs(func(m *sessionModel) { m.scriptingStatus() })},
+				{Name: "on", Description: "Switch scripting on for the whole server.", Handler: commandCallNoArgs(func(m *sessionModel) { m.setScriptingEnabled(true) })},
+				{Name: "off", Description: "Switch scripting off for the whole server.", Handler: commandCallNoArgs(func(m *sessionModel) { m.setScriptingEnabled(false) })},
+				{
+					Name: "disable", Description: "Switch off one script and tell its author.",
+					Arguments: []commandArgument{
+						argument("target", "A room (room-slug) or an item (room-slug/item-slug)."),
+						optionalVariadicArgument("reason", "Why; shown to the author."),
+					},
+					Handler: commandCall(func(m *sessionModel, args []string) { m.disableScriptAsAdmin(args) }),
+				},
+				{
+					Name: "ban", Description: "Suspend a member's scripting and switch off their scripts.",
+					Arguments: []commandArgument{
+						argument("user", "Member to suspend.").completedBy(completeDirectory("/users")),
+						optionalVariadicArgument("reason", "Why; shown to the member."),
+					},
+					Handler: commandCall(func(m *sessionModel, args []string) { m.banScripter(args) }),
+				},
+				{
+					Name: "unban", Description: "Lift a suspension (their scripts stay off until they enable them).",
+					Arguments: []commandArgument{argument("user", "Member to allow again.").completedBy(completeDirectory("/users"))},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.unbanScripter(args) }),
+				},
+				{Name: "bans", Description: "List the members whose scripting is suspended.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listScriptBans() })},
+			},
+		},
+		{
 			Name: "users", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "List registered members.",
 			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),

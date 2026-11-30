@@ -70,6 +70,7 @@ type fakeStore struct {
 	epoch        int64
 	controlReads int
 
+	bans       map[int]string // userID -> reason
 	notices    []fakeNotice
 	nextNotice int
 	// backfills records every SetWorldItemVerbsIfSource call, as "item 3".
@@ -234,6 +235,24 @@ func (s *fakeStore) setControl(enabled bool, epoch int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.scriptingOff, s.epoch = !enabled, epoch
+}
+
+// GetWorldScriptBan serves the suspensions a test sets with ban.
+func (s *fakeStore) GetWorldScriptBan(_ context.Context, userID int) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reason, banned := s.bans[userID]
+	return reason, banned, nil
+}
+
+// ban suspends userID's scripting.
+func (s *fakeStore) ban(userID int, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bans == nil {
+		s.bans = map[int]string{}
+	}
+	s.bans[userID] = reason
 }
 
 type fakeNotice struct {
