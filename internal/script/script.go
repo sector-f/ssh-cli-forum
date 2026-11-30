@@ -113,6 +113,31 @@ type Script struct {
 	closed bool
 }
 
+// Limits are the engine's own limits as they apply when Options leaves them at
+// their defaults. Help text and documentation read them from here so they cannot
+// drift from the code.
+type Limits struct {
+	Timeout              time.Duration // wall-clock budget of one handler
+	MaxEmits             int           // say/emote/tell calls per handler
+	MaxAllocBytes        uint64        // bytes one handler may allocate
+	MaxStateBytes        int           // bytes of data a script may keep in its variables
+	MaxValueBytes        int           // JSON size of one self:set value
+	MaxKeyLength         int           // bytes in a self:get/self:set key
+	MaxStringBytes       int           // longest string rep, replace, concat and format arguments produce or take
+	MaxFormatConversions int           // conversions in one string.format
+	MaxFormatWidth       int           // width or precision of a string.format conversion
+}
+
+// DefaultLimits returns the limits a script gets with zero Options.
+func DefaultLimits() Limits {
+	return Limits{
+		Timeout: defaultTimeout, MaxEmits: defaultMaxEmits,
+		MaxAllocBytes: defaultMaxAllocBytes, MaxStateBytes: defaultMaxStateBytes,
+		MaxValueBytes: MaxValueBytes, MaxKeyLength: MaxKeyLength, MaxStringBytes: maxStringRep,
+		MaxFormatConversions: maxFormatConversions, MaxFormatWidth: maxFormatWidth,
+	}
+}
+
 // New compiles src in a fresh sandbox. A syntax error or a top-level runtime
 // error (the chunk's own body) is returned here, so the authoring flow can show
 // it. The chunk typically only defines functions and the `verbs`/`tick` globals.

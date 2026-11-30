@@ -379,12 +379,20 @@ func (m *sessionModel) help(args []string) {
 		globalCommands := withoutShadowedCommands(commandRegistry(), contextCommands)
 		m.writeCommandGroups(contextCommands)
 		m.writeCommandGroups(globalCommands)
-		m.addOutput("Use 'help <command>' for command details.")
+		m.addOutput("Topics: " + strings.Join(helpTopicNames(), ", "))
+		m.addOutput("Use 'help <command>' for command details, or 'help <topic>' for a topic.")
 		return
 	}
 
 	cmd, ok := m.lookupAvailableCommand(args[0])
 	if !ok {
+		// A command named like a topic wins (it was looked up first).
+		if topic, found := lookupHelpTopic(args[0]); found && len(args) == 1 {
+			for _, line := range topic.Lines() {
+				m.addOutput(line)
+			}
+			return
+		}
 		m.addOutput("No help available for '" + args[0] + "'.")
 		return
 	}
