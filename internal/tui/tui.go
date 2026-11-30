@@ -51,6 +51,8 @@ type sessionModel struct {
 	draftThreadID    int
 	draftDMRecipient string
 
+	draftConversationID int
+
 	worldRoomID     int
 	worldEvents     <-chan service.WorldMessage
 	worldCancel     func()
@@ -722,7 +724,7 @@ func (m *sessionModel) finishComposition() {
 
 func (m *sessionModel) resetComposition() {
 	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
-	m.draftThreadID, m.draftDMRecipient = 0, ""
+	m.draftThreadID, m.draftDMRecipient, m.draftConversationID = 0, "", 0
 	m.input.Prompt = m.currentPrompt()
 }
 

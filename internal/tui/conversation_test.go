@@ -283,3 +283,74 @@ func TestMsgCompletesUsernames(t *testing.T) {
 		t.Fatalf("msg completion = %v, want %v", got, want)
 	}
 }
+
+func TestReplyByIDFromMessagesDirectoryDoesNotMoveTheUser(t *testing.T) {
+	m, access := newDMSession()
+	m.execute("cd /self/messages")
+	m.execute("reply 3")
+	if m.compose != composeDMReplyBody {
+		t.Fatalf("compose state = %v, want reply body", m.compose)
+	}
+	typeLines(m, "Sounds good.", ".")
+
+	if len(access.sent) != 1 || access.sent[0] != (sentMessage{3, "Sounds good."}) {
+		t.Fatalf("sent = %+v", access.sent)
+	}
+	if m.currentLocation().Path() != "/self/messages" || m.compose != composeNone || m.draftConversationID != 0 {
+		t.Errorf("location=%s compose=%v draft=%d", m.currentLocation().Path(), m.compose, m.draftConversationID)
+	}
+	if !strings.Contains(strings.Join(m.output, "\n"), "Reply sent to conversation 3.") {
+		t.Errorf("missing confirmation:\n%s", strings.Join(m.output, "\n"))
+	}
+}
+
+func TestReplyByIDRejectsUnknownAndNonConversations(t *testing.T) {
+	m, access := newDMSession()
+	m.execute("cd /self/messages")
+	m.execute("reply 99")
+	m.execute("reply ..")
+	if m.compose != composeNone || len(access.sent) != 0 {
+		t.Fatalf("compose=%v sent=%v", m.compose, access.sent)
+	}
+	output := strings.Join(m.output, "\n")
+	if !strings.Contains(output, "no such file or directory") || !strings.Contains(output, "is not a conversation") {
+		t.Errorf("expected both errors:\n%s", output)
+	}
+}
+
+func TestReplyByIDInAnotherUsersDirectoryOnlyReachesSharedConversations(t *testing.T) {
+	m, access := newDMSession()
+	m.execute("cd /users/bob/messages")
+	m.execute("reply 2") // alice's conversation with carol
+	if m.compose != composeNone {
+		t.Fatalf("reply to a conversation not shared with bob started composing")
+	}
+	m.execute("reply 1")
+	typeLines(m, "Hi.", ".")
+	if len(access.sent) != 1 || access.sent[0] != (sentMessage{1, "Hi."}) {
+		t.Fatalf("sent = %+v", access.sent)
+	}
+}
+
+func TestReplyInsideConversationStillShowsIt(t *testing.T) {
+	m, _ := newDMSession()
+	m.execute("cd /self/messages/1")
+	m.execute("reply")
+	typeLines(m, "Sure.", ".")
+	output := strings.Join(m.output, "\n")
+	if !strings.Contains(output, "Reply sent.") || !strings.Contains(output, "Fancy lunch?") {
+		t.Errorf("expected confirmation and the conversation:\n%s", output)
+	}
+	if m.currentLocation().Path() != "/self/messages/1" {
+		t.Errorf("location = %s", m.currentLocation().Path())
+	}
+}
+
+func TestReplyCompletesConversationIDs(t *testing.T) {
+	m, _ := newDMSession()
+	m.execute("cd /self/messages")
+	got := displayCompletionCandidates(m.completionOptions([]string{"reply"}, ""))
+	if want := []string{"1", "2", "3"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reply completion = %v, want %v", got, want)
+	}
+}

@@ -667,7 +667,7 @@ type messagesDirectory struct {
 	owner string
 }
 
-func (messagesDirectory) Commands() []command { return nil }
+func (messagesDirectory) Commands() []command { return messagesDirectoryCommands() }
 
 func (d messagesDirectory) isOwnedByViewer(fs virtualFilesystem) bool {
 	return strings.EqualFold(d.owner, fs.model.user.Username)
