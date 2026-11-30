@@ -37,6 +37,8 @@ type scriptWorld struct {
 	wasIgnored     bool // what UnignoreItem reports
 	ignoredItems   []service.WorldItem
 	ignoreErr      error
+	notices        []service.ScriptNotice // returned (once) by TakeScriptNotices
+	noticeErr      error
 	setCalls       []scriptSave
 	roomSaves      []scriptSave
 
@@ -102,6 +104,12 @@ func (w *scriptWorld) SetRoomScript(_ context.Context, _ int, source string, ena
 }
 func (w *scriptWorld) ItemScriptLog(context.Context, int, string) ([]string, error) {
 	return w.logLines, nil
+}
+
+func (w *scriptWorld) TakeScriptNotices(context.Context) ([]service.ScriptNotice, error) {
+	n := w.notices
+	w.notices = nil // taking marks them read
+	return n, w.noticeErr
 }
 
 func newScriptModel(world *scriptWorld) *sessionModel {
@@ -654,4 +662,58 @@ func TestEnableScript(t *testing.T) {
 	if !strings.Contains(m.outputText(), "Error: too many scripted items") {
 		t.Fatalf("output = %q", m.output)
 	}
+}
+
+func TestNoticesCommandShowsUnreadNoticesOnce(t *testing.T) {
+	w := &scriptWorld{notices: []service.ScriptNotice{{Text: "Your script on \"parrot\" in Workshop was switched off: boom."}, {Text: "second"}}}
+	m := newScriptModel(w)
+	m.execute("notices")
+	want := "You have 2 new notices:\n  Your script on \"parrot\" in Workshop was switched off: boom.\n  second"
+	if got := m.outputText(); got != want {
+		t.Fatalf("notices output = %q, want %q", got, want)
+	}
+	m.output = nil
+	m.execute("notices")
+	if got, want := m.outputText(), "You have no new notices."; got != want {
+		t.Fatalf("second call printed %q, want %q", got, want)
+	}
+
+	m = newScriptModel(&scriptWorld{notices: []service.ScriptNotice{{Text: "only"}}})
+	m.execute("notices")
+	if got, want := m.outputText(), "You have 1 new notice:\n  only"; got != want {
+		t.Fatalf("singular output = %q, want %q", got, want)
+	}
+
+	// It is room-independent: it works at the filesystem root.
+	m = &sessionModel{ctx: context.Background(), world: &scriptWorld{notices: []service.ScriptNotice{{Text: "x"}}},
+		user: service.User{Role: service.RoleMember}, location: rootNode(), input: textinput.New()}
+	m.execute("notices")
+	if !strings.Contains(m.outputText(), "You have 1 new notice") {
+		t.Fatalf("notices outside a room printed %q", m.output)
+	}
+}
+
+// At session start unread notices join the welcome text, and are not shown again.
+func TestWelcomeShowsUnreadNoticesExactlyOnce(t *testing.T) {
+	w := &scriptWorld{notices: []service.ScriptNotice{{Text: "Your script on \"parrot\" in Workshop was switched off: boom."}}}
+	first := newScriptModel(w)
+	first.welcomeNotices()
+	out := first.outputText()
+	if !strings.Contains(out, "You have 1 new notice:") || !strings.Contains(out, "switched off: boom.") {
+		t.Fatalf("welcome output = %q", out)
+	}
+	second := newScriptModel(w) // the member's next session
+	second.welcomeNotices()
+	if len(second.output) != 0 {
+		t.Fatalf("the notice was shown again: %q", second.output)
+	}
+
+	// A failure to fetch notices does not get in the way of logging in.
+	failing := newScriptModel(&scriptWorld{noticeErr: fmt.Errorf("db down")})
+	failing.welcomeNotices()
+	if len(failing.output) != 0 {
+		t.Fatalf("welcome output with a failing store = %q", failing.output)
+	}
+	// And without a world there is nothing to ask.
+	(&sessionModel{ctx: context.Background()}).welcomeNotices()
 }

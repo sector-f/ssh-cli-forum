@@ -267,6 +267,16 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
+// TakeScriptNotices returns the caller's unread script notices, oldest first, and
+// marks them read: each is shown once.
+func (s *WorldSession) TakeScriptNotices(ctx context.Context) ([]ScriptNotice, error) {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.TakeWorldScriptNotices(ctx, user.ID)
+}
+
 // IgnoreItem stops the caller (every session of theirs, at once) from seeing
 // what the item's script says. It works on any item the caller can see, scripted
 // or not; ignoring twice is fine. Room scripts cannot be ignored.

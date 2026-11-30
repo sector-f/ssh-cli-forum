@@ -951,11 +951,11 @@ func TestDisableScriptIsConditionalOnSource(t *testing.T) {
 	}
 
 	// A stale source leaves both rows enabled and untouched, and is not an error.
-	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, newer, "test"); err != nil {
-		t.Fatalf("stale item disable = %v, want nil", err)
+	if changed, err := w.store.DisableWorldItemScript(w.ctx, item.ID, newer, "test"); err != nil || changed {
+		t.Fatalf("stale item disable = %v, %v, want false, nil", changed, err)
 	}
-	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, newer, "test"); err != nil {
-		t.Fatalf("stale room disable = %v, want nil", err)
+	if changed, err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, newer, "test"); err != nil || changed {
+		t.Fatalf("stale room disable = %v, %v, want false, nil", changed, err)
 	}
 	if on, src := w.scriptEnabled("lamp"); !on || src != old {
 		t.Fatalf("item after a stale disable: enabled=%v source=%q", on, src)
@@ -965,19 +965,19 @@ func TestDisableScriptIsConditionalOnSource(t *testing.T) {
 	}
 
 	// A missing object is not an error either.
-	if err := w.store.DisableWorldItemScript(w.ctx, item.ID+1000, old, "test"); err != nil {
-		t.Fatalf("disable of a missing item = %v, want nil", err)
+	if changed, err := w.store.DisableWorldItemScript(w.ctx, item.ID+1000, old, "test"); err != nil || changed {
+		t.Fatalf("disable of a missing item = %v, %v, want false, nil", changed, err)
 	}
-	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID+1000, old, "test"); err != nil {
-		t.Fatalf("disable of a missing room = %v, want nil", err)
+	if changed, err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID+1000, old, "test"); err != nil || changed {
+		t.Fatalf("disable of a missing room = %v, %v, want false, nil", changed, err)
 	}
 
 	// The matching source clears the flag and keeps the source.
-	if err := w.store.DisableWorldItemScript(w.ctx, item.ID, old, "test"); err != nil {
-		t.Fatal(err)
+	if changed, err := w.store.DisableWorldItemScript(w.ctx, item.ID, old, "test"); err != nil || !changed {
+		t.Fatalf("matching item disable = %v, %v, want true, nil", changed, err)
 	}
-	if err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, old, "test"); err != nil {
-		t.Fatal(err)
+	if changed, err := w.store.DisableWorldRoomScript(w.ctx, w.room.ID, old, "test"); err != nil || !changed {
+		t.Fatalf("matching room disable = %v, %v, want true, nil", changed, err)
 	}
 	if on, src := w.scriptEnabled("lamp"); on || src != old {
 		t.Fatalf("item after a matching disable: enabled=%v source=%q", on, src)

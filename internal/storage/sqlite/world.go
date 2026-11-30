@@ -362,17 +362,92 @@ func (s *Store) CountEnabledWorldItemScriptsByCreator(ctx context.Context, creat
 }
 
 // DisableWorldItemScript clears the enabled flag only while the stored source is
-// still source. Zero rows affected is not an error: a newer version has been
-// saved, or the item is gone.
-func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script = ?", reason, itemID, source)
-	return err
+// still source, and reports whether it did. Zero rows affected is not an error: a
+// newer version has been saved, or the item is gone.
+func (s *Store) DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script = ?", reason, itemID, source)
+	return changed(res, err)
 }
 
 // DisableWorldRoomScript is DisableWorldItemScript for a room's script.
-func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script = ?", reason, roomID, source)
+func (s *Store) DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_enabled = 0, script_disabled_reason = ? WHERE id = ? AND script = ?", reason, roomID, source)
+	return changed(res, err)
+}
+
+func changed(res sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// AddWorldScriptNotice stores an unread notice for userID and keeps only the
+// member's newest service.MaxScriptNoticesPerUser.
+func (s *Store) AddWorldScriptNotice(ctx context.Context, userID int, text string) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "INSERT INTO world_script_notices (user_id, text, created_at) VALUES (?, ?, ?)", userID, text, nowText())
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM world_script_notices WHERE user_id = ? AND id NOT IN
+		(SELECT id FROM world_script_notices WHERE user_id = ? ORDER BY id DESC LIMIT ?)`,
+		userID, userID, service.MaxScriptNoticesPerUser); err != nil {
+		return 0, err
+	}
+	return int(id), tx.Commit()
+}
+
+func (s *Store) MarkWorldScriptNoticeRead(ctx context.Context, id int) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE world_script_notices SET read_at = ? WHERE id = ? AND read_at IS NULL", nowText(), id)
 	return err
+}
+
+// TakeWorldScriptNotices returns userID's unread notices, oldest first, and marks
+// them read, in one transaction so two sessions starting together do not both
+// show the same notice.
+func (s *Store) TakeWorldScriptNotices(ctx context.Context, userID int) ([]service.ScriptNotice, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, "SELECT id, text, created_at FROM world_script_notices WHERE user_id = ? AND read_at IS NULL ORDER BY id", userID)
+	if err != nil {
+		return nil, err
+	}
+	var notices []service.ScriptNotice
+	for rows.Next() {
+		var n service.ScriptNotice
+		var created string
+		if err := rows.Scan(&n.ID, &n.Text, &created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		n.CreatedAt = parseTime(created)
+		notices = append(notices, n)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(notices) > 0 {
+		if _, err := tx.ExecContext(ctx, "UPDATE world_script_notices SET read_at = ? WHERE user_id = ? AND read_at IS NULL", nowText(), userID); err != nil {
+			return nil, err
+		}
+	}
+	return notices, tx.Commit()
 }
 
 func (s *Store) GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error) {

@@ -320,7 +320,7 @@ func TestWorldScriptProvenanceRoundTrip(t *testing.T) {
 	}
 
 	// The conditional disable records its reason and keeps the author.
-	if err := w.store.DisableWorldItemScript(ctx, item.ID, "x = 2", "disabled automatically: boom"); err != nil {
+	if changed, err := w.store.DisableWorldItemScript(ctx, item.ID, "x = 2", "disabled automatically: boom"); err != nil || !changed {
 		t.Fatal(err)
 	}
 	if item = lamp(); item.ScriptEnabled || item.ScriptDisabledReason != "disabled automatically: boom" || item.ScriptAuthor != "alice" {
@@ -334,7 +334,7 @@ func TestWorldScriptProvenanceRoundTrip(t *testing.T) {
 	if r := room(); r.ScriptAuthor != "carol" || r.ScriptUpdatedAt.IsZero() || r.ScriptDisabledReason != "" {
 		t.Fatalf("room after enabling: %+v", r)
 	}
-	if err := w.store.DisableWorldRoomScript(ctx, w.room.ID, "y = 1", "too slow"); err != nil {
+	if changed, err := w.store.DisableWorldRoomScript(ctx, w.room.ID, "y = 1", "too slow"); err != nil || !changed {
 		t.Fatal(err)
 	}
 	if r := room(); r.ScriptEnabled || r.ScriptDisabledReason != "too slow" || r.ScriptAuthor != "carol" {

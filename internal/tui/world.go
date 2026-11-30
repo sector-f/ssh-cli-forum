@@ -200,6 +200,62 @@ func (t scriptTarget) label() string {
 	return t.slug
 }
 
+// noticeLines renders unread notices as output lines, or nil if there are none.
+func noticeLines(notices []service.ScriptNotice) []string {
+	if len(notices) == 0 {
+		return nil
+	}
+	noun := "notices"
+	if len(notices) == 1 {
+		noun = "notice"
+	}
+	lines := []string{fmt.Sprintf("You have %d new %s:", len(notices), noun)}
+	for _, n := range notices {
+		lines = append(lines, "  "+n.Text)
+	}
+	return lines
+}
+
+// welcomeNotices adds the member's unread script notices to the welcome output
+// and marks them read. A failure to fetch them must not get in the way of logging in.
+func (m *sessionModel) welcomeNotices() {
+	if m.world == nil {
+		return
+	}
+	notices, err := m.world.TakeScriptNotices(m.ctx)
+	if err != nil {
+		return
+	}
+	if lines := noticeLines(notices); lines != nil {
+		m.addOutput("")
+		for _, line := range lines {
+			m.addOutput(line)
+		}
+	}
+}
+
+// showNotices implements the notices command: it prints the unread notices (and
+// so marks them read).
+func (m *sessionModel) showNotices() {
+	if m.world == nil {
+		m.addOutput("The world is unavailable.")
+		return
+	}
+	notices, err := m.world.TakeScriptNotices(m.ctx)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	lines := noticeLines(notices)
+	if lines == nil {
+		m.addOutput("You have no new notices.")
+		return
+	}
+	for _, line := range lines {
+		m.addOutput(line)
+	}
+}
+
 // ignoreItem hides (or, with ignore false, restores) an item's script output for
 // this member. The service applies it to all of the member's sessions.
 func (m *sessionModel) ignoreItem(slug string, ignore bool) {

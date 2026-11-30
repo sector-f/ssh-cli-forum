@@ -64,7 +64,9 @@ type fakeStore struct {
 	// "item 3" / "room 1", whether or not it matched.
 	disables []string
 	// clock stamps saves; nil means the zero time.
-	clock *clock.Fake
+	clock      *clock.Fake
+	notices    []fakeNotice
+	nextNotice int
 	// backfills records every SetWorldItemVerbsIfSource call, as "item 3".
 	backfills []string
 }
@@ -181,34 +183,87 @@ func (s *fakeStore) CountWorldObjectState(_ context.Context, kind string, id int
 
 // DisableWorldItemScript has the real store's semantics: the flag is cleared
 // only if the stored source is still the one that failed; a missing object or a
-// newer source is not an error.
-func (s *fakeStore) DisableWorldItemScript(_ context.Context, itemID int, source, reason string) error {
+// newer source is not an error (changed is false).
+func (s *fakeStore) DisableWorldItemScript(_ context.Context, itemID int, source, reason string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disables = append(s.disables, fmt.Sprintf("item %d", itemID))
 	if s.disableErr != nil {
-		return s.disableErr
+		return false, s.disableErr
 	}
 	if it := s.item(itemID); it != nil && it.Script == source {
 		it.ScriptEnabled = false
 		it.ScriptDisabledReason = reason
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
-func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source, reason string) error {
+func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source, reason string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disables = append(s.disables, fmt.Sprintf("room %d", roomID))
 	if s.disableErr != nil {
-		return s.disableErr
+		return false, s.disableErr
 	}
 	if r, ok := s.rooms[roomID]; ok && r.Script == source {
 		r.ScriptEnabled = false
 		r.ScriptDisabledReason = reason
 		s.rooms[roomID] = r
+		return true, nil
+	}
+	return false, nil
+}
+
+type fakeNotice struct {
+	ScriptNotice
+	userID int
+	read   bool
+}
+
+func (s *fakeStore) AddWorldScriptNotice(_ context.Context, userID int, text string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextNotice++
+	s.notices = append(s.notices, fakeNotice{ScriptNotice: ScriptNotice{ID: s.nextNotice, Text: text}, userID: userID})
+	return s.nextNotice, nil
+}
+
+func (s *fakeStore) MarkWorldScriptNoticeRead(_ context.Context, id int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.notices {
+		if s.notices[i].ID == id {
+			s.notices[i].read = true
+		}
 	}
 	return nil
+}
+
+func (s *fakeStore) TakeWorldScriptNotices(_ context.Context, userID int) ([]ScriptNotice, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []ScriptNotice
+	for i := range s.notices {
+		if s.notices[i].userID == userID && !s.notices[i].read {
+			s.notices[i].read = true
+			out = append(out, s.notices[i].ScriptNotice)
+		}
+	}
+	return out, nil
+}
+
+// noticesFor lists every notice (read or not) stored for userID, as text.
+func (s *fakeStore) noticesFor(userID int) (all []string, unread []string) {
+	for _, n := range s.notices {
+		if n.userID == userID {
+			all = append(all, n.Text)
+			if !n.read {
+				unread = append(unread, n.Text)
+			}
+		}
+	}
+	return all, unread
 }
 
 func (s *fakeStore) SetWorldItemScript(_ context.Context, roomID int, slug string, w ScriptWrite) error {

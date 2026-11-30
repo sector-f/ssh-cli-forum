@@ -205,7 +205,12 @@ type objectKey struct {
 type scriptObject struct {
 	key      objectKey
 	name     string
-	ownerID  int    // whose CPU budget pays for this object: an item's creator, a room's owner
+	slug     string // the item's slug (what a command names); empty for a room script
+	roomName string
+	ownerID  int // whose CPU budget pays for this object: an item's creator, a room's owner
+	// noticeTo is who is told if the script is switched off: its last editor, else
+	// its owner (an item's creator, a room's owner), else the room's owner.
+	noticeTo int
 	source   string // the source this object was loaded from; trip disables only this version
 	script   scriptEngine
 	emitter  *objectEmitter // the script's output sink; dispatch marks replies on it
@@ -450,7 +455,8 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		return nil
 	}
 	if room.ScriptEnabled && room.Script != "" {
-		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerRoom, room.ID}, room.OwnerID, room.Name, room.Script); obj != nil {
+		if obj := rt.loadObject(roomID, room, scriptSpec{key: objectKey{WorldOwnerRoom, room.ID}, name: room.Name, source: room.Script,
+			ownerID: room.OwnerID, authorID: room.ScriptAuthorID}); obj != nil {
 			objects = append(objects, obj)
 		}
 	}
@@ -462,7 +468,8 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		if !item.ScriptEnabled || item.Script == "" {
 			continue
 		}
-		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerItem, item.ID}, item.CreatorID, item.Name, item.Script); obj != nil {
+		if obj := rt.loadObject(roomID, room, scriptSpec{key: objectKey{WorldOwnerItem, item.ID}, slug: item.Slug, name: item.Name, source: item.Script,
+			ownerID: item.CreatorID, authorID: item.ScriptAuthorID}); obj != nil {
 			objects = append(objects, obj)
 			if !item.VerbsKnown {
 				rt.backfillVerbs(item, obj.script.Verbs())
@@ -472,7 +479,18 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 	return objects
 }
 
-func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectKey, ownerID int, name, source string) *scriptObject {
+// scriptSpec is what loadObject needs to know about the object it loads.
+type scriptSpec struct {
+	key      objectKey
+	slug     string
+	name     string
+	source   string
+	ownerID  int // whose CPU budget pays: an item's creator, a room's owner
+	authorID int // the script's last editor, 0 if unknown
+}
+
+func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, spec scriptSpec) *scriptObject {
+	key, ownerID, name, source := spec.key, spec.ownerID, spec.name, spec.source
 	log := rt.logFor(key)
 	limit := rt.limits[key]
 	if limit == nil {
@@ -500,7 +518,15 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 		log.add("script failed to load: " + err.Error())
 		return nil
 	}
-	obj := &scriptObject{key: key, name: name, ownerID: ownerID, source: source, script: s, emitter: emitter, log: log}
+	noticeTo := spec.authorID
+	if noticeTo == 0 {
+		noticeTo = ownerID
+	}
+	if noticeTo == 0 {
+		noticeTo = room.OwnerID
+	}
+	obj := &scriptObject{key: key, name: name, slug: spec.slug, roomName: room.Name, ownerID: ownerID, noticeTo: noticeTo,
+		source: source, script: s, emitter: emitter, log: log}
 	obj.schedule(rt, rt.now())
 	return obj
 }
@@ -638,16 +664,46 @@ func (rt *WorldScriptRuntime) invoke(obj *scriptObject, ev script.Event) error {
 func (rt *WorldScriptRuntime) trip(obj *scriptObject, reason string) {
 	obj.tripped = true
 	obj.script.Close()
+	var changed bool
 	var err error
 	if obj.key.kind == WorldOwnerRoom {
-		err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id, obj.source, reason)
+		changed, err = rt.store.DisableWorldRoomScript(rt.ctx, obj.key.id, obj.source, reason)
 	} else {
-		err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id, obj.source, reason)
+		changed, err = rt.store.DisableWorldItemScript(rt.ctx, obj.key.id, obj.source, reason)
 	}
+	failure := reason
 	if err != nil {
-		reason += " (could not record this: " + err.Error() + ")"
+		failure += " (could not record this: " + err.Error() + ")"
 	}
-	obj.log.add(reason + ". Fix the script and save it again to turn it back on.")
+	obj.log.add(failure + ". Fix the script and save it again to turn it back on.")
+	if changed {
+		rt.notifyAuthor(obj, reason)
+	}
+}
+
+// notifyAuthor tells the member responsible for obj that the runtime switched it
+// off. The notice is stored so it survives them being offline, and shown at once
+// (and marked read) if they are connected anywhere; otherwise it waits for their
+// next session. It is skipped when nothing was switched off (a newer version had
+// already been saved).
+func (rt *WorldScriptRuntime) notifyAuthor(obj *scriptObject, reason string) {
+	if obj.noticeTo == 0 {
+		return
+	}
+	var text string
+	if obj.key.kind == WorldOwnerRoom {
+		text = fmt.Sprintf("Your script on the room %s was switched off: %s. Fix it and save it again, or 'enable-room-script' in that room.", obj.roomName, reason)
+	} else {
+		text = fmt.Sprintf("Your script on \"%s\" in %s was switched off: %s. Fix it and save it again, or 'enable-script %s'.", obj.name, obj.roomName, reason, obj.slug)
+	}
+	id, err := rt.store.AddWorldScriptNotice(rt.ctx, obj.noticeTo, text)
+	if err != nil {
+		obj.log.add("could not store a notice for the author: " + err.Error())
+		return
+	}
+	if rt.hub.NotifyUser(obj.noticeTo, text) {
+		_ = rt.store.MarkWorldScriptNoticeRead(rt.ctx, id)
+	}
 }
 
 // prune drops tripped objects from roomID's list. Call it only when not ranging

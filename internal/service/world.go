@@ -110,6 +110,18 @@ type ScriptInfo struct {
 	CanEdit        bool      // the caller may change, enable and disable it and read its log
 }
 
+// ScriptNotice is a message to a member about their scripts, such as one being
+// switched off. It is shown once.
+type ScriptNotice struct {
+	ID        int
+	Text      string
+	CreatedAt time.Time
+}
+
+// MaxScriptNoticesPerUser bounds how many notices a member keeps; adding one past
+// the limit drops the oldest.
+const MaxScriptNoticesPerUser = 50
+
 // ScriptWrite is what the store persists when a script is saved.
 type ScriptWrite struct {
 	Source  string
@@ -152,8 +164,16 @@ type WorldStore interface {
 	// author has saved a newer version in the meantime (or the object is gone)
 	// nothing matches and nil is returned: that is not an error, and the new
 	// version stays enabled.
-	DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) error
-	DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) error
+	// changed reports whether a row was actually switched off.
+	DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) (changed bool, err error)
+	DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) (changed bool, err error)
+	// AddWorldScriptNotice stores an unread notice for userID and returns its id,
+	// dropping the member's oldest notices beyond MaxScriptNoticesPerUser.
+	// MarkWorldScriptNoticeRead marks one read. TakeWorldScriptNotices returns the
+	// member's unread notices, oldest first, and marks them read.
+	AddWorldScriptNotice(ctx context.Context, userID int, text string) (int, error)
+	MarkWorldScriptNoticeRead(ctx context.Context, id int) error
+	TakeWorldScriptNotices(ctx context.Context, userID int) ([]ScriptNotice, error)
 	// SetWorldItemVerbsIfSource records the verbs of a script whose verbs were not
 	// yet known, but only while the item's stored source is still source and its
 	// verbs are still unknown, so a concurrent re-save is never overwritten.
@@ -195,6 +215,9 @@ type WorldAccess interface {
 	IgnoreItem(ctx context.Context, roomID int, slug string) error
 	UnignoreItem(ctx context.Context, roomID int, slug string) (wasIgnored bool, err error)
 	IgnoredItems(ctx context.Context, roomID int) ([]WorldItem, error)
+	// TakeScriptNotices returns the caller's unread script notices (oldest first)
+	// and marks them read.
+	TakeScriptNotices(ctx context.Context) ([]ScriptNotice, error)
 
 	ListRooms(ctx context.Context) ([]WorldRoom, error)
 	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
@@ -868,6 +891,33 @@ func (h *WorldHub) Publish(message WorldMessage) {
 	if observer != nil {
 		observer.Observe(message)
 	}
+}
+
+// NotifyUser shows a notice to userID right now, if they are connected: one
+// "* [notice] ..." line to each of their sessions (a session has one subscriber at
+// a time, but sessions are deduplicated by ID regardless of the room they are in).
+// It reports whether anyone received it; if not, the caller keeps the notice for
+// the member's next session.
+func (h *WorldHub) NotifyUser(userID int, text string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	seen := make(map[uint64]struct{})
+	delivered := false
+	for roomID, subscribers := range h.rooms {
+		for _, subscriber := range subscribers {
+			if subscriber.user.UserID != userID {
+				continue
+			}
+			if _, dup := seen[subscriber.sessionID]; dup {
+				continue
+			}
+			seen[subscriber.sessionID] = struct{}{}
+			deliver(subscriber.events, WorldMessage{Kind: WorldEventEmote, RoomID: roomID,
+				Body: "* [notice] " + text, Timestamp: time.Now()})
+			delivered = true
+		}
+	}
+	return delivered
 }
 
 // Tell delivers message only to the named user's subscribers in the room.

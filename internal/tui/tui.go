@@ -91,6 +91,7 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 			"Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.",
 		},
 	}
+	m.welcomeNotices() // unread notices about the member's scripts join the welcome text
 	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }

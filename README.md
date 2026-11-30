@@ -195,6 +195,7 @@ End the script with a single `.` on its own line (`..` types a literal `.`), or 
 | `enable-script <item>` / `enable-room-script` | Turn a saved script back on (after `unprogram`). The script is compiled again first. |
 | `show-script <item>` / `show-room-script` | Print the script source, with who last edited it and when. **Any member** may read any script. |
 | `script-log <item>` / `room-script-log` | Show recent `log()` output and errors (the script's editors only, because a script may log what it hears; cleared on restart). |
+| `notices` | Show new notices about your scripts (for example that one was switched off, and why). Unread notices are also shown when you log in, and at once if you are connected when it happens. |
 | `verbs <item>` | List the custom verbs an item supports. |
 | `use <item> <verb> [args...]` | Invoke one of an item's verbs. |
 | `ignore <item>` | Stop seeing what an item's script says (its `say`, `emote` and `tell` lines). Only you are affected, in every session you have open, and it is remembered. |

@@ -90,6 +90,11 @@ func commandRegistry() []command {
 			Handler: commandCall(func(m *sessionModel, args []string) { m.help(args) }),
 		},
 		{
+			Name: "notices", Group: "General",
+			Description: "Show new notices about your scripts (for example one that was switched off).",
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.showNotices() }),
+		},
+		{
 			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.addOutput(m.currentLocation().Path()) }),
 		},
