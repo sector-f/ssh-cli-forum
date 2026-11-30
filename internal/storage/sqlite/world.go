@@ -11,7 +11,7 @@ import (
 )
 
 const worldRoomSelect = `SELECT r.id, r.slug, r.name, r.description, r.owner_id, u.username, r.created_at, r.script, r.script_enabled,
-	r.script_author_id, COALESCE(sa.username, ''), r.script_updated_at, r.script_disabled_reason
+	r.script_author_id, COALESCE(sa.username, ''), r.script_updated_at, r.script_disabled_reason, r.script_policy
 	FROM world_rooms r JOIN users u ON u.id = r.owner_id LEFT JOIN users sa ON sa.id = r.script_author_id`
 
 func (s *Store) CreateWorldRoom(ctx context.Context, slug, name, description string, ownerID int) error {
@@ -61,7 +61,7 @@ func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 	var created, scriptUpdated string
 	var scriptEnabled int
 	err := row.Scan(&room.ID, &room.Slug, &room.Name, &room.Description, &room.OwnerID, &room.Owner, &created, &room.Script, &scriptEnabled,
-		&room.ScriptAuthorID, &room.ScriptAuthor, &scriptUpdated, &room.ScriptDisabledReason)
+		&room.ScriptAuthorID, &room.ScriptAuthor, &scriptUpdated, &room.ScriptDisabledReason, &room.ScriptPolicy)
 	if err != nil {
 		return service.WorldRoom{}, err
 	}
@@ -80,6 +80,13 @@ func (s *Store) UpdateWorldRoomDescription(ctx context.Context, roomID int, desc
 		return service.ErrRoomNotFound
 	}
 	return err
+}
+
+// SetWorldRoomScriptPolicy sets a room's script policy. The CHECK constraint
+// refuses anything but open, owner and off.
+func (s *Store) SetWorldRoomScriptPolicy(ctx context.Context, roomID int, policy string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET script_policy = ?, updated_at = ? WHERE id = ?", policy, nowText(), roomID)
+	return rowsAffectedOrNotFound(res, err, service.ErrRoomNotFound)
 }
 
 func (s *Store) CreateWorldDoorPair(ctx context.Context, roomID, targetRoomID int, name, slug, returnName, returnSlug string, createdBy int) error {
@@ -439,13 +446,13 @@ func (s *Store) BumpWorldScriptEpoch(ctx context.Context) (int64, error) {
 const scriptedObjectSelect = `
 SELECT 'room' AS kind, r.id AS id, r.slug AS path, r.name AS name, r.name AS room_name, u.username AS owner, r.owner_id AS owner_id,
        COALESCE(sa.username, '') AS author, r.script_author_id AS author_id, r.script_enabled AS enabled,
-       length(CAST(r.script AS BLOB)) AS bytes, r.script_updated_at AS updated, r.script_disabled_reason AS reason
+       length(CAST(r.script AS BLOB)) AS bytes, r.script_updated_at AS updated, r.script_disabled_reason AS reason, r.script_policy AS policy
   FROM world_rooms r JOIN users u ON u.id = r.owner_id LEFT JOIN users sa ON sa.id = r.script_author_id
  WHERE r.script <> ''
 UNION ALL
 SELECT 'item', i.id, r.slug || '/' || i.slug, i.name, r.name, u.username, i.created_by,
        COALESCE(sa.username, ''), i.script_author_id, i.script_enabled,
-       length(CAST(i.script AS BLOB)), i.script_updated_at, i.script_disabled_reason
+       length(CAST(i.script AS BLOB)), i.script_updated_at, i.script_disabled_reason, r.script_policy
   FROM world_items i JOIN world_rooms r ON r.id = i.room_id JOIN users u ON u.id = i.created_by LEFT JOIN users sa ON sa.id = i.script_author_id
  WHERE i.script <> ''`
 
@@ -461,7 +468,7 @@ func (s *Store) queryScriptedObjects(ctx context.Context, where string, args ...
 		var enabled int
 		var updated string
 		if err := rows.Scan(&o.Kind, &o.ID, &o.Path, &o.Name, &o.RoomName, &o.Owner, &o.OwnerID, &o.Author, &o.AuthorID,
-			&enabled, &o.SourceBytes, &updated, &o.DisabledReason); err != nil {
+			&enabled, &o.SourceBytes, &updated, &o.DisabledReason, &o.Policy); err != nil {
 			return nil, err
 		}
 		o.Enabled = enabled != 0

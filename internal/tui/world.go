@@ -146,6 +146,11 @@ func roomCommands() []command {
 					Handler:   commandCall(func(m *sessionModel, args []string) { m.disableScript(scriptTargetFor(args)) }),
 				},
 				{
+					Name: "policy", Description: "Show or set what scripts this room runs: open (any member's), owner (only the owner's) or off (none). Room owner or administrator.",
+					Arguments: []commandArgument{optionalArgument("policy", "open, owner or off; leave out to show the current policy.").completedBy(completePolicies)},
+					Handler:   commandCall(func(m *sessionModel, args []string) { m.scriptPolicy(args) }),
+				},
+				{
 					Name: "log", Description: "Show a script's recent log and error lines (its editors only).",
 					Arguments: []commandArgument{scriptItemArgument("Item whose script log to show.")},
 					Handler:   commandCall(func(m *sessionModel, args []string) { m.showScriptLog(scriptTargetFor(args)) }),
@@ -497,6 +502,13 @@ func (m *sessionModel) showScript(target scriptTarget) {
 		return
 	}
 	m.addOutput(scriptHeader(target.label(), info))
+	if info.RoomPolicy != "" && info.RoomPolicy != service.ScriptPolicyOpen {
+		line := "Room script policy: " + service.ScriptPolicyLabel(info.RoomPolicy) + "."
+		if info.NotRunning != "" {
+			line += " Not running: " + info.NotRunning + "."
+		}
+		m.addOutput(line)
+	}
 	m.addOutput(info.Source)
 }
 
@@ -535,6 +547,48 @@ func scriptHeader(label string, info service.ScriptInfo) string {
 		edited += " on " + info.UpdatedAt.UTC().Format("2006-01-02 15:04")
 	}
 	return "Script for " + label + " (" + state + ") — " + edited
+}
+
+var policyExplanations = map[string]string{
+	service.ScriptPolicyOpen:  "any member's scripts run",
+	service.ScriptPolicyOwner: "only scripts written by the room's owner run",
+	service.ScriptPolicyOff:   "no script runs",
+}
+
+// completePolicies completes the three script policies.
+func completePolicies(*sessionModel, string) ([]completionCandidate, error) {
+	return []completionCandidate{{Value: service.ScriptPolicyOpen}, {Value: service.ScriptPolicyOwner}, {Value: service.ScriptPolicyOff}}, nil
+}
+
+// scriptPolicy shows the room's script policy, or sets it.
+func (m *sessionModel) scriptPolicy(args []string) {
+	room, ok := m.requireWorldRoom()
+	if !ok {
+		return
+	}
+	if len(args) == 0 {
+		current, err := m.world.GetRoomBySlug(m.ctx, room.slug)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		policy := current.ScriptPolicy
+		if policy == "" {
+			policy = service.ScriptPolicyOpen
+		}
+		m.addOutput("Scripts in this room: " + policy + " (" + policyExplanations[policy] + ").")
+		return
+	}
+	policy := strings.ToLower(args[0])
+	if !service.ValidScriptPolicy(policy) {
+		m.fail(service.ErrScriptPolicyInvalid)
+		return
+	}
+	if err := m.world.SetScriptPolicy(m.ctx, room.id, policy); err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput("Scripts in this room: " + policy + " (" + policyExplanations[policy] + ").")
 }
 
 func (m *sessionModel) showScriptLog(target scriptTarget) {

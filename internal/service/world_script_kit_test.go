@@ -82,7 +82,7 @@ func newFakeStore() *fakeStore {
 }
 
 func (s *fakeStore) addRoom(id int, name string, ownerID int) {
-	s.rooms[id] = WorldRoom{ID: id, Slug: Slugify(name), Name: name, OwnerID: ownerID}
+	s.rooms[id] = WorldRoom{ID: id, Slug: Slugify(name), Name: name, OwnerID: ownerID, ScriptPolicy: ScriptPolicyOpen}
 }
 
 func (s *fakeStore) setRoomScript(id int, source string, enabled bool) {
@@ -142,6 +142,18 @@ func (s *fakeStore) GetWorldRoomByID(_ context.Context, id int) (WorldRoom, erro
 		return WorldRoom{}, ErrRoomNotFound
 	}
 	return r, nil
+}
+
+func (s *fakeStore) SetWorldRoomScriptPolicy(_ context.Context, id int, policy string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.rooms[id]
+	if !ok {
+		return ErrRoomNotFound
+	}
+	r.ScriptPolicy = policy
+	s.rooms[id] = r
+	return nil
 }
 
 func (s *fakeStore) GetWorldItemBySlug(_ context.Context, roomID int, slug string) (WorldItem, error) {

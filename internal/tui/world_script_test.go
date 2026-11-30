@@ -45,11 +45,13 @@ type scriptWorld struct {
 	reads  []string // the script reads that were made, in order, as "ItemScript slug" etc.
 	logErr error
 
-	adminCalls []string
-	adminErr   error
-	alreadyOff bool
-	scripted   []service.ScriptedObject
-	bans       []service.ScriptBan
+	policyCalls []string
+	policyErr   error
+	adminCalls  []string
+	adminErr    error
+	alreadyOff  bool
+	scripted    []service.ScriptedObject
+	bans        []service.ScriptBan
 
 	scriptInfo *service.ScriptInfo // overrides source/enabled when set
 	readOnly   bool                // the caller may read but not edit
@@ -159,6 +161,11 @@ func (w *scriptWorld) UnbanScripter(_ context.Context, username string) (bool, e
 func (w *scriptWorld) ScriptBans(context.Context) ([]service.ScriptBan, error) {
 	w.admin("ScriptBans")
 	return w.bans, w.adminErr
+}
+
+func (w *scriptWorld) SetScriptPolicy(_ context.Context, roomID int, policy string) error {
+	w.policyCalls = append(w.policyCalls, fmt.Sprintf("%d:%s", roomID, policy))
+	return w.policyErr
 }
 
 func newScriptModel(world *scriptWorld) *sessionModel {
@@ -909,7 +916,7 @@ func TestScriptCompletion(t *testing.T) {
 		room:  service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop"},
 		items: []service.WorldItem{{ID: 1, Slug: "guestbook", Name: "Guestbook"}, {ID: 2, Slug: "parrot", Name: "Parrot"}},
 	})
-	if got := displayCompletionCandidates(m.completionOptions([]string{"script"}, "")); !reflect.DeepEqual(got, []string{"disable", "edit", "enable", "log", "show", "write"}) {
+	if got := displayCompletionCandidates(m.completionOptions([]string{"script"}, "")); !reflect.DeepEqual(got, []string{"disable", "edit", "enable", "log", "policy", "show", "write"}) {
 		t.Fatalf("script subcommand candidates = %v", got)
 	}
 	if got := displayCompletionCandidates(m.completionOptions([]string{"script"}, "e")); !reflect.DeepEqual(got, []string{"edit", "enable"}) {
@@ -1043,5 +1050,107 @@ func TestScriptAdminSubcommandsReachTheService(t *testing.T) {
 	m.execute("script-admin disable")
 	if !strings.Contains(m.outputText(), "Usage: script-admin disable <target> [reason...]") {
 		t.Errorf("missing target printed %q", m.outputText())
+	}
+}
+
+func TestScriptPolicyCommand(t *testing.T) {
+	// No argument: show the current policy.
+	for policy, want := range map[string]string{
+		"":                        "Scripts in this room: open (any member's scripts run).",
+		service.ScriptPolicyOpen:  "Scripts in this room: open (any member's scripts run).",
+		service.ScriptPolicyOwner: "Scripts in this room: owner (only scripts written by the room's owner run).",
+		service.ScriptPolicyOff:   "Scripts in this room: off (no script runs).",
+	} {
+		w := &scriptWorld{room: service.WorldRoom{ID: 1, Slug: "workshop", ScriptPolicy: policy}}
+		m := newScriptModel(w)
+		m.execute("script policy")
+		if got := m.outputText(); got != want {
+			t.Errorf("policy %q shows %q, want %q", policy, got, want)
+		}
+		if len(w.policyCalls) != 0 {
+			t.Errorf("showing the policy changed it: %v", w.policyCalls)
+		}
+	}
+
+	// With an argument: set it.
+	w := &scriptWorld{}
+	m := newScriptModel(w)
+	m.execute("script policy owner")
+	if !reflect.DeepEqual(w.policyCalls, []string{"1:owner"}) {
+		t.Fatalf("SetScriptPolicy calls = %v", w.policyCalls)
+	}
+	if got, want := m.outputText(), "Scripts in this room: owner (only scripts written by the room's owner run)."; got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+	m = newScriptModel(w)
+	m.execute("script policy OFF")
+	if got := w.policyCalls[len(w.policyCalls)-1]; got != "1:off" {
+		t.Fatalf("an upper-case policy was sent as %q", got)
+	}
+
+	// Bad values never reach the service; service errors are shown.
+	w = &scriptWorld{}
+	m = newScriptModel(w)
+	m.execute("script policy everyone")
+	if len(w.policyCalls) != 0 || m.outputText() != "Error: "+service.ErrScriptPolicyInvalid.Error() {
+		t.Fatalf("a bad policy printed %q and made calls %v", m.outputText(), w.policyCalls)
+	}
+	w = &scriptWorld{policyErr: service.ErrPermissionDenied}
+	m = newScriptModel(w)
+	m.execute("script policy off")
+	if got, want := m.outputText(), "Error: "+service.ErrPermissionDenied.Error(); got != want {
+		t.Fatalf("a refused change printed %q, want %q", got, want)
+	}
+	m = newScriptModel(&scriptWorld{})
+	m.execute("script policy open extra")
+	if !strings.Contains(m.outputText(), "Usage: script policy [policy]") {
+		t.Fatalf("too many arguments printed %q", m.outputText())
+	}
+
+	// Tab completes the three values, and help lists the subcommand.
+	m = newScriptModel(&scriptWorld{})
+	if got := displayCompletionCandidates(m.completionOptions([]string{"script", "policy"}, "")); !reflect.DeepEqual(got, []string{"off", "open", "owner"}) {
+		t.Fatalf("policy completion = %v", got)
+	}
+	if got := displayCompletionCandidates(m.completionOptions([]string{"script", "policy"}, "ow")); !reflect.DeepEqual(got, []string{"owner"}) {
+		t.Fatalf("policy completion for ow = %v", got)
+	}
+	m.help([]string{"script"})
+	if !strings.Contains(m.outputText(), "script policy [policy]") {
+		t.Fatalf("help script lacks policy:\n%s", m.outputText())
+	}
+}
+
+func TestLookShowsANonDefaultScriptPolicy(t *testing.T) {
+	for policy, want := range map[string]string{service.ScriptPolicyOwner: "Scripts: owner only", service.ScriptPolicyOff: "Scripts: off"} {
+		m := newScriptModel(&scriptWorld{room: service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop", Owner: "alice", ScriptPolicy: policy}})
+		m.execute("look")
+		if !strings.Contains(m.outputText(), want) {
+			t.Errorf("look under %q lacks %q:\n%s", policy, want, m.outputText())
+		}
+	}
+	for _, policy := range []string{"", service.ScriptPolicyOpen} {
+		m := newScriptModel(&scriptWorld{room: service.WorldRoom{ID: 1, Slug: "workshop", Name: "Workshop", Owner: "alice", ScriptPolicy: policy}})
+		m.execute("look")
+		if strings.Contains(m.outputText(), "Scripts:") {
+			t.Errorf("look under policy %q mentions scripts:\n%s", policy, m.outputText())
+		}
+	}
+}
+
+func TestScriptShowMentionsThePolicyThatKeepsAScriptQuiet(t *testing.T) {
+	info := service.ScriptInfo{Source: "x = 1", Enabled: true, Author: "bob", CanEdit: false,
+		RoomPolicy: service.ScriptPolicyOwner, NotRunning: "this room only runs scripts written by its owner"}
+	m := newScriptModel(&scriptWorld{scriptInfo: &info})
+	m.execute("script show parrot")
+	want := "Room script policy: owner only. Not running: this room only runs scripts written by its owner."
+	if !strings.Contains(m.outputText(), want) {
+		t.Fatalf("output = %q, want it to contain %q", m.outputText(), want)
+	}
+	info.RoomPolicy, info.NotRunning = service.ScriptPolicyOpen, ""
+	m = newScriptModel(&scriptWorld{scriptInfo: &info})
+	m.execute("script show parrot")
+	if strings.Contains(m.outputText(), "policy") {
+		t.Fatalf("an open room's script shows a policy line: %q", m.outputText())
 	}
 }

@@ -34,6 +34,8 @@ var (
 	ErrVerbInvalid            = errors.New("verb or arguments are invalid")
 	ErrTooManyScripts         = errors.New("too many scripted items")
 	ErrScriptingDisabled      = errors.New("scripting is switched off on this server")
+	ErrScriptsRestricted      = errors.New("scripts are restricted in this room")
+	ErrScriptPolicyInvalid    = errors.New("a script policy is open, owner or off")
 )
 
 const (
@@ -63,6 +65,36 @@ type WorldRoom struct {
 	ScriptAuthor         string
 	ScriptUpdatedAt      time.Time
 	ScriptDisabledReason string
+	// ScriptPolicy is what scripts the room runs: ScriptPolicyOpen, ScriptPolicyOwner
+	// or ScriptPolicyOff.
+	ScriptPolicy string
+}
+
+// The values of a room's script policy.
+const (
+	ScriptPolicyOpen  = "open"  // any member's scripts run (the default)
+	ScriptPolicyOwner = "owner" // only scripts whose last editor is the room's owner run
+	ScriptPolicyOff   = "off"   // no script runs
+)
+
+// ValidScriptPolicy reports whether policy is one of the three.
+func ValidScriptPolicy(policy string) bool {
+	switch policy {
+	case ScriptPolicyOpen, ScriptPolicyOwner, ScriptPolicyOff:
+		return true
+	}
+	return false
+}
+
+// ScriptPolicyLabel is how a policy reads to a member.
+func ScriptPolicyLabel(policy string) string {
+	switch policy {
+	case ScriptPolicyOwner:
+		return "owner only"
+	case ScriptPolicyOff:
+		return "off"
+	}
+	return "open"
 }
 
 type WorldDoor struct {
@@ -109,6 +141,10 @@ type ScriptInfo struct {
 	UpdatedAt      time.Time // zero if unknown
 	Verbs          []string  // the verbs the script declares, as stored when it was saved
 	CanEdit        bool      // the caller may change, enable and disable it and read its log
+	// RoomPolicy is the script policy of the room the object is in. NotRunning is
+	// why the policy keeps this script from running, or "" if it does not.
+	RoomPolicy string
+	NotRunning string
 }
 
 // ScriptNotice is a message to a member about their scripts, such as one being
@@ -150,6 +186,8 @@ type WorldStore interface {
 	GetWorldRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
 	GetWorldRoomByID(ctx context.Context, id int) (WorldRoom, error)
 	UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error
+	// SetWorldRoomScriptPolicy sets a room's script policy (see ValidScriptPolicy).
+	SetWorldRoomScriptPolicy(ctx context.Context, roomID int, policy string) error
 	CreateWorldDoorPair(ctx context.Context, roomID, targetRoomID int, name, slug, returnName, returnSlug string, createdBy int) error
 	ListWorldDoors(ctx context.Context, roomID int) ([]WorldDoor, error)
 	GetWorldDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error)
@@ -221,6 +259,10 @@ type WorldAccess interface {
 	// TakeScriptNotices returns the caller's unread script notices (oldest first)
 	// and marks them read.
 	TakeScriptNotices(ctx context.Context) ([]ScriptNotice, error)
+
+	// SetScriptPolicy sets what scripts roomID runs (open, owner or off). Room owner
+	// or administrator only. It reloads the room's scripts.
+	SetScriptPolicy(ctx context.Context, roomID int, policy string) error
 
 	// Script administration. Every one of these checks the administrator
 	// capability itself; the terminal also hides the commands from everyone else.

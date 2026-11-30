@@ -78,6 +78,10 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 		return ErrScriptTooLong
 	}
 	if enabled {
+		// The room's policy decides whose scripts may be turned on in it.
+		if why := scriptPolicyBlocks(target.room.ScriptPolicy, target.room.OwnerID, target.user.ID); why != "" {
+			return fmt.Errorf("%w: %s", ErrScriptsRestricted, why)
+		}
 		// A suspended member cannot turn scripts on (they can still turn them off).
 		reason, banned, err := s.store.GetWorldScriptBan(ctx, target.user.ID)
 		if err != nil {
@@ -162,7 +166,7 @@ func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) 
 	if info.Verbs, err = s.itemVerbs(ctx, roomID, *target.item); err != nil {
 		return ScriptInfo{}, err
 	}
-	return info, nil
+	return s.withPolicy(info, target), nil
 }
 
 // RoomScript is ItemScript for the room's own script.
@@ -171,7 +175,44 @@ func (s *WorldSession) RoomScript(ctx context.Context, roomID int) (ScriptInfo, 
 	if err != nil {
 		return ScriptInfo{}, err
 	}
-	return target.info, nil
+	return s.withPolicy(target.info, target), nil
+}
+
+// withPolicy adds the room's script policy to info, and why that policy keeps an
+// enabled script from running, if it does.
+func (s *WorldSession) withPolicy(info ScriptInfo, target scriptTarget) ScriptInfo {
+	info.RoomPolicy = target.room.ScriptPolicy
+	if info.Enabled {
+		info.NotRunning = scriptPolicyBlocks(target.room.ScriptPolicy, target.room.OwnerID, info.AuthorID)
+	}
+	return info
+}
+
+// SetScriptPolicy sets what scripts the room runs: "open" (any member's, the
+// default), "owner" (only scripts whose last editor is the room's owner) or "off"
+// (none). Room owner or administrator only. The room's scripts are reloaded, so it
+// applies at once; nothing stored about the scripts changes, so setting the policy
+// back restores them.
+func (s *WorldSession) SetScriptPolicy(ctx context.Context, roomID int, policy string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
+		return err
+	}
+	if !ValidScriptPolicy(policy) {
+		return ErrScriptPolicyInvalid
+	}
+	if err := s.store.SetWorldRoomScriptPolicy(ctx, roomID, policy); err != nil {
+		return err
+	}
+	s.runtime.Reload(roomID)
+	return nil
 }
 
 func (s *WorldSession) ItemScriptLog(ctx context.Context, roomID int, slug string) ([]string, error) {

@@ -459,6 +459,22 @@ func (rt *WorldScriptRuntime) Reload(roomID int) {
 	rt.enqueue(func() { rt.reload(roomID) }, true)
 }
 
+// scriptPolicyBlocks says why a room's script policy keeps a script whose last
+// editor is authorID from running (and from being enabled), or "" if it does not.
+// Under "owner" only scripts last edited by the room's owner run, so a script with
+// no known editor does not.
+func scriptPolicyBlocks(policy string, ownerID, authorID int) string {
+	switch policy {
+	case ScriptPolicyOff:
+		return "scripts are switched off in this room"
+	case ScriptPolicyOwner:
+		if authorID != ownerID {
+			return "this room only runs scripts written by its owner"
+		}
+	}
+	return ""
+}
+
 func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 	var objects []*scriptObject
 	if rt.scriptsOff {
@@ -468,7 +484,17 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 	if err != nil {
 		return nil
 	}
-	if room.ScriptEnabled && room.Script != "" {
+	// The room's policy decides what may run. A script it keeps out is not loaded
+	// (nor is anything written to the database: switching the policy back brings
+	// it back), but its author's log says why it is quiet.
+	allowed := func(key objectKey, authorID int) bool {
+		if why := scriptPolicyBlocks(room.ScriptPolicy, room.OwnerID, authorID); why != "" {
+			rt.logFor(key).add("not running: " + why)
+			return false
+		}
+		return true
+	}
+	if room.ScriptEnabled && room.Script != "" && allowed(objectKey{WorldOwnerRoom, room.ID}, room.ScriptAuthorID) {
 		if obj := rt.loadObject(roomID, room, scriptSpec{key: objectKey{WorldOwnerRoom, room.ID}, name: room.Name, source: room.Script,
 			ownerID: room.OwnerID, authorID: room.ScriptAuthorID}); obj != nil {
 			objects = append(objects, obj)
@@ -479,7 +505,7 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		return objects
 	}
 	for _, item := range items {
-		if !item.ScriptEnabled || item.Script == "" {
+		if !item.ScriptEnabled || item.Script == "" || !allowed(objectKey{WorldOwnerItem, item.ID}, item.ScriptAuthorID) {
 			continue
 		}
 		if obj := rt.loadObject(roomID, room, scriptSpec{key: objectKey{WorldOwnerItem, item.ID}, slug: item.Slug, name: item.Name, source: item.Script,

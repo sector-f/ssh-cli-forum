@@ -413,6 +413,9 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		}
 	}
 	fmt.Fprintf(&content, "\nOwner: %s", room.Owner)
+	if room.ScriptPolicy != "" && room.ScriptPolicy != service.ScriptPolicyOpen {
+		fmt.Fprintf(&content, "\nScripts: %s", service.ScriptPolicyLabel(room.ScriptPolicy))
+	}
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 

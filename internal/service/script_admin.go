@@ -31,6 +31,7 @@ type ScriptedObject struct {
 	SourceBytes    int
 	UpdatedAt      time.Time
 	DisabledReason string
+	Policy         string // the script policy of the room it is in
 }
 
 // ScriptBan is a member whose scripting is suspended.
@@ -325,6 +326,12 @@ func FormatScriptList(objects []ScriptedObject) []string {
 		state, note := "on", ""
 		if !o.Enabled {
 			state, note = "off", o.DisabledReason
+		}
+		if o.Policy != "" && o.Policy != ScriptPolicyOpen {
+			if note != "" {
+				note += "; "
+			}
+			note += "room policy: " + ScriptPolicyLabel(o.Policy)
 		}
 		editor := o.Author
 		if editor == "" {

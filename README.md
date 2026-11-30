@@ -194,6 +194,7 @@ End the script with a single `.` on its own line (`..` types a literal `.`), or 
 | `script edit [item]` | Like `script write`, but starts with the current source loaded into the draft, so you can fix a line instead of retyping everything. |
 | `script disable [item]` | Turn a script off but keep its source. |
 | `script enable [item]` | Turn a saved script back on (after `script disable` or an automatic shutdown). The script is compiled again first. |
+| `script policy [open\|owner\|off]` | Show or set what scripts this room runs (room owner or administrator). `open` (the default): any member's scripts. `owner`: only scripts whose last editor is the room's owner; nobody else can enable one. `off`: none, the room's own included. Changing it takes effect at once and never deletes or switches off anything stored, so setting it back restores the scripts. A non-default policy shows in `look` and `script show`; a quiet script's log says why. |
 | `script log [item]` | Show recent `log()` output and errors (the script's editors only, because a script may log what it hears; cleared on restart). |
 
 Leave the `[item]` out to act on the room's own script instead of an item's. `help script` lists these; Tab completes the subcommand and the item.

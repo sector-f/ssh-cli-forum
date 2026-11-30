@@ -318,6 +318,21 @@ runtime reads both in one query (`GetWorldScriptControl`) at the start of every
   out-of-process change (a script disabled, a ban, a policy change) takes effect
   live. Whoever makes such a change bumps the epoch.
 
+### Per-room policy
+
+`world_rooms.script_policy` (migration `00011`, a CHECK for the three values) is
+`open` (default), `owner` or `off`. `script policy [value]` shows or sets it (room
+owner or administrator; `SetScriptPolicy` reloads the room). It is enforced twice:
+at **save/enable** (`setScript` refuses with `ErrScriptsRestricted`: under `owner`
+only the room's owner may enable a script, not even an administrator, because the
+script's last editor would not be the owner; under `off` nobody) and at **load**
+(`loadRoom` does not load a script the policy keeps out and writes `not running:
+<why>` to its log; a script with no recorded editor does not run under `owner`).
+The stored flags are never changed by a policy, so setting it back restores
+everything. Switching a script off is always allowed. The per-room cap still
+counts enabled scripts, running or not; the owner can switch squatters' scripts
+off.
+
 ### Why scripts only run while a room has occupants
 
 `WorldHub` (`internal/service/world.go`) calls the observer's `RoomActivated`
