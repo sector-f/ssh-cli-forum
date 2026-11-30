@@ -732,7 +732,7 @@ type conversationObject struct {
 	displayID int
 }
 
-func (conversationObject) Commands() []command { return nil }
+func (conversationObject) Commands() []command { return conversationCommands() }
 
 // Display returns the subject and every message. Messages are read in bounded
 // pages so the displayed content is not silently truncated.

@@ -22,6 +22,9 @@ const (
 	composeNewTitle
 	composeNewBody
 	composeReplyBody
+	composeDMSubject
+	composeDMBody
+	composeDMReplyBody
 )
 
 type sessionModel struct {
@@ -42,10 +45,11 @@ type sessionModel struct {
 	historyIndex   int
 	historyDraft   string
 
-	compose       composeState
-	draftTitle    string
-	draftLines    []string
-	draftThreadID int
+	compose          composeState
+	draftTitle       string
+	draftLines       []string
+	draftThreadID    int
+	draftDMRecipient string
 
 	worldRoomID     int
 	worldEvents     <-chan service.WorldMessage
@@ -278,7 +282,9 @@ func (m *sessionModel) currentPrompt() string {
 	switch m.compose {
 	case composeNewTitle:
 		return "Topic title: "
-	case composeNewBody, composeReplyBody:
+	case composeDMSubject:
+		return "Subject: "
+	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
 		return "| "
 	default:
 		return m.prompt()
@@ -652,7 +658,15 @@ func (m *sessionModel) handleComposition(line string) {
 		m.draftTitle = strings.TrimSpace(line)
 		m.compose = composeNewBody
 		m.addOutput("Topic body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	case composeNewBody, composeReplyBody:
+	case composeDMSubject:
+		if strings.TrimSpace(line) == "" {
+			m.addOutput("A subject is required.")
+			return
+		}
+		m.draftTitle = strings.TrimSpace(line)
+		m.compose = composeDMBody
+		m.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
+	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
 		if line == "." {
 			m.finishComposition()
 			return
@@ -669,6 +683,8 @@ func (m *sessionModel) handleComposition(line string) {
 func (m *sessionModel) finishComposition() {
 	body := strings.Join(m.draftLines, "\n")
 	switch m.compose {
+	case composeDMBody, composeDMReplyBody:
+		m.finishDMComposition(body)
 	case composeNewBody:
 		board, ok := m.currentBoard()
 		if !ok {
@@ -706,7 +722,7 @@ func (m *sessionModel) finishComposition() {
 
 func (m *sessionModel) resetComposition() {
 	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
-	m.draftThreadID = 0
+	m.draftThreadID, m.draftDMRecipient = 0, ""
 	m.input.Prompt = m.currentPrompt()
 }
 

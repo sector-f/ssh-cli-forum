@@ -16,6 +16,8 @@ type testConversationAccess struct {
 	service.ConversationAccess
 	all      []service.ConversationListing
 	messages []service.ConversationMessage
+	started  []string
+	sent     []sentMessage
 }
 
 func newTestConversationAccess() *testConversationAccess {
@@ -138,5 +140,114 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 		if _, err := fs.Resolve(fs.root, bad); !errors.Is(err, errNoEnt) && !errors.Is(err, service.ErrConversationNotFound) {
 			t.Errorf("Resolve(%q) error = %v, want not found", bad, err)
 		}
+	}
+}
+
+// sentMessage records a SendMessage call made through the fake.
+type sentMessage struct {
+	displayID int
+	body      string
+}
+
+func (a *testConversationAccess) StartConversation(_ context.Context, other, subject string) (int, error) {
+	a.started = append(a.started, other+": "+subject)
+	return 4, nil
+}
+
+func (a *testConversationAccess) SendMessage(_ context.Context, displayID int, body string) error {
+	a.sent = append(a.sent, sentMessage{displayID, body})
+	return nil
+}
+
+func newDMSession() (*sessionModel, *testConversationAccess) {
+	alice := service.User{ID: 1, Username: "alice", Role: service.RoleMember, Status: service.StatusActive}
+	access := newTestConversationAccess()
+	model := &sessionModel{
+		ctx: context.Background(), user: alice, conversations: access,
+		users:    &testUserSession{actor: alice, profiles: []service.UserProfile{{Username: "alice"}, {Username: "bob"}}},
+		world:    &testWorldAccess{userRoom: service.WorldRoom{ID: 5}},
+		location: rootNode(),
+	}
+	return model, access
+}
+
+func typeLines(m *sessionModel, lines ...string) {
+	for _, line := range lines {
+		m.handleComposition(line)
+	}
+}
+
+func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
+	m, access := newDMSession()
+	m.execute("msg bob")
+	if m.compose != composeDMSubject {
+		t.Fatalf("compose state = %v, want subject prompt", m.compose)
+	}
+	typeLines(m, "Lunch", "Fancy lunch?", "second line", ".")
+
+	if len(access.started) != 1 || access.started[0] != "bob: Lunch" {
+		t.Fatalf("started = %v", access.started)
+	}
+	if len(access.sent) != 1 || access.sent[0] != (sentMessage{4, "Fancy lunch?\nsecond line"}) {
+		t.Fatalf("sent = %+v", access.sent)
+	}
+	output := strings.Join(m.output, "\n")
+	if !strings.Contains(output, "Message sent. Conversation at /self/messages/4") {
+		t.Errorf("missing confirmation:\n%s", output)
+	}
+	if m.currentLocation().Path() != "/" || m.compose != composeNone {
+		t.Errorf("user moved to %s or is still composing (%v)", m.currentLocation().Path(), m.compose)
+	}
+}
+
+func TestMsgRejectsSelfAndUnknownUsers(t *testing.T) {
+	m, _ := newDMSession()
+	m.execute("msg alice")
+	m.execute("msg nobody")
+	if m.compose != composeNone {
+		t.Fatalf("compose state = %v, want none", m.compose)
+	}
+	output := strings.Join(m.output, "\n")
+	if !strings.Contains(output, service.ErrConversationWithSelf.Error()) || !strings.Contains(output, service.ErrUserNotFound.Error()) {
+		t.Errorf("expected self and unknown-user errors:\n%s", output)
+	}
+}
+
+func TestMsgWithEmptyBodyCreatesNothing(t *testing.T) {
+	m, access := newDMSession()
+	m.execute("msg bob")
+	typeLines(m, "Lunch", ".")
+	if len(access.started) != 0 || len(access.sent) != 0 {
+		t.Fatalf("empty message created a conversation: %v %v", access.started, access.sent)
+	}
+	if !strings.Contains(strings.Join(m.output, "\n"), service.ErrEmptyConversationMessage.Error()) {
+		t.Errorf("missing empty-message error:\n%s", strings.Join(m.output, "\n"))
+	}
+}
+
+func TestMsgCanBeCancelled(t *testing.T) {
+	m, access := newDMSession()
+	m.execute("msg bob")
+	typeLines(m, "Lunch", "text", "/cancel")
+	if m.compose != composeNone || m.draftDMRecipient != "" || len(access.started) != 0 {
+		t.Fatalf("cancel left state behind: compose=%v recipient=%q started=%v", m.compose, m.draftDMRecipient, access.started)
+	}
+}
+
+func TestReplyInsideConversationSendsToIt(t *testing.T) {
+	m, access := newDMSession()
+	m.location = &pathNode{name: "1", object: conversationObject{displayID: 1}, parent: rootNode()}
+	m.execute("reply")
+	typeLines(m, "Sure.", ".")
+	if len(access.sent) != 1 || access.sent[0] != (sentMessage{1, "Sure."}) {
+		t.Fatalf("sent = %+v", access.sent)
+	}
+
+	// Outside a conversation reply is not available.
+	m.location = rootNode()
+	m.output = nil
+	m.execute("reply")
+	if m.compose != composeNone {
+		t.Fatalf("reply started composing at the root")
 	}
 }

@@ -119,6 +119,11 @@ func commandRegistry() []command {
 			}),
 		},
 		{
+			Name: "msg", Group: "Messages", Description: "Start a private conversation with a member.",
+			Arguments: []commandArgument{argument("username", "Member to message.")},
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.startDM(args) }),
+		},
+		{
 			Name: "delete-topic", Group: "Posting", Description: "Delete a topic you authored by ID.",
 			Arguments: []commandArgument{argument("topic-id", "Topic to delete.").completedBy(completeRecentTopicIDs)},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
