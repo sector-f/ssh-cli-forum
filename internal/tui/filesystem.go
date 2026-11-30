@@ -74,7 +74,7 @@ type displayable interface {
 // inheritedCommandProvider is an optional interface for a directory whose
 // commands should stay available throughout its subtree, not only while it is
 // the current location — for example the world "room" commands remain usable
-// inside a room's items/ and doors/ directories.
+// inside a room's items/ directory.
 type inheritedCommandProvider interface {
 	// InheritedCommands returns the commands propagated to every descendant
 	// location. It does not affect the commands each child owns via Commands.
@@ -95,9 +95,7 @@ var (
 	_ inheritedCommandProvider = (*roomObject)(nil)
 
 	_ directory   = (*itemsDirectory)(nil)
-	_ directory   = (*doorsDirectory)(nil)
 	_ displayable = (*itemObject)(nil)
-	_ displayable = (*doorObject)(nil)
 
 	_ directory   = (*boardsDirectory)(nil)
 	_ displayable = (*boardsDirectory)(nil)
@@ -356,7 +354,6 @@ func (roomObject) InheritedCommands() []command { return roomCommands() }
 
 func (r roomObject) Children() []filesystemEntry {
 	return []filesystemEntry{
-		{name: "doors", object: doorsDirectory{roomID: r.id}},
 		{name: "items", object: itemsDirectory{roomID: r.id}},
 	}
 }
@@ -371,10 +368,6 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 	items, err := world.ListItems(fs.model.ctx, r.id)
-	if err != nil {
-		return "", err
-	}
-	doors, err := world.ListDoors(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
@@ -394,14 +387,6 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	} else {
 		for _, item := range items {
 			fmt.Fprintf(&content, "  %s\n", item.Name)
-		}
-	}
-	content.WriteString("Doors:\n")
-	if len(doors) == 0 {
-		content.WriteString("  (none)\n")
-	} else {
-		for _, door := range doors {
-			fmt.Fprintf(&content, "  %s -> %s\n", door.Name, door.TargetRoomName)
 		}
 	}
 	content.WriteString("People:\n")
@@ -467,59 +452,6 @@ func (i itemObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%s\n%s\n%s\nPlaced by %s.", item.Name, strings.Repeat("-", len([]rune(item.Name))), item.Description, item.Creator), nil
-}
-
-type doorsDirectory struct {
-	roomID int
-}
-
-func (doorsDirectory) Commands() []command { return nil }
-
-func (d doorsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	door, err := world.GetDoorBySlug(fs.model.ctx, d.roomID, name)
-	if err != nil {
-		return nil, err
-	}
-	return doorObject{roomID: d.roomID, slug: door.Slug}, nil
-}
-
-func (d doorsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
-	doors, err := world.ListDoors(fs.model.ctx, d.roomID)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]filesystemEntry, 0, len(doors))
-	for _, door := range doors {
-		entries = append(entries, filesystemEntry{name: door.Slug, object: doorObject{roomID: d.roomID, slug: door.Slug}})
-	}
-	return entries, nil
-}
-
-type doorObject struct {
-	roomID int
-	slug   string
-}
-
-func (doorObject) Commands() []command { return nil }
-
-func (d doorObject) Display(fs virtualFilesystem) (string, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return "", err
-	}
-	door, err := world.GetDoorBySlug(fs.model.ctx, d.roomID, d.slug)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s\nLeads to %s (/world/rooms/%s).", door.Name, door.TargetRoomName, door.TargetRoomSlug), nil
 }
 
 type boardsDirectory struct{}

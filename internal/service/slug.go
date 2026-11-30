@@ -2,7 +2,7 @@ package service
 
 import "strings"
 
-// Slugify normalizes a human-readable name (board, room, door, item) to a
+// Slugify normalizes a human-readable name (board, room, item) to a
 // URL-safe component.
 func Slugify(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))

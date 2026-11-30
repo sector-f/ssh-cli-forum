@@ -16,10 +16,6 @@ var (
 	ErrRoomExists             = errors.New("a room with that name already exists")
 	ErrRoomNameInvalid        = errors.New("room name is invalid")
 	ErrRoomDescriptionTooLong = errors.New("room description is too long")
-	ErrDoorNotFound           = errors.New("door not found")
-	ErrDoorExists             = errors.New("a door with that name already exists")
-	ErrDoorNameInvalid        = errors.New("door name is invalid")
-	ErrDoorTargetInvalid      = errors.New("a door must lead to a different room")
 	ErrItemNotFound           = errors.New("item not found")
 	ErrItemExists             = errors.New("an item with that name already exists")
 	ErrItemNameInvalid        = errors.New("item name is invalid")
@@ -49,16 +45,6 @@ type WorldRoom struct {
 	CreatedAt   time.Time
 }
 
-type WorldDoor struct {
-	ID             int
-	RoomID         int
-	TargetRoomID   int
-	Slug           string
-	Name           string
-	TargetRoomSlug string
-	TargetRoomName string
-}
-
 type WorldItem struct {
 	ID          int
 	RoomID      int
@@ -76,9 +62,6 @@ type WorldStore interface {
 	GetWorldRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
 	GetWorldRoomByID(ctx context.Context, id int) (WorldRoom, error)
 	UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error
-	CreateWorldDoorPair(ctx context.Context, roomID, targetRoomID int, name, slug, returnName, returnSlug string, createdBy int) error
-	ListWorldDoors(ctx context.Context, roomID int) ([]WorldDoor, error)
-	GetWorldDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error)
 	CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error
 	ListWorldItems(ctx context.Context, roomID int) ([]WorldItem, error)
 	GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
@@ -91,9 +74,6 @@ type WorldAccess interface {
 	GetRoomBySlug(ctx context.Context, slug string) (WorldRoom, error)
 	CreateRoom(ctx context.Context, name, description string) (WorldRoom, error)
 	SetRoomDescription(ctx context.Context, roomID int, description string) error
-	CreateDoor(ctx context.Context, roomID int, name, targetSlug, returnName string) error
-	ListDoors(ctx context.Context, roomID int) ([]WorldDoor, error)
-	GetDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error)
 	CreateItem(ctx context.Context, roomID int, name, description string) error
 	ListItems(ctx context.Context, roomID int) ([]WorldItem, error)
 	GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
@@ -188,59 +168,6 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 
 func (s *WorldSession) roomByID(ctx context.Context, roomID int) (WorldRoom, error) {
 	return s.store.GetWorldRoomByID(ctx, roomID)
-}
-
-func (s *WorldSession) CreateDoor(ctx context.Context, roomID int, name, targetSlug, returnName string) error {
-	user, err := s.actor(ctx)
-	if err != nil {
-		return err
-	}
-	room, err := s.roomByID(ctx, roomID)
-	if err != nil {
-		return err
-	}
-	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
-		return err
-	}
-	target, err := s.store.GetWorldRoomBySlug(ctx, Slugify(targetSlug))
-	if err != nil {
-		return err
-	}
-	if room.ID == target.ID {
-		return ErrDoorTargetInvalid
-	}
-
-	name = strings.TrimSpace(name)
-	if strings.TrimSpace(returnName) == "" {
-		returnName = room.Name
-	}
-	returnName = strings.TrimSpace(returnName)
-	slug, reverseSlug := Slugify(name), Slugify(returnName)
-	if name == "" || returnName == "" || slug == "" || reverseSlug == "" ||
-		len([]rune(name)) > WorldNameMaxLength || len([]rune(returnName)) > WorldNameMaxLength {
-		return ErrDoorNameInvalid
-	}
-	return s.store.CreateWorldDoorPair(ctx, room.ID, target.ID, name, slug, returnName, reverseSlug, user.ID)
-}
-
-func (s *WorldSession) ListDoors(ctx context.Context, roomID int) ([]WorldDoor, error) {
-	if _, err := s.actor(ctx); err != nil {
-		return nil, err
-	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
-		return nil, err
-	}
-	return s.store.ListWorldDoors(ctx, roomID)
-}
-
-func (s *WorldSession) GetDoorBySlug(ctx context.Context, roomID int, slug string) (WorldDoor, error) {
-	if _, err := s.actor(ctx); err != nil {
-		return WorldDoor{}, err
-	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
-		return WorldDoor{}, err
-	}
-	return s.store.GetWorldDoorBySlug(ctx, roomID, Slugify(slug))
 }
 
 func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, description string) error {

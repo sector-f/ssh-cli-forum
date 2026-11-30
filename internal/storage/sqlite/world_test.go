@@ -40,21 +40,6 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lounge, err := bob.CreateRoom(ctx, "Community Lounge", "A place to meet.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := alice.CreateDoor(ctx, workshop.ID, "lounge", lounge.Slug, "workshop"); err != nil {
-		t.Fatal(err)
-	}
-	workshopDoors, err := alice.ListDoors(ctx, workshop.ID)
-	if err != nil || len(workshopDoors) != 1 || workshopDoors[0].TargetRoomID != lounge.ID {
-		t.Fatalf("workshop doors = %+v, error = %v", workshopDoors, err)
-	}
-	loungeDoors, err := bob.ListDoors(ctx, lounge.ID)
-	if err != nil || len(loungeDoors) != 1 || loungeDoors[0].TargetRoomID != workshop.ID {
-		t.Fatalf("lounge doors = %+v, error = %v", loungeDoors, err)
-	}
 
 	// A second SSH session for the same account must not be able to speak
 	// in a room that only the first session has entered.
@@ -88,9 +73,6 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	}
 	if err := bob.SetRoomDescription(ctx, workshop.ID, "Changed by a visitor"); err != service.ErrPermissionDenied {
 		t.Fatalf("visitor description update error = %v, want permission denied", err)
-	}
-	if err := bob.CreateDoor(ctx, workshop.ID, "back door", lounge.Slug, "back"); err != service.ErrPermissionDenied {
-		t.Fatalf("visitor door creation error = %v, want permission denied", err)
 	}
 	if err := bob.DeleteItem(ctx, workshop.ID, "strange-device"); err != nil {
 		t.Fatalf("item creator should be able to remove their item: %v", err)
@@ -126,13 +108,6 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	if err := alice.CreateItem(ctx, room.ID, "note", "A note left behind."); err != nil {
 		t.Fatal(err)
 	}
-	destination, err := alice.CreateRoom(ctx, "Destination", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := alice.CreateDoor(ctx, room.ID, "exit", destination.Slug, "entrance"); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -152,14 +127,5 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	items, err := reopened.ListWorldItems(ctx, persisted.ID)
 	if err != nil || len(items) != 1 || items[0].Description != "A note left behind." {
 		t.Fatalf("persisted items = %+v, error = %v", items, err)
-	}
-
-	persistedDoors, err := reopened.ListWorldDoors(ctx, persisted.ID)
-	if err != nil || len(persistedDoors) != 1 || persistedDoors[0].TargetRoomSlug != destination.Slug {
-		t.Fatalf("persisted doors = %+v, error = %v", persistedDoors, err)
-	}
-	persistedReturnDoors, err := reopened.ListWorldDoors(ctx, destination.ID)
-	if err != nil || len(persistedReturnDoors) != 1 || persistedReturnDoors[0].TargetRoomSlug != persisted.Slug {
-		t.Fatalf("persisted reciprocal doors = %+v, error = %v", persistedReturnDoors, err)
 	}
 }

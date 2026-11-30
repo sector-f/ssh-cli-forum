@@ -119,7 +119,7 @@ The forum is organized as a browsable path tree:
 - `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile.
 - `/world` contains the shared world. Use `cd /world` to create rooms and `show` to list the rooms.
-- `/world/rooms/<slug>` is a room. Its `items/` and `doors/` directories expose the things in the room and its connections.
+- `/world/rooms/<slug>` is a room. Its `items/` directory exposes the things in the room.
 
 For example, these commands display the topics in the General Discussion board and open topic 42:
 
@@ -141,7 +141,7 @@ From inside a topic, run `reply` and enter the reply body using the same period 
 
 ### Shared world
 
-The shared world starts empty. Members can create rooms, connect rooms with bidirectional doors, leave described items for others to discover, and talk with people in the same room. Rooms, doors, and items persist across sessions and server restarts. Room occupancy and room conversation are live: people appear in a room only while connected there, and room messages are not stored as history.
+The shared world starts empty. Members can create rooms, leave described items for others to discover, and talk with people in the same room. Rooms and items persist across sessions and server restarts. Room occupancy and room conversation are live: people appear in a room only while connected there, and room messages are not stored as history.
 
 From `/world`, create a room with `create-room`:
 
@@ -160,15 +160,7 @@ examine strange-device
 say Hello, everyone.
 ```
 
-To connect the Workshop to an existing room named `community-lounge`, create a door:
-
-```text
-create-door lounge community-lounge workshop
-```
-
-This creates the `lounge` door in the Workshop and a reciprocal `workshop` door in the Community Lounge. Use `go lounge` to travel through it. You can also browse `items/` and `doors/` with `ls` and `show`.
-
-Every member can create rooms and place items in any room. A room's owner can change its description with `describe` and create doors from it. The member who placed an item can remove it with `remove-item`; the room owner and administrators can remove any item in that room.
+Every member can create rooms and place items in any room. A room's owner can change its description with `describe`. The member who placed an item can remove it with `remove-item`; the room owner and administrators can remove any item in that room.
 
 ## Administrator commands
 

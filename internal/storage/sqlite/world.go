@@ -75,60 +75,6 @@ func (s *Store) UpdateWorldRoomDescription(ctx context.Context, roomID int, desc
 	return err
 }
 
-func (s *Store) CreateWorldDoorPair(ctx context.Context, roomID, targetRoomID int, name, slug, returnName, returnSlug string, createdBy int) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := nowText()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO world_doors (room_id, target_room_id, slug, name, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, roomID, targetRoomID, slug, name, createdBy, now); err != nil {
-		if isUniqueConstraint(err) {
-			return service.ErrDoorExists
-		}
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO world_doors (room_id, target_room_id, slug, name, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, targetRoomID, roomID, returnSlug, returnName, createdBy, now); err != nil {
-		if isUniqueConstraint(err) {
-			return service.ErrDoorExists
-		}
-		return err
-	}
-	return tx.Commit()
-}
-
-const worldDoorSelect = `SELECT d.id, d.room_id, d.target_room_id, d.slug, d.name, target.slug, target.name
-	FROM world_doors d JOIN world_rooms target ON target.id = d.target_room_id`
-
-func (s *Store) ListWorldDoors(ctx context.Context, roomID int) ([]service.WorldDoor, error) {
-	rows, err := s.db.QueryContext(ctx, worldDoorSelect+" WHERE d.room_id = ? ORDER BY d.name COLLATE NOCASE", roomID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var doors []service.WorldDoor
-	for rows.Next() {
-		var door service.WorldDoor
-		if err := rows.Scan(&door.ID, &door.RoomID, &door.TargetRoomID, &door.Slug, &door.Name, &door.TargetRoomSlug, &door.TargetRoomName); err != nil {
-			return nil, err
-		}
-		doors = append(doors, door)
-	}
-	return doors, rows.Err()
-}
-
-func (s *Store) GetWorldDoorBySlug(ctx context.Context, roomID int, slug string) (service.WorldDoor, error) {
-	var door service.WorldDoor
-	err := s.db.QueryRowContext(ctx, worldDoorSelect+" WHERE d.room_id = ? AND d.slug = ? COLLATE NOCASE", roomID, slug).
-		Scan(&door.ID, &door.RoomID, &door.TargetRoomID, &door.Slug, &door.Name, &door.TargetRoomSlug, &door.TargetRoomName)
-	if errors.Is(err, sql.ErrNoRows) {
-		return service.WorldDoor{}, service.ErrDoorNotFound
-	}
-	return door, err
-}
-
 func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO world_items (room_id, slug, name, description, created_by, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`, roomID, slug, name, description, creatorID, nowText())

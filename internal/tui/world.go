@@ -35,24 +35,6 @@ func roomCommands() []command {
 			Handler:     commandCall(func(m *sessionModel, args []string) { m.sayInWorldRoom(args) }),
 		},
 		{
-			Name: "go", Group: "World",
-			Description: "Go through a door in the current room.",
-			Arguments:   []commandArgument{argument("door", "Door to go through.").completedBy(completeCurrentRoomDirectory("doors"))},
-			Handler: func(m *sessionModel, args []string) (bool, tea.Cmd) {
-				return false, m.goThroughDoor(args)
-			},
-		},
-		{
-			Name: "create-door", Group: "World",
-			Description: "Create a bidirectional door to another room.",
-			Arguments: []commandArgument{
-				argument("name", "Name of the door in this room."),
-				argument("destination-room", "Room to connect to.").completedBy(completeDirectory("/world/rooms")),
-				optionalArgument("return-door-name", "Name of the door from the other room."),
-			},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.createWorldDoor(args) }),
-		},
-		{
 			Name: "place-item", Group: "World",
 			Description: "Place an item in the current room.",
 			Arguments: []commandArgument{
@@ -145,42 +127,6 @@ func (m *sessionModel) sayInWorldRoom(args []string) {
 	if err := m.world.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 	}
-}
-
-func (m *sessionModel) goThroughDoor(args []string) tea.Cmd {
-	room, ok := m.requireWorldRoom()
-	if !ok {
-		return nil
-	}
-	door, err := m.world.GetDoorBySlug(m.ctx, room.id, args[0])
-	if err != nil {
-		m.fail(err)
-		return nil
-	}
-	target, err := m.filesystem().Resolve(m.filesystem().Root(), "/world/rooms/"+door.TargetRoomSlug)
-	if err != nil {
-		m.fail(err)
-		return nil
-	}
-	m.location = target
-	m.addOutput("You go through " + door.Name + " and enter " + door.TargetRoomName + ".")
-	return m.syncWorldPresence()
-}
-
-func (m *sessionModel) createWorldDoor(args []string) {
-	room, ok := m.requireWorldRoom()
-	if !ok {
-		return
-	}
-	returnName := ""
-	if len(args) == 3 {
-		returnName = args[2]
-	}
-	if err := m.world.CreateDoor(m.ctx, room.id, args[0], args[1], returnName); err != nil {
-		m.fail(err)
-		return
-	}
-	m.addOutput(fmt.Sprintf("Created a bidirectional door: %s -> %s", args[0], args[1]))
 }
 
 func (m *sessionModel) placeWorldItem(args []string) {

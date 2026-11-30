@@ -93,23 +93,13 @@ func TestWorldRoomManagementUsesOwnerOrAdminCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	destination, err := bob.CreateRoom(ctx, "Destination", "")
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	if err := bob.SetRoomDescription(ctx, workshop.ID, "A visitor edit."); !errors.Is(err, service.ErrPermissionDenied) {
 		t.Fatalf("visitor SetRoomDescription() error = %v, want %v", err, service.ErrPermissionDenied)
 	}
-	if err := bob.CreateDoor(ctx, workshop.ID, "door", destination.Slug, "return"); !errors.Is(err, service.ErrPermissionDenied) {
-		t.Fatalf("visitor CreateDoor() error = %v, want %v", err, service.ErrPermissionDenied)
-	}
 
 	if err := admin.SetRoomDescription(ctx, workshop.ID, "Updated by an administrator."); err != nil {
 		t.Fatalf("administrator SetRoomDescription() error = %v", err)
-	}
-	if err := admin.CreateDoor(ctx, workshop.ID, "admin door", destination.Slug, "admin return"); err != nil {
-		t.Fatalf("administrator CreateDoor() error = %v", err)
 	}
 
 	if err := bob.CreateItem(ctx, workshop.ID, "note", "An item placed by a visitor."); err != nil {

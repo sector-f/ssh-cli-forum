@@ -204,10 +204,6 @@ func (w *testWorldAccess) ListItems(context.Context, int) ([]service.WorldItem, 
 	return nil, nil
 }
 
-func (w *testWorldAccess) ListDoors(context.Context, int) ([]service.WorldDoor, error) {
-	return nil, nil
-}
-
 func (w *testWorldAccess) Occupants(context.Context, int) ([]service.WorldOccupant, error) {
 	return nil, nil
 }

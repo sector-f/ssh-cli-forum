@@ -29,7 +29,7 @@ func TestWorldCommandScopes(t *testing.T) {
 
 	atRoom := &sessionModel{user: service.User{Role: service.RoleMember}, location: room}
 	roomCommands := commandNamesForContext(atRoom)
-	for _, name := range []string{"look", "say", "go", "create-door", "place-item"} {
+	for _, name := range []string{"look", "say", "place-item"} {
 		if !contains(roomCommands, name) {
 			t.Errorf("room commands are missing %q: %v", name, roomCommands)
 		}
@@ -40,7 +40,7 @@ func TestWorldCommandScopes(t *testing.T) {
 
 	insideItems := &sessionModel{user: service.User{Role: service.RoleMember}, location: items}
 	itemCommands := commandNamesForContext(insideItems)
-	for _, name := range []string{"look", "say", "go", "place-item"} {
+	for _, name := range []string{"look", "say", "place-item"} {
 		if !contains(itemCommands, name) {
 			t.Errorf("room commands were not inherited by /items: missing %q in %v", name, itemCommands)
 		}
