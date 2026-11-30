@@ -43,15 +43,17 @@ func newBudgetBucket(perSecond, burst time.Duration, now time.Time) *tokenBucket
 }
 
 // refill adds the credit earned between the last refill and now. A clock that
-// does not advance adds nothing; one that runs backwards is re-anchored at now
-// without changing the level.
+// does not advance, or that is behind an earlier reading, adds nothing and does
+// not move the bucket's clock back, so the same interval can never be credited
+// twice.
 func (b *tokenBucket) refill(now time.Time) {
 	elapsed := now.Sub(b.last)
+	if elapsed <= 0 {
+		return
+	}
 	b.last = now
-	if elapsed <= 0 || b.level >= b.capacity {
-		if b.level >= b.capacity {
-			b.level, b.carry = b.capacity, 0
-		}
+	if b.level >= b.capacity {
+		b.level, b.carry = b.capacity, 0
 		return
 	}
 	// total = elapsed*num + carry as a 128-bit value, so no clock jump overflows.

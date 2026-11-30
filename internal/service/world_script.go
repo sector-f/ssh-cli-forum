@@ -36,8 +36,15 @@ type WorldScriptConfig struct {
 	// resets the count; a plain error neither advances nor resets it. Memory
 	// violations disable a script immediately and do not use this count.
 	MaxConsecutiveTimeouts int
-	MaxAllocBytes          uint64 // bytes one handler may allocate (script default, 64 MB)
-	MaxStateBytes          int    // bytes of data a script may retain (script default, 4 MB)
+	// OwnerCPUPerSecond and OwnerCPUBurst are each member's script CPU budget. An
+	// object's owner (an item's creator, a room's owner) earns OwnerCPUPerSecond
+	// (50ms) of handler time per second, up to OwnerCPUBurst (500ms, starting
+	// full), and every handler run by any of their objects is charged against it.
+	// While it is at or below zero their objects' events are dropped.
+	OwnerCPUPerSecond time.Duration
+	OwnerCPUBurst     time.Duration
+	MaxAllocBytes     uint64 // bytes one handler may allocate (script default, 64 MB)
+	MaxStateBytes     int    // bytes of data a script may retain (script default, 4 MB)
 }
 
 func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
@@ -77,11 +84,21 @@ func (c WorldScriptConfig) withDefaults() WorldScriptConfig {
 	if c.MaxConsecutiveTimeouts <= 0 {
 		c.MaxConsecutiveTimeouts = 5
 	}
+	if c.OwnerCPUPerSecond <= 0 {
+		c.OwnerCPUPerSecond = 50 * time.Millisecond
+	}
+	if c.OwnerCPUBurst <= 0 {
+		c.OwnerCPUBurst = 500 * time.Millisecond
+	}
 	return c
 }
 
 // ErrScriptRuntimeStopped is returned by runtime calls after Stop.
 var ErrScriptRuntimeStopped = errors.New("script runtime is not running")
+
+// ErrScriptBusy is returned when an item's owner has used up their script CPU
+// budget, so the request was not run.
+var ErrScriptBusy = errors.New("that item is busy right now; try again in a moment")
 
 const (
 	scriptInboxSize   = 1024
@@ -100,6 +117,7 @@ type objectKey struct {
 type scriptObject struct {
 	key      objectKey
 	name     string
+	ownerID  int    // whose CPU budget pays for this object: an item's creator, a room's owner
 	source   string // the source this object was loaded from; trip disables only this version
 	script   *script.Script
 	log      *scriptLog
@@ -110,6 +128,10 @@ type scriptObject struct {
 	// (prune) or the room is reloaded.
 	timeouts int
 	tripped  bool
+
+	// starved is set once the log has said that events are being dropped for lack
+	// of owner budget, and cleared by the next event that is allowed to run.
+	starved bool
 }
 
 // WorldScriptRuntime owns every Lua state. A single goroutine (run) touches
@@ -134,6 +156,13 @@ type WorldScriptRuntime struct {
 	// re-saving a script does not refill the bucket. Emitters only run inside
 	// script handlers, which only run on the run loop goroutine.
 	limits map[objectKey]*outputState
+	// owners holds each script owner's CPU budget, by user ID. Entries appear when
+	// the owner's first object loads and are removed by sweepOwners once the
+	// bucket is full again and the owner has nothing loaded, so the map is bounded
+	// by the owners of loaded objects plus those still repaying a debt. A bucket
+	// that is not yet full is never discarded: deactivating a room must not wipe an
+	// overspent budget.
+	owners map[int]*tokenBucket
 
 	logMu sync.Mutex
 	logs  map[objectKey]*scriptLog
@@ -150,6 +179,7 @@ func NewWorldScriptRuntime(store WorldStore, hub *WorldHub, cfg WorldScriptConfi
 		done:   make(chan struct{}),
 		rooms:  make(map[int][]*scriptObject),
 		limits: make(map[objectKey]*outputState),
+		owners: make(map[int]*tokenBucket),
 		logs:   make(map[objectKey]*scriptLog),
 	}
 	rt.ctx, rt.stop = context.WithCancel(context.Background())
@@ -300,7 +330,7 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		return nil
 	}
 	if room.ScriptEnabled && room.Script != "" {
-		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerRoom, room.ID}, room.Name, room.Script); obj != nil {
+		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerRoom, room.ID}, room.OwnerID, room.Name, room.Script); obj != nil {
 			objects = append(objects, obj)
 		}
 	}
@@ -312,14 +342,14 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		if !item.ScriptEnabled || item.Script == "" {
 			continue
 		}
-		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerItem, item.ID}, item.Name, item.Script); obj != nil {
+		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerItem, item.ID}, item.CreatorID, item.Name, item.Script); obj != nil {
 			objects = append(objects, obj)
 		}
 	}
 	return objects
 }
 
-func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectKey, name, source string) *scriptObject {
+func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectKey, ownerID int, name, source string) *scriptObject {
 	log := rt.logFor(key)
 	limit := rt.limits[key]
 	if limit == nil {
@@ -327,15 +357,20 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 		rt.limits[key] = limit
 	}
 	emitter := &objectEmitter{rt: rt, roomID: roomID, name: name, log: log, out: limit}
+	// Loading runs the script's top level, which can be expensive, so it is
+	// charged to the owner like a handler: an expensive load starves the owner's
+	// later events instead of being free.
+	start := time.Now()
 	s, err := script.New(source, script.Options{
 		Name: name, Room: room.Name, Timeout: rt.cfg.Timeout, MaxEmits: rt.cfg.MaxEmits,
 		MaxAllocBytes: rt.cfg.MaxAllocBytes, MaxStateBytes: rt.cfg.MaxStateBytes,
 	}, &objectStore{rt: rt, key: key}, emitter)
+	rt.charge(ownerID, start)
 	if err != nil {
 		log.add("script failed to load: " + err.Error())
 		return nil
 	}
-	obj := &scriptObject{key: key, name: name, source: source, script: s, log: log}
+	obj := &scriptObject{key: key, name: name, ownerID: ownerID, source: source, script: s, log: log}
 	obj.schedule(rt, time.Now())
 	return obj
 }
@@ -353,14 +388,76 @@ func (o *scriptObject) schedule(rt *WorldScriptRuntime, now time.Time) {
 	o.nextTick = now.Add(every)
 }
 
+// budget returns owner's CPU bucket, creating it full on first use.
+func (rt *WorldScriptRuntime) budget(owner int, now time.Time) *tokenBucket {
+	b := rt.owners[owner]
+	if b == nil {
+		b = newBudgetBucket(rt.cfg.OwnerCPUPerSecond, rt.cfg.OwnerCPUBurst, now)
+		rt.owners[owner] = b
+	}
+	return b
+}
+
+// charge subtracts the wall-clock time since start from owner's budget.
+//
+// Wall-clock time, not CPU time, is the right measure here: the run loop is a
+// single goroutine, so everything a handler waits on (including the database
+// round trips behind self:get/self:set) delays every other room just as much as
+// computing does. The bucket may go negative; a handler can overspend by up to
+// its timeout.
+func (rt *WorldScriptRuntime) charge(owner int, start time.Time) {
+	now := time.Now()
+	rt.budget(owner, start).spend(now, now.Sub(start))
+}
+
+// sweepOwners forgets the budgets of owners that have nothing loaded and whose
+// bucket has recovered completely. Forgetting such a bucket loses nothing: a
+// new one starts full, which is what this one would be.
+func (rt *WorldScriptRuntime) sweepOwners(now time.Time) {
+	var idle []int
+	for owner, b := range rt.owners {
+		if b.full(now) {
+			idle = append(idle, owner)
+		}
+	}
+	if len(idle) == 0 {
+		return
+	}
+	for _, objects := range rt.rooms {
+		for _, obj := range objects {
+			for i, owner := range idle {
+				if owner == obj.ownerID && !obj.tripped {
+					idle = append(idle[:i], idle[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	for _, owner := range idle {
+		delete(rt.owners, owner)
+	}
+}
+
 func (rt *WorldScriptRuntime) dispatch(obj *scriptObject, ev script.Event) error {
 	if obj.tripped {
 		return nil
 	}
+	start := time.Now()
+	if !rt.budget(obj.ownerID, start).positive(start) {
+		// Out of budget: the event is dropped, not queued, and the handler never
+		// runs, so this is not a failure for the circuit breaker.
+		if !obj.starved {
+			obj.starved = true
+			obj.log.add("owner CPU budget exhausted; events dropped until it refills")
+		}
+		return ErrScriptBusy
+	}
+	obj.starved = false
 	if ev.Now == 0 {
-		ev.Now = time.Now().Unix()
+		ev.Now = start.Unix()
 	}
 	err := obj.script.Dispatch(ev)
+	rt.charge(obj.ownerID, start)
 	if err == nil {
 		obj.timeouts = 0
 		return nil
@@ -465,6 +562,7 @@ func (rt *WorldScriptRuntime) tick(now time.Time) {
 		}
 		rt.prune(roomID) // reassigning an existing key while ranging is safe
 	}
+	rt.sweepOwners(time.Now()) // not the ticker's reading: it can predate the buckets' own
 }
 
 func (rt *WorldScriptRuntime) findObject(roomID int, key objectKey) *scriptObject {
@@ -523,6 +621,9 @@ func (rt *WorldScriptRuntime) UseItem(ctx context.Context, roomID, itemID int, a
 		}
 		err := rt.dispatch(obj, script.Event{Kind: "verb", Actor: actor, Verb: verb, Args: args})
 		rt.prune(roomID)
+		if errors.Is(err, ErrScriptBusy) {
+			return ErrScriptBusy
+		}
 		if err != nil {
 			return ErrScriptFailed
 		}

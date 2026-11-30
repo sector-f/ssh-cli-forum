@@ -29,6 +29,7 @@ type scriptWorld struct {
 	usedSlug    string
 	usedVerb    string
 	usedArgs    []string
+	useErr      error
 	setCalls    []scriptSave
 	roomSaves   []scriptSave
 }
@@ -55,7 +56,7 @@ func (w *scriptWorld) ExamineItem(_ context.Context, _ int, slug string) (servic
 func (w *scriptWorld) ItemVerbs(context.Context, int, string) ([]string, error) { return w.verbs, nil }
 func (w *scriptWorld) UseItem(_ context.Context, _ int, slug, verb string, args []string) error {
 	w.usedSlug, w.usedVerb, w.usedArgs = slug, verb, args
-	return nil
+	return w.useErr
 }
 func (w *scriptWorld) ItemScript(context.Context, int, string) (string, bool, error) {
 	return w.source, w.enabled, nil
@@ -114,6 +115,15 @@ func TestUseCommandPassesVerbAndArguments(t *testing.T) {
 	}
 	if len(m.output) != 0 {
 		t.Fatalf("use printed %q, want nothing (output arrives as world events)", m.output)
+	}
+}
+
+func TestUseCommandExplainsABusyItem(t *testing.T) {
+	m := newScriptModel(&scriptWorld{useErr: service.ErrScriptBusy})
+	m.execute("use guestbook sign hi")
+	want := "Error: that item is busy right now; try again in a moment"
+	if got := m.outputText(); got != want {
+		t.Fatalf("output = %q, want %q", got, want)
 	}
 }
 

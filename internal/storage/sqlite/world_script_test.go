@@ -1193,3 +1193,193 @@ func TestDisableScriptIsConditionalOnSource(t *testing.T) {
 		t.Fatalf("room after a matching disable: enabled=%v source=%q", on, src)
 	}
 }
+
+// --- per-owner CPU budget ------------------------------------------------------
+
+// itemAs places an item as owner (who becomes its creator, and so its budget
+// owner) and programs it.
+func (w *scriptWorld) itemAs(owner *service.WorldSession, name, source string) service.WorldItem {
+	w.t.Helper()
+	if err := owner.CreateItem(w.ctx, w.room.ID, name, "A scripted thing."); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := owner.SetItemScript(w.ctx, w.room.ID, service.Slugify(name), source, true); err != nil {
+		w.t.Fatalf("SetItemScript(%s): %v", name, err)
+	}
+	item, err := w.store.GetWorldItemBySlug(w.ctx, w.room.ID, service.Slugify(name))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return item
+}
+
+// itemLog is an item's script log, read as its creator.
+func (w *scriptWorld) itemLog(owner *service.WorldSession, slug string) string {
+	w.t.Helper()
+	lines, err := owner.ItemScriptLog(w.ctx, w.room.ID, slug)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// burner counts its runs in memory, then spends tens of milliseconds (a few
+// hundred under -race) without ever approaching the handler timeout.
+const burnerScript = `
+function on_say(ev)
+  self:set("n", (self:get("n") or 0) + 1)
+  for i = 1, 1500000 do end
+end
+`
+
+// budgetConfig shrinks the owner budget: a small burst that one burner run
+// overspends, and a refill rate fast enough to recover within the test.
+func budgetConfig(c *service.WorldScriptConfig) {
+	c.Timeout = 5 * time.Second
+	c.OwnerCPUBurst = 10 * time.Millisecond
+	c.OwnerCPUPerSecond = 250 * time.Millisecond
+	c.OutputBurst = 1000 // keep the output throttle out of the way
+	c.OutputInterval = time.Millisecond
+}
+
+// A member's scripts share one budget, and exhausting it must not hurt anyone
+// else: other owners' scripts, including a cheap echo, keep running promptly.
+func TestOwnerCPUBudgetIsolatesOwnersAndRefills(t *testing.T) {
+	w := newScriptWorldWith(t, budgetConfig)
+	// alice's four burners are individually harmless (well under the timeout).
+	var burners []service.WorldItem
+	for i := 1; i <= 4; i++ {
+		burners = append(burners, w.itemAs(w.alice, fmt.Sprintf("burner%d", i), burnerScript))
+	}
+	carolBurner := w.itemAs(w.carol, "carol burner", burnerScript)
+	w.itemAs(w.bob, "echo", `function on_say(ev) room.say("echo " .. ev.text) end`)
+	carol := w.join(w.carol)
+
+	const lines = 20
+	for i := 1; i <= lines; i++ {
+		if err := w.carol.Say(w.ctx, w.room.ID, fmt.Sprintf("line %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// (2) B's echo answers every line, in good time, despite A's burners.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 1; i <= lines; i++ {
+			waitFor(t, carol, "echo", fromScriptLine("[echo]", fmt.Sprintf("echo line %d", i)))
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the echo did not answer every line: it is being held up by someone else's scripts")
+	}
+
+	// (1) A's burners ran far fewer times than the 4*20 events they received.
+	ran := func() int {
+		n := 0
+		for _, b := range burners {
+			n += w.counter(b, "n")
+		}
+		return n
+	}
+	if n := ran(); n == 0 || n > lines {
+		t.Fatalf("alice's burners ran %d times for %d events; want some, but far fewer than %d", n, lines*len(burners), lines*len(burners))
+	}
+	dropped := false
+	for i := range burners {
+		if strings.Contains(w.itemLog(w.alice, fmt.Sprintf("burner%d", i+1)), "owner CPU budget exhausted") {
+			dropped = true
+		}
+	}
+	if !dropped {
+		t.Fatal("no burner's log says its events were dropped for lack of budget")
+	}
+	for i := range burners {
+		if on, _ := w.scriptEnabled(fmt.Sprintf("burner%d", i+1)); !on {
+			t.Fatalf("burner%d was disabled: dropped events must not count as failures", i+1)
+		}
+	}
+	// (4) carol is a different owner with her own budget: her burner ran too.
+	if n := w.counter(carolBurner, "n"); n == 0 {
+		t.Fatal("carol's script never ran: owners share a budget")
+	}
+	// (5) the light echo, within its owner's budget, was never throttled.
+	if log := w.itemLog(w.bob, "echo"); strings.Contains(log, "budget") {
+		t.Fatalf("a script within budget was throttled:\n%s", log)
+	}
+
+	// (3) A's scripts run again once the budget has refilled.
+	before := ran()
+	deadline := time.Now().Add(15 * time.Second)
+	for ran() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("alice's scripts never ran again after the budget should have refilled")
+		}
+		time.Sleep(50 * time.Millisecond)
+		if err := w.carol.Say(w.ctx, w.room.ID, "anyone there?"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestUseItemIsBusyWhileOwnerIsOverspentAndWorksAfterRefill(t *testing.T) {
+	w := newScriptWorldWith(t, budgetConfig)
+	w.itemAs(w.bob, "gadget", burnerScript+`
+verbs = { poke = function(ev) self:set("poked", (self:get("poked") or 0) + 1) end }
+`)
+	gadget, err := w.store.GetWorldItemBySlug(w.ctx, w.room.ID, "gadget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.join(w.alice)
+	// One chat line overspends bob's budget. The event queues ahead of the verb
+	// request, so by the time the verb is looked at, the handler has run.
+	w.say("heat up")
+	err = w.alice.UseItem(w.ctx, w.room.ID, "gadget", "poke", nil)
+	if err != service.ErrScriptBusy {
+		t.Fatalf("UseItem while the owner is overspent = %v, want ErrScriptBusy", err)
+	}
+	if n := w.counter(gadget, "poked"); n != 0 {
+		t.Fatalf("the verb ran %d times despite the busy error", n)
+	}
+	// Bob's budget is his own: other items are unaffected (alice owns none here),
+	// and after a refill the verb works.
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		err := w.alice.UseItem(w.ctx, w.room.ID, "gadget", "poke", nil)
+		if err == nil {
+			break
+		}
+		if err != service.ErrScriptBusy || time.Now().After(deadline) {
+			t.Fatalf("UseItem never recovered: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := w.counter(gadget, "poked"); n != 1 {
+		t.Fatalf("the verb ran %d times, want 1", n)
+	}
+}
+
+// Time spent loading a script is charged too: a script that is expensive at
+// load starves its own owner's events rather than being free.
+func TestExpensiveLoadIsChargedToTheOwner(t *testing.T) {
+	w := newScriptWorldWith(t, budgetConfig)
+	item := w.itemAs(w.bob, "slowstart", `
+for i = 1, 1500000 do end
+function on_say(ev) self:set("n", (self:get("n") or 0) + 1) end
+`)
+	w.join(w.alice) // activating the room loads the script, overspending bob
+	w.say("too soon")
+	deadline := time.Now().Add(15 * time.Second)
+	for w.counter(item, "n") == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the script never ran after its owner's budget should have refilled")
+		}
+		time.Sleep(50 * time.Millisecond)
+		w.say("again")
+	}
+	if !strings.Contains(w.itemLog(w.bob, "slowstart"), "owner CPU budget exhausted") {
+		t.Fatalf("the first event after an expensive load was not dropped:\n%s", w.itemLog(w.bob, "slowstart"))
+	}
+}

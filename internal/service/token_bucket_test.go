@@ -97,8 +97,12 @@ func TestOutputBucketClockGoingBackwards(t *testing.T) {
 	if b.level < 0 {
 		t.Fatalf("level went negative: %d", b.level)
 	}
-	// Time re-anchored at the earlier instant: a second later there is a token.
-	if !b.take(epoch.Add(time.Second)) {
+	// The earlier reading did not rewind the bucket's own clock, so the interval
+	// is not credited twice; a second after the latest reading there is a token.
+	if b.take(epoch.Add(10*time.Second + 999*time.Millisecond)) {
+		t.Fatal("token appeared early after a backwards reading")
+	}
+	if !b.take(epoch.Add(11 * time.Second)) {
 		t.Fatal("bucket did not recover after the clock stepped backwards")
 	}
 }
