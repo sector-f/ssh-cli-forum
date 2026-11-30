@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -144,7 +145,7 @@ func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name
 }
 
 const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at, i.script, i.script_enabled,
-	i.script_author_id, COALESCE(sa.username, ''), i.script_updated_at, i.script_disabled_reason
+	i.script_author_id, COALESCE(sa.username, ''), i.script_updated_at, i.script_disabled_reason, i.script_verbs
 	FROM world_items i JOIN users u ON u.id = i.created_by LEFT JOIN users sa ON sa.id = i.script_author_id`
 
 func (s *Store) ListWorldItems(ctx context.Context, roomID int) ([]service.WorldItem, error) {
@@ -176,10 +177,18 @@ func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 	var item service.WorldItem
 	var created, scriptUpdated string
 	var scriptEnabled int
+	var verbs sql.NullString
 	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created, &item.Script, &scriptEnabled,
-		&item.ScriptAuthorID, &item.ScriptAuthor, &scriptUpdated, &item.ScriptDisabledReason)
+		&item.ScriptAuthorID, &item.ScriptAuthor, &scriptUpdated, &item.ScriptDisabledReason, &verbs)
 	if err != nil {
 		return service.WorldItem{}, err
+	}
+	if verbs.Valid {
+		item.VerbsKnown = true
+		item.Verbs = []string{}
+		if err := json.Unmarshal([]byte(verbs.String), &item.Verbs); err != nil {
+			item.VerbsKnown, item.Verbs = false, nil // unreadable: treat as not known
+		}
 	}
 	item.ScriptEnabled = scriptEnabled != 0
 	item.ScriptUpdatedAt = parseTime(scriptUpdated)
@@ -310,9 +319,32 @@ func (s *Store) SetWorldRoomScript(ctx context.Context, roomID int, w service.Sc
 }
 
 func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug string, w service.ScriptWrite) error {
-	args := append(scriptWriteArgs(w), roomID, slug)
-	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET "+scriptWriteSQL+" WHERE room_id = ? AND slug = ?", args...)
+	args := append(scriptWriteArgs(w), encodeVerbs(w.Verbs), roomID, slug)
+	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET "+scriptWriteSQL+", script_verbs = ? WHERE room_id = ? AND slug = ?", args...)
 	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
+}
+
+// encodeVerbs is the JSON array stored in script_verbs; no verbs is "[]", which
+// means "known to have none" (NULL means "not known").
+func encodeVerbs(verbs []string) string {
+	if len(verbs) == 0 {
+		return "[]"
+	}
+	data, err := json.Marshal(verbs)
+	if err != nil {
+		return "[]"
+	}
+	return string(data)
+}
+
+// SetWorldItemVerbsIfSource backfills the verbs of a script saved before they were
+// recorded. It changes nothing unless the stored source is still source and the
+// verbs are still unknown: an author who saved a new version meanwhile has
+// already recorded the right ones.
+func (s *Store) SetWorldItemVerbsIfSource(ctx context.Context, itemID int, source string, verbs []string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_verbs = ? WHERE id = ? AND script = ? AND script_verbs IS NULL",
+		encodeVerbs(verbs), itemID, source)
+	return err
 }
 
 func (s *Store) CountEnabledWorldItemScripts(ctx context.Context, roomID, excludeItemID int) (int, error) {

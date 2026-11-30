@@ -57,6 +57,10 @@ type fakeStore struct {
 	// disables records every Disable* call that reached the store, as
 	// "item 3" / "room 1", whether or not it matched.
 	disables []string
+	// clock stamps saves; nil means the zero time.
+	clock *clock.Fake
+	// backfills records every SetWorldItemVerbsIfSource call, as "item 3".
+	backfills []string
 }
 
 func newFakeStore() *fakeStore {
@@ -79,6 +83,13 @@ func (s *fakeStore) addItem(roomID, id int, name string, creatorID int, source s
 		ID: id, RoomID: roomID, Slug: Slugify(name), Name: name, Description: "A thing.",
 		CreatorID: creatorID, Script: source, ScriptEnabled: source != "",
 	})
+}
+
+func (s *fakeStore) now() time.Time {
+	if s.clock == nil {
+		return time.Time{}
+	}
+	return s.clock.Now()
 }
 
 func (s *fakeStore) item(id int) *WorldItem {
@@ -174,6 +185,71 @@ func (s *fakeStore) DisableWorldRoomScript(_ context.Context, roomID int, source
 		r.ScriptEnabled = false
 		r.ScriptDisabledReason = reason
 		s.rooms[roomID] = r
+	}
+	return nil
+}
+
+func (s *fakeStore) SetWorldItemScript(_ context.Context, roomID int, slug string, w ScriptWrite) error {
+	for i := range s.items[roomID] {
+		it := &s.items[roomID][i]
+		if it.Slug != slug {
+			continue
+		}
+		it.Script, it.ScriptEnabled = w.Source, w.Enabled
+		it.Verbs, it.VerbsKnown = append([]string{}, w.Verbs...), true
+		if w.Enabled {
+			it.ScriptAuthorID, it.ScriptUpdatedAt, it.ScriptDisabledReason = w.AuthorID, s.now(), ""
+		} else {
+			it.ScriptDisabledReason = w.Reason
+		}
+		return nil
+	}
+	return ErrItemNotFound
+}
+
+func (s *fakeStore) SetWorldRoomScript(_ context.Context, roomID int, w ScriptWrite) error {
+	r, ok := s.rooms[roomID]
+	if !ok {
+		return ErrRoomNotFound
+	}
+	r.Script, r.ScriptEnabled = w.Source, w.Enabled
+	if w.Enabled {
+		r.ScriptAuthorID, r.ScriptUpdatedAt, r.ScriptDisabledReason = w.AuthorID, s.now(), ""
+	} else {
+		r.ScriptDisabledReason = w.Reason
+	}
+	s.rooms[roomID] = r
+	return nil
+}
+
+func (s *fakeStore) CountEnabledWorldItemScripts(_ context.Context, roomID, exclude int) (int, error) {
+	n := 0
+	for _, it := range s.items[roomID] {
+		if it.ID != exclude && it.ScriptEnabled && it.Script != "" {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *fakeStore) CountEnabledWorldItemScriptsByCreator(_ context.Context, creator, exclude int) (int, error) {
+	n := 0
+	for _, list := range s.items {
+		for _, it := range list {
+			if it.CreatorID == creator && it.ID != exclude && it.ScriptEnabled && it.Script != "" {
+				n++
+			}
+		}
+	}
+	return n, nil
+}
+
+// SetWorldItemVerbsIfSource has the real store's condition: only while the stored
+// source is still source and the verbs are unknown.
+func (s *fakeStore) SetWorldItemVerbsIfSource(_ context.Context, itemID int, source string, verbs []string) error {
+	s.backfills = append(s.backfills, fmt.Sprintf("item %d", itemID))
+	if it := s.item(itemID); it != nil && it.Script == source && !it.VerbsKnown {
+		it.Verbs, it.VerbsKnown = append([]string{}, verbs...), true
 	}
 	return nil
 }
@@ -325,6 +401,7 @@ func newKit(t *testing.T, tweak ...func(*WorldScriptConfig)) *kit {
 		hub:     NewWorldHub(),
 		scripts: map[string]*fakeScript{},
 	}
+	k.store.clock = k.clock
 	cfg := WorldScriptConfig{Clock: k.clock}
 	for _, f := range tweak {
 		f(&cfg)
@@ -478,7 +555,19 @@ func (k *kit) verbs(roomID int, item WorldItem) ([]string, error) {
 
 func (k *kit) check(source string) error {
 	k.t.Helper()
-	return k.await(func() error { return k.rt.CheckSource(context.Background(), source) })
+	_, err := k.checkVerbs(source)
+	return err
+}
+
+// checkVerbs is check plus the verbs the source declares.
+func (k *kit) checkVerbs(source string) ([]string, error) {
+	k.t.Helper()
+	var verbs []string
+	err := k.await(func() (err error) {
+		verbs, err = k.rt.CheckSource(context.Background(), source)
+		return err
+	})
+	return verbs, err
 }
 
 func (k *kit) examine(roomID, itemID int, actor string) {

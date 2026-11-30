@@ -26,6 +26,7 @@ func TestScriptInfoCanEdit(t *testing.T) {
 	src := k.script(&fakeScript{})
 	k.store.addItem(1, 10, "lamp", kitBob, src) // bob made the lamp
 	k.store.setRoomScript(1, src, true)
+	k.store.item(10).VerbsKnown = true // so that reading it need not ask the (unpumped) runtime
 	ctx := context.Background()
 
 	for _, tc := range []struct {

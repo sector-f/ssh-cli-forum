@@ -96,7 +96,11 @@ global functions. Each is called with one event table:
 
 A verb handler receives the same table. A `verb` event whose name is not a
 function in `verbs` is a no-op in the engine; the service layer checks the verb
-against `Verbs()` first and reports `ErrVerbUnknown`.
+against the script's verb list first and reports `ErrVerbUnknown`. That list is
+`Verbs()` as found when the script was compiled for a save, and it is **stored**
+with the script (`world_items.script_verbs`), so verbs must be declared at the
+top level (`verbs = { ... }`): a handler that adds entries to `verbs` later is
+not advertised.
 
 ### Memory
 

@@ -432,6 +432,9 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		}
 		if obj := rt.loadObject(roomID, room, objectKey{WorldOwnerItem, item.ID}, item.CreatorID, item.Name, item.Script); obj != nil {
 			objects = append(objects, obj)
+			if !item.VerbsKnown {
+				rt.backfillVerbs(item, obj.script.Verbs())
+			}
 		}
 	}
 	return objects
@@ -468,6 +471,14 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, key objectK
 	obj := &scriptObject{key: key, name: name, ownerID: ownerID, source: source, script: s, emitter: emitter, log: log}
 	obj.schedule(rt, rt.now())
 	return obj
+}
+
+// backfillVerbs records the verbs of a script saved before they were stored. The
+// write is conditional on the stored source still being item's (and its verbs
+// still being unknown), so a re-save that happened meanwhile is never clobbered.
+// A failure is only a missed optimisation: the next load tries again.
+func (rt *WorldScriptRuntime) backfillVerbs(item WorldItem, verbs []string) {
+	_ = rt.store.SetWorldItemVerbsIfSource(rt.ctx, item.ID, item.Script, verbs)
 }
 
 // schedule sets the object's next tick from its current `tick` declaration.
@@ -703,6 +714,9 @@ func (rt *WorldScriptRuntime) ItemVerbs(ctx context.Context, roomID int, item Wo
 		}
 		defer s.Close()
 		verbs = s.Verbs()
+		if !item.VerbsKnown {
+			rt.backfillVerbs(item, verbs)
+		}
 		return nil
 	})
 	return verbs, err
@@ -762,16 +776,20 @@ func (rt *WorldScriptRuntime) Examine(roomID, itemID int, actor string) {
 }
 
 // CheckSource compiles source in a throwaway sandbox and reports any error, so
-// authors see mistakes before a script is saved.
-func (rt *WorldScriptRuntime) CheckSource(ctx context.Context, source string) error {
-	return rt.call(ctx, func() error {
+// authors see mistakes before a script is saved. It also returns the verbs the
+// script declares, which are stored with it.
+func (rt *WorldScriptRuntime) CheckSource(ctx context.Context, source string) ([]string, error) {
+	var verbs []string
+	err := rt.call(ctx, func() error {
 		s, err := rt.compile(source, script.Options{Name: "check", Timeout: rt.cfg.Timeout}, nopStore{}, discardEmitter{})
 		if err != nil {
 			return &ScriptError{Err: err}
 		}
+		verbs = s.Verbs()
 		s.Close()
 		return nil
 	})
+	return verbs, err
 }
 
 // ScriptError wraps a compile or load failure in an author's script.

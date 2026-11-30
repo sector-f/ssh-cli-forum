@@ -87,6 +87,11 @@ type WorldItem struct {
 
 	Script        string
 	ScriptEnabled bool
+	// Verbs are the verbs the script declared when it was saved (names, sorted).
+	// VerbsKnown is false for scripts saved before verbs were recorded; the
+	// runtime fills them in the first time it loads the script.
+	Verbs      []string
+	VerbsKnown bool
 	// Provenance, as for WorldRoom.
 	ScriptAuthorID       int
 	ScriptAuthor         string
@@ -116,6 +121,9 @@ type ScriptWrite struct {
 	AuthorID int
 	// Reason is why the script is being disabled; ignored (and cleared) when enabling.
 	Reason string
+	// Verbs are the verbs the script declares, as found when it was compiled for
+	// this save; empty for a disabled or blank script. Items only.
+	Verbs []string
 }
 
 // Owner kinds for per-object script state.
@@ -147,6 +155,10 @@ type WorldStore interface {
 	// version stays enabled.
 	DisableWorldItemScript(ctx context.Context, itemID int, source, reason string) error
 	DisableWorldRoomScript(ctx context.Context, roomID int, source, reason string) error
+	// SetWorldItemVerbsIfSource records the verbs of a script whose verbs were not
+	// yet known, but only while the item's stored source is still source and its
+	// verbs are still unknown, so a concurrent re-save is never overwritten.
+	SetWorldItemVerbsIfSource(ctx context.Context, itemID int, source string, verbs []string) error
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)

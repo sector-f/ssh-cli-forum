@@ -73,17 +73,19 @@ func (s *WorldSession) setScript(ctx context.Context, roomID int, slug string, i
 	if len(source) > WorldScriptMaxLength {
 		return ErrScriptTooLong
 	}
+	var verbs []string
 	if enabled && strings.TrimSpace(source) != "" {
 		if !isRoom {
 			if err := s.checkScriptCaps(ctx, *target.item); err != nil {
 				return err
 			}
 		}
-		if err := s.runtime.CheckSource(ctx, source); err != nil {
+		var err error
+		if verbs, err = s.runtime.CheckSource(ctx, source); err != nil {
 			return err
 		}
 	}
-	write := ScriptWrite{Source: source, Enabled: enabled, AuthorID: target.user.ID}
+	write := ScriptWrite{Source: source, Enabled: enabled, AuthorID: target.user.ID, Verbs: verbs}
 	if !enabled {
 		write.Reason = "disabled by " + target.user.Username
 	}
@@ -138,7 +140,11 @@ func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) 
 	if err != nil {
 		return ScriptInfo{}, err
 	}
-	return target.info, nil
+	info := target.info
+	if info.Verbs, err = s.itemVerbs(ctx, roomID, *target.item); err != nil {
+		return ScriptInfo{}, err
+	}
+	return info, nil
 }
 
 func (s *WorldSession) RoomScript(ctx context.Context, roomID int) (ScriptInfo, error) {
@@ -176,6 +182,24 @@ func (s *WorldSession) ItemVerbs(ctx context.Context, roomID int, slug string) (
 	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 	if err != nil {
 		return nil, err
+	}
+	return s.itemVerbs(ctx, roomID, item)
+}
+
+// itemVerbs answers from the verb list stored when the script was saved, without
+// involving the runtime. Only a script saved before verbs were recorded needs the
+// runtime, once: loading it there stores the list.
+//
+// The stored list is what is advertised (verbs, look, examine) and what use
+// validates against, so a script must declare its verbs at the top level
+// (verbs = { name = function(ev) ... end }); verbs added later by a handler are
+// not seen.
+func (s *WorldSession) itemVerbs(ctx context.Context, roomID int, item WorldItem) ([]string, error) {
+	if !item.ScriptEnabled || strings.TrimSpace(item.Script) == "" {
+		return nil, nil
+	}
+	if item.VerbsKnown {
+		return item.Verbs, nil
 	}
 	return s.runtime.ItemVerbs(ctx, roomID, item)
 }
