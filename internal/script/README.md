@@ -278,7 +278,7 @@ Tunables live in `WorldScriptConfig`; zero fields take the defaults in
   only time source: the tick ticker (created in `Start`), the output and budget
   buckets, `schedule`, `charge`, the stamps on messages the runtime publishes and
   on author-log lines. The engine's own handler timeout and allocation watchdog
-  stay on real time. `rt.now()` falls back to real time for a bare-struct runtime.
+  stay on real time. Runtimes are always built by `NewWorldScriptRuntime`, which fills the clock default in.
 - **The engine.** `scriptEngine` / `scriptFactory` (`Dispatch`, `Verbs`,
   `TickSeconds`, `Close`); `*script.Script` satisfies it and `rt.compile` is the
   only place an engine is built (`loadObject`, the idle-room compile in
@@ -327,7 +327,7 @@ at **save/enable** (`setScript` refuses with `ErrScriptsRestricted`: under `owne
 only the room's owner may enable a script, not even an administrator, because the
 script's last editor would not be the owner; under `off` nobody) and at **load**
 (`loadRoom` does not load a script the policy keeps out and writes `not running:
-<why>` to its log; a script with no recorded editor does not run under `owner`).
+<why>` to its log).
 The stored flags are never changed by a policy, so setting it back restores
 everything. Switching a script off is always allowed. The per-room cap still
 counts enabled scripts, running or not; the owner can switch squatters' scripts
@@ -408,8 +408,8 @@ ignores in `world_item_ignores` (`00005`). Later migrations add, in order:
 
 | Migration | Adds |
 | --- | --- |
-| `00006_world_script_provenance` | `script_author_id` (0 = unknown), `script_updated_at`, `script_disabled_reason` on items and rooms: who last saved a script, when, and why it is off (`disabled by <user>`, `disabled automatically: ...`, `disabled by an administrator: ...`, `scripting suspended by an administrator: ...`). Enabling records author and time and clears the reason; disabling keeps the author and time. |
-| `00007_world_script_verbs` | `world_items.script_verbs`: NULL = not known yet, `'[]'` = none, else a JSON array. Written at save; backfilled (source-conditionally) when the runtime loads a legacy script. |
+| `00006_world_script_provenance` | `script_author_id` (0 only while a row has no script), `script_updated_at`, `script_disabled_reason` on items and rooms: who last saved a script, when, and why it is off (`disabled by <user>`, `disabled automatically: ...`, `disabled by an administrator: ...`, `scripting suspended by an administrator: ...`). Enabling records author and time and clears the reason; disabling keeps the author and time. |
+| `00007_world_script_verbs` | `world_items.script_verbs`: a JSON array written at every save (`'[]'` = none); NULL, which only a never-scripted item has, reads as no verbs. |
 | `00008_world_script_notices` | `world_script_notices` (per member, `read_at` NULL = unread, newest 50 kept, cascades with the member). |
 | `00009_world_settings` | `world_settings(key, value)`: `scripting_enabled` (`1`/`0`, absent = on) and `script_epoch` (integer, absent = 0). |
 | `00010_world_script_bans` | `world_script_bans` (deny list; cascades with the member). |
@@ -464,11 +464,7 @@ The global `verbs` table is the **single source** for both dispatch and listing:
 `Script.Verbs()` reads it, and `Dispatch` looks the handler up in it.
 
 - `verbs <item>` -> `WorldSession.ItemVerbs`: answers from the verb list stored
-  with the script (`world_items.script_verbs`) with no runtime involvement. Only a
-  script saved before verbs were recorded (NULL) needs a throwaway compile, in the
-  caller's goroutine, once; the result is stored (`SetWorldItemVerbsIfSource`,
-  conditional on the source), and the runtime also stores it when it loads such a
-  script.
+  with the script (`world_items.script_verbs`) with no runtime involvement.
 - `use <item> <verb> args` -> `WorldSession.UseItem` is **fire-and-forget**, like
   `examine`. In the caller's goroutine it validates the actor, their presence, the
   item, that its script is enabled, the verb text (40 characters) and arguments (at

@@ -336,8 +336,6 @@ func TestShowScriptHeaderNamesTheLastEditor(t *testing.T) {
 			"Script for guestbook (disabled: disabled automatically: too slow) — last edited by bob on 2026-11-29 14:02"},
 		{"disabled, no reason recorded", service.ScriptInfo{Source: "x = 1", Author: "bob", UpdatedAt: edited, CanEdit: true},
 			"Script for guestbook (disabled) — last edited by bob on 2026-11-29 14:02"},
-		{"unknown author", service.ScriptInfo{Source: "x = 1", Enabled: true, CanEdit: true},
-			"Script for guestbook (enabled) — last edited by unknown"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -486,7 +484,7 @@ func TestExamineCommandUsesExamineItem(t *testing.T) {
 func TestExamineShowsVerbsAndScriptAuthor(t *testing.T) {
 	updated := time.Date(2026, 11, 29, 14, 2, 0, 0, time.UTC)
 	scripted := service.WorldItem{Name: "Guestbook", Slug: "guestbook", Description: "A big book.", Creator: "alice",
-		ScriptEnabled: true, Verbs: []string{"sign", "read"}, VerbsKnown: true, ScriptAuthor: "bob", ScriptUpdatedAt: updated}
+		ScriptEnabled: true, Verbs: []string{"sign", "read"}, ScriptAuthor: "bob", ScriptUpdatedAt: updated}
 	m := newScriptModel(&scriptWorld{examineItem: scripted})
 	m.execute("examine guestbook")
 	out := m.outputText()
@@ -497,11 +495,11 @@ func TestExamineShowsVerbsAndScriptAuthor(t *testing.T) {
 	}
 
 	noVerbs := scripted
-	noVerbs.Verbs, noVerbs.ScriptAuthor, noVerbs.ScriptUpdatedAt = nil, "", time.Time{}
+	noVerbs.Verbs = nil
 	m = newScriptModel(&scriptWorld{examineItem: noVerbs})
 	m.execute("examine guestbook")
 	out = m.outputText()
-	for _, want := range []string{"Verbs: none", "Script by unknown."} {
+	for _, want := range []string{"Verbs: none", "Script by bob, last edited 2026-11-29."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("examine output missing %q:\n%s", want, out)
 		}
@@ -1174,14 +1172,13 @@ func TestScriptShowMentionsThePolicyThatKeepsAScriptQuiet(t *testing.T) {
 }
 
 // verbItems is a room with a guestbook that answers to sign, read and say, a parrot
-// with no verbs, a plain rock, a disabled clock and a legacy item whose verbs are unknown.
+// with no verbs, a plain rock and a disabled clock.
 func verbItems() []service.WorldItem {
 	return []service.WorldItem{
-		{ID: 1, Slug: "guestbook", Name: "Guestbook", ScriptEnabled: true, VerbsKnown: true, Verbs: []string{"read", "say", "sign"}},
-		{ID: 2, Slug: "parrot", Name: "Parrot", ScriptEnabled: true, VerbsKnown: true},
+		{ID: 1, Slug: "guestbook", Name: "Guestbook", ScriptEnabled: true, Verbs: []string{"read", "say", "sign"}},
+		{ID: 2, Slug: "parrot", Name: "Parrot", ScriptEnabled: true},
 		{ID: 3, Slug: "rock", Name: "Rock"},
-		{ID: 4, Slug: "clock", Name: "Clock", VerbsKnown: true, Verbs: []string{"wind"}}, // disabled
-		{ID: 5, Slug: "legacy", Name: "Legacy", ScriptEnabled: true},                     // verbs not recorded
+		{ID: 4, Slug: "clock", Name: "Clock", Verbs: []string{"wind"}}, // disabled
 	}
 }
 
@@ -1252,7 +1249,6 @@ func TestVerbFirstFallsBackToUnknownCommand(t *testing.T) {
 		{"sign rock", "the item is not scripted"},
 		{"wind clock", "its script is disabled"},
 		{"sign parrot", "the item has no verbs"},
-		{"sign legacy", "its verbs are not known"},
 		{"sign", "a single word"},
 	}
 	for _, tc := range cases {
@@ -1309,7 +1305,7 @@ func TestLookListsScriptedItemsWithTheirVerbs(t *testing.T) {
 	m.execute("look")
 	out := m.outputText()
 	for _, want := range []string{
-		"  Guestbook — read, say, sign\n", "  Parrot (scripted)\n", "  Rock\n", "  Clock\n", "  Legacy (scripted)\n",
+		"  Guestbook — read, say, sign\n", "  Parrot (scripted)\n", "  Rock\n", "  Clock\n",
 	} {
 		if !strings.Contains(out+"\n", want) {
 			t.Errorf("look lacks the line %q:\n%s", strings.TrimRight(want, "\n"), out)
@@ -1327,22 +1323,18 @@ func TestExamineHintsDependOnTheItemHavingVerbs(t *testing.T) {
 		m.execute("examine thing")
 		return m.outputText()
 	}
-	withVerbs := examine(service.WorldItem{ScriptEnabled: true, VerbsKnown: true, Verbs: []string{"sign"}})
+	withVerbs := examine(service.WorldItem{ScriptEnabled: true, Verbs: []string{"sign"}})
 	for _, want := range []string{"It seems to respond to commands; try 'verbs thing'.", "'ignore thing'"} {
 		if !strings.Contains(withVerbs, want) {
 			t.Errorf("an item with verbs: examine lacks %q:\n%s", want, withVerbs)
 		}
 	}
-	noVerbs := examine(service.WorldItem{ScriptEnabled: true, VerbsKnown: true})
+	noVerbs := examine(service.WorldItem{ScriptEnabled: true})
 	if strings.Contains(noVerbs, "respond to commands") || strings.Contains(noVerbs, "try 'verbs") {
 		t.Errorf("an item with no verbs gets the verbs hint:\n%s", noVerbs)
 	}
 	if !strings.Contains(noVerbs, "'ignore thing'") || !strings.Contains(noVerbs, "Verbs: none") {
 		t.Errorf("an item with no verbs lost its ignore hint or Verbs line:\n%s", noVerbs)
-	}
-	legacy := examine(service.WorldItem{ScriptEnabled: true})
-	if strings.Contains(legacy, "respond to commands") {
-		t.Errorf("an item whose verbs are unknown gets the verbs hint:\n%s", legacy)
 	}
 	plain := examine(service.WorldItem{})
 	if strings.Contains(plain, "ignore") || strings.Contains(plain, "verbs") {

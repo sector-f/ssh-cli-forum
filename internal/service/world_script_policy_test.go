@@ -12,8 +12,8 @@ import (
 
 const polRoom = 1
 
-// policyKit has a room owned by alice and four scripted items: by alice, by bob,
-// by carol, and one saved before authors were recorded.
+// policyKit has a room owned by alice and three scripted items: by alice, by bob,
+// and by carol.
 func policyKit(t *testing.T, policy string) (*kit, map[string]string) {
 	t.Helper()
 	k := newKit(t)
@@ -25,7 +25,7 @@ func policyKit(t *testing.T, policy string) (*kit, map[string]string) {
 	for i, who := range []struct {
 		name   string
 		author int
-	}{{"alices", kitAlice}, {"bobs", kitBob}, {"carols", kitCarol}, {"legacy", 0}} {
+	}{{"alices", kitAlice}, {"bobs", kitBob}, {"carols", kitCarol}} {
 		src := k.script(&fakeScript{})
 		srcs[who.name] = src
 		k.store.addItem(polRoom, 10+i, who.name, kitBob, src)
@@ -45,7 +45,7 @@ func loadedNames(k *kit) string {
 func TestOpenPolicyRunsEveryonesScripts(t *testing.T) {
 	k, _ := policyKit(t, ScriptPolicyOpen)
 	k.join(polRoom, "alice")
-	if got := loadedNames(k); got != "alices,bobs,carols,legacy" {
+	if got := loadedNames(k); got != "alices,bobs,carols" {
 		t.Fatalf("loaded = %q", got)
 	}
 }
@@ -56,7 +56,7 @@ func TestOwnerPolicyRunsOnlyScriptsLastEditedByTheOwner(t *testing.T) {
 	if got := loadedNames(k); got != "alices" {
 		t.Fatalf("loaded = %q, want only alice's", got)
 	}
-	for _, name := range []string{"bobs", "carols", "legacy"} {
+	for _, name := range []string{"bobs", "carols"} {
 		if len(k.enginesOf(srcs[name])) != 0 {
 			t.Errorf("%s's script was compiled although the room only runs its owner's", name)
 		}
@@ -69,7 +69,7 @@ func TestOwnerPolicyRunsOnlyScriptsLastEditedByTheOwner(t *testing.T) {
 		t.Fatal("the owner's own script was told it is not running")
 	}
 	// Nothing in the database was touched.
-	for id := 10; id <= 13; id++ {
+	for id := 10; id <= 12; id++ {
 		if !k.store.item(id).ScriptEnabled {
 			t.Errorf("item %d was switched off in the database by the policy", id)
 		}
@@ -121,14 +121,14 @@ func TestChangingThePolicyReloadsTheRoomAndSwitchingBackRestoresScripts(t *testi
 	k, _ := policyKit(t, ScriptPolicyOpen)
 	alice, _ := k.joinSession(polRoom, kitAlice)
 	ctx := context.Background()
-	if got := loadedNames(k); got != "alices,bobs,carols,legacy" {
+	if got := loadedNames(k); got != "alices,bobs,carols" {
 		t.Fatalf("loaded = %q", got)
 	}
 	for _, step := range []struct{ policy, want string }{
 		{ScriptPolicyOwner, "alices"},
 		{ScriptPolicyOff, ""},
 		{ScriptPolicyOwner, "alices"},
-		{ScriptPolicyOpen, "alices,bobs,carols,legacy"},
+		{ScriptPolicyOpen, "alices,bobs,carols"},
 	} {
 		if err := alice.SetScriptPolicy(ctx, polRoom, step.policy); err != nil {
 			t.Fatal(err)
@@ -250,9 +250,6 @@ func TestAStrangerCannotSquatOnScriptSlotsUnderOwnerOrOff(t *testing.T) {
 // ScriptInfo tells a reader the policy and, if it applies, why a script is quiet.
 func TestScriptInfoReportsThePolicy(t *testing.T) {
 	k, _ := policyKit(t, ScriptPolicyOwner)
-	for i := range 4 {
-		k.store.item(10 + i).VerbsKnown = true
-	}
 	carol := k.sessionFor(kitCarol)
 	ctx := context.Background()
 	info, err := carol.ItemScript(ctx, polRoom, "bobs")

@@ -205,7 +205,7 @@ func TestStartingWithScriptingOffLoadsNothing(t *testing.T) {
 // While off, the session methods say so without a database call or the run loop.
 func TestSessionMethodsRefuseWhileScriptingIsOff(t *testing.T) {
 	k, a, _ := controlKit(t)
-	k.store.item(10).Verbs, k.store.item(10).VerbsKnown = []string{"poke"}, true
+	k.store.item(10).Verbs = []string{"poke"}
 	bob, _ := k.joinSession(ctlRoom, kitBob)
 	k.store.setControl(false, 0)
 	k.advance(time.Second)

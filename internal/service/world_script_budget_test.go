@@ -6,13 +6,15 @@ import (
 	"time"
 )
 
+// bareRuntime is a runtime built by the real constructor with no store and no
+// run loop, for white-box tests of bookkeeping that touches neither.
+func bareRuntime(cfg WorldScriptConfig) *WorldScriptRuntime {
+	rt := NewWorldScriptRuntime(nil, NewWorldHub(), cfg)
+	return rt
+}
+
 func budgetFixture() *WorldScriptRuntime {
-	cfg := WorldScriptConfig{OwnerCPUPerSecond: 50 * time.Millisecond, OwnerCPUBurst: 500 * time.Millisecond}.withDefaults()
-	return &WorldScriptRuntime{
-		cfg:    cfg,
-		rooms:  map[int][]*scriptObject{},
-		owners: map[int]*tokenBucket{},
-	}
+	return bareRuntime(WorldScriptConfig{OwnerCPUPerSecond: 50 * time.Millisecond, OwnerCPUBurst: 500 * time.Millisecond})
 }
 
 func TestOwnerBudgetsAreIndependent(t *testing.T) {
@@ -65,9 +67,10 @@ func TestSweepOwnersBoundsTheMap(t *testing.T) {
 
 func TestDispatchDropsEventsWhenOwnerIsOverspent(t *testing.T) {
 	rt := budgetFixture()
-	obj := &scriptObject{key: objectKey{WorldOwnerItem, 1}, ownerID: 9, log: &scriptLog{max: 10}}
+	key := objectKey{WorldOwnerItem, 1}
+	obj := &scriptObject{key: key, ownerID: 9, log: rt.logFor(key)}
 	// script is nil: the event must be dropped before any handler could run.
-	rt.budget(9, time.Now()).spend(time.Now(), time.Hour)
+	rt.budget(9, rt.now()).spend(rt.now(), time.Hour)
 	for i := 0; i < 3; i++ {
 		if err := rt.dispatch(obj, script.Event{Kind: "say"}); err != ErrScriptBusy {
 			t.Fatalf("dispatch = %v, want ErrScriptBusy", err)

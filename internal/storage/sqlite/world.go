@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -191,11 +192,10 @@ func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 	if err != nil {
 		return service.WorldItem{}, err
 	}
+	// script_verbs is NULL for an item that never had a script: no verbs.
 	if verbs.Valid {
-		item.VerbsKnown = true
-		item.Verbs = []string{}
 		if err := json.Unmarshal([]byte(verbs.String), &item.Verbs); err != nil {
-			item.VerbsKnown, item.Verbs = false, nil // unreadable: treat as not known
+			return service.WorldItem{}, fmt.Errorf("item %d: stored verbs: %w", item.ID, err)
 		}
 	}
 	item.ScriptEnabled = scriptEnabled != 0
@@ -307,33 +307,50 @@ func rowsAffectedOrNotFound(res sql.Result, err error, notFound error) error {
 	return nil
 }
 
+// errScriptWithoutAuthor is returned when a non-empty script is saved with no
+// author. The service always names the saving member, so this is a programming
+// mistake, not something a member can cause.
+var errScriptWithoutAuthor = errors.New("sqlite: a non-empty script must be saved with an author")
+
 // scriptWriteSQL is the SET clause shared by item and room script saves. Enabling
 // records the author and time and clears the reason; disabling only records the
-// reason, so the previous author and time stay.
+// reason, so the previous author and time stay. A non-empty script that has no
+// author yet (first saved while disabled) takes the saving member as its author
+// either way, so every non-empty script has one.
 const scriptWriteSQL = `script = ?, script_enabled = ?,
-	script_author_id = CASE WHEN ? THEN ? ELSE script_author_id END,
-	script_updated_at = CASE WHEN ? THEN ? ELSE script_updated_at END,
+	script_author_id = CASE WHEN ? OR (script_author_id = 0 AND ? <> '') THEN ? ELSE script_author_id END,
+	script_updated_at = CASE WHEN ? OR (script_author_id = 0 AND ? <> '') THEN ? ELSE script_updated_at END,
 	script_disabled_reason = CASE WHEN ? THEN '' ELSE ? END`
 
-func scriptWriteArgs(w service.ScriptWrite) []any {
+func scriptWriteArgs(w service.ScriptWrite) ([]any, error) {
+	if w.Source != "" && w.AuthorID <= 0 {
+		return nil, errScriptWithoutAuthor
+	}
 	enabled := boolToInt(w.Enabled)
-	return []any{w.Source, enabled, enabled, w.AuthorID, enabled, nowText(), enabled, w.Reason}
+	return []any{w.Source, enabled, enabled, w.Source, w.AuthorID, enabled, w.Source, nowText(), enabled, w.Reason}, nil
 }
 
 func (s *Store) SetWorldRoomScript(ctx context.Context, roomID int, w service.ScriptWrite) error {
-	args := append(scriptWriteArgs(w), nowText(), roomID)
+	args, err := scriptWriteArgs(w)
+	if err != nil {
+		return err
+	}
+	args = append(args, nowText(), roomID)
 	res, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET "+scriptWriteSQL+", updated_at = ? WHERE id = ?", args...)
 	return rowsAffectedOrNotFound(res, err, service.ErrRoomNotFound)
 }
 
 func (s *Store) SetWorldItemScript(ctx context.Context, roomID int, slug string, w service.ScriptWrite) error {
-	args := append(scriptWriteArgs(w), encodeVerbs(w.Verbs), roomID, slug)
+	args, err := scriptWriteArgs(w)
+	if err != nil {
+		return err
+	}
+	args = append(args, encodeVerbs(w.Verbs), roomID, slug)
 	res, err := s.db.ExecContext(ctx, "UPDATE world_items SET "+scriptWriteSQL+", script_verbs = ? WHERE room_id = ? AND slug = ?", args...)
 	return rowsAffectedOrNotFound(res, err, service.ErrItemNotFound)
 }
 
-// encodeVerbs is the JSON array stored in script_verbs; no verbs is "[]", which
-// means "known to have none" (NULL means "not known").
+// encodeVerbs is the JSON array stored in script_verbs; no verbs is "[]".
 func encodeVerbs(verbs []string) string {
 	if len(verbs) == 0 {
 		return "[]"
@@ -343,16 +360,6 @@ func encodeVerbs(verbs []string) string {
 		return "[]"
 	}
 	return string(data)
-}
-
-// SetWorldItemVerbsIfSource backfills the verbs of a script saved before they were
-// recorded. It changes nothing unless the stored source is still source and the
-// verbs are still unknown: an author who saved a new version meanwhile has
-// already recorded the right ones.
-func (s *Store) SetWorldItemVerbsIfSource(ctx context.Context, itemID int, source string, verbs []string) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE world_items SET script_verbs = ? WHERE id = ? AND script = ? AND script_verbs IS NULL",
-		encodeVerbs(verbs), itemID, source)
-	return err
 }
 
 func (s *Store) CountEnabledWorldItemScripts(ctx context.Context, roomID, excludeItemID int) (int, error) {

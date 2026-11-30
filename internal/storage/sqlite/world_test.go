@@ -203,13 +203,13 @@ func TestWorldScriptStorage(t *testing.T) {
 	if err != nil || item.Script != "tick = 30" || !item.ScriptEnabled {
 		t.Fatalf("item after SetWorldItemScript = %+v, err = %v", item, err)
 	}
-	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", service.ScriptWrite{Source: "tick = 30"}); err != nil {
+	if err := store.SetWorldItemScript(ctx, room.ID, "parrot", service.ScriptWrite{Source: "tick = 30", AuthorID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if item, _ = store.GetWorldItemBySlug(ctx, room.ID, "parrot"); item.ScriptEnabled {
 		t.Fatal("item script should be disabled")
 	}
-	if err := store.SetWorldItemScript(ctx, room.ID, "missing", service.ScriptWrite{Source: "x", Enabled: true}); err != service.ErrItemNotFound {
+	if err := store.SetWorldItemScript(ctx, room.ID, "missing", service.ScriptWrite{Source: "x", Enabled: true, AuthorID: 1}); err != service.ErrItemNotFound {
 		t.Fatalf("script on missing item error = %v, want ErrItemNotFound", err)
 	}
 
@@ -220,7 +220,7 @@ func TestWorldScriptStorage(t *testing.T) {
 	if err != nil || got.Script != "tick = 60" || !got.ScriptEnabled {
 		t.Fatalf("room after SetWorldRoomScript = %+v, err = %v", got, err)
 	}
-	if err := store.SetWorldRoomScript(ctx, 9999, service.ScriptWrite{Source: "x", Enabled: true}); err != service.ErrRoomNotFound {
+	if err := store.SetWorldRoomScript(ctx, 9999, service.ScriptWrite{Source: "x", Enabled: true, AuthorID: 1}); err != service.ErrRoomNotFound {
 		t.Fatalf("script on missing room error = %v, want ErrRoomNotFound", err)
 	}
 

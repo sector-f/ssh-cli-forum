@@ -21,8 +21,6 @@ func sessionKit(t *testing.T) (*kit, string) {
 	k.store.addRoom(sesRoom, "Workshop", kitAlice)
 	src := k.script(&fakeScript{verbs: []string{"sign"}})
 	k.store.addItem(sesRoom, 10, "lamp", kitBob, src)
-	it := k.store.item(10)
-	it.ScriptAuthorID, it.Verbs, it.VerbsKnown = kitBob, []string{"sign"}, true
 	k.store.setRoomScript(sesRoom, src, true)
 	r := k.store.rooms[sesRoom]
 	r.ScriptAuthorID = kitAlice
@@ -329,9 +327,6 @@ func TestBanDisablesTheirScriptsAndBlocksEnablingUntilUnbanned(t *testing.T) {
 	k.store.setRoomScript(sesRoom, "", false)
 	k.store.addItem(sesRoom, 11, "clock", kitBob, src)
 	k.store.addItem(sesRoom, 12, "flag", kitBob, src)
-	for _, id := range []int{11, 12} {
-		k.store.item(id).ScriptAuthorID, k.store.item(id).VerbsKnown = kitBob, true
-	}
 	k.store.item(11).ScriptAuthorID = kitAlice // alice edited the clock last
 	k.store.item(12).ScriptEnabled = false     // the flag is already off
 	ctx := context.Background()

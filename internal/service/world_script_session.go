@@ -163,9 +163,7 @@ func (s *WorldSession) ItemScript(ctx context.Context, roomID int, slug string) 
 		return ScriptInfo{}, err
 	}
 	info := target.info
-	if info.Verbs, err = s.itemVerbs(ctx, roomID, *target.item); err != nil {
-		return ScriptInfo{}, err
-	}
+	info.Verbs = s.itemVerbs(*target.item)
 	return s.withPolicy(info, target), nil
 }
 
@@ -243,25 +241,21 @@ func (s *WorldSession) ItemVerbs(ctx context.Context, roomID int, slug string) (
 	if err != nil {
 		return nil, err
 	}
-	return s.itemVerbs(ctx, roomID, item)
+	return s.itemVerbs(item), nil
 }
 
 // itemVerbs answers from the verb list stored when the script was saved, without
-// involving the runtime. Only a script saved before verbs were recorded needs the
-// runtime, once: loading it there stores the list.
+// involving the runtime.
 //
 // The stored list is what is advertised (verbs, look, examine) and what use
 // validates against, so a script must declare its verbs at the top level
 // (verbs = { name = function(ev) ... end }); verbs added later by a handler are
 // not seen.
-func (s *WorldSession) itemVerbs(ctx context.Context, roomID int, item WorldItem) ([]string, error) {
+func (s *WorldSession) itemVerbs(item WorldItem) []string {
 	if !item.ScriptEnabled || strings.TrimSpace(item.Script) == "" {
-		return nil, nil
+		return nil
 	}
-	if item.VerbsKnown {
-		return item.Verbs, nil
-	}
-	return s.runtime.ItemVerbs(ctx, item)
+	return item.Verbs
 }
 
 func validVerbText(text string, max int) bool {
@@ -310,9 +304,7 @@ func (s *WorldSession) UseItem(ctx context.Context, roomID int, slug, verb strin
 	if s.runtime.scriptingOff() {
 		return ErrScriptingDisabled
 	}
-	// A script saved before verbs were recorded has no list yet: the loop checks
-	// the verb against the live script instead.
-	if item.VerbsKnown && !containsString(item.Verbs, verb) {
+	if !containsString(item.Verbs, verb) {
 		return ErrVerbUnknown
 	}
 	return s.runtime.UseItem(roomID, item, user.Username, verb, args)

@@ -75,8 +75,9 @@ type fakeStore struct {
 	banners    []string
 	notices    []fakeNotice
 	nextNotice int
-	// backfills records every SetWorldItemVerbsIfSource call, as "item 3".
-	backfills []string
+	// declared says which verbs a source declares (what saving it would store); the
+	// kit sets it from its registered fake scripts.
+	declared func(source string) []string
 }
 
 func newFakeStore() *fakeStore {
@@ -93,12 +94,21 @@ func (s *fakeStore) setRoomScript(id int, source string, enabled bool) {
 	s.rooms[id] = r
 }
 
-// addItem places an item created by creatorID. A non-empty source is enabled.
+// addItem places an item created by creatorID. A non-empty source is enabled and,
+// as when a member saves one, is the creator's: the store records its author and
+// the verbs it declares.
 func (s *fakeStore) addItem(roomID, id int, name string, creatorID int, source string) {
-	s.items[roomID] = append(s.items[roomID], WorldItem{
+	it := WorldItem{
 		ID: id, RoomID: roomID, Slug: Slugify(name), Name: name, Description: "A thing.",
 		CreatorID: creatorID, Script: source, ScriptEnabled: source != "",
-	})
+	}
+	if source != "" {
+		it.ScriptAuthorID = creatorID
+		if s.declared != nil {
+			it.Verbs = s.declared(source)
+		}
+	}
+	s.items[roomID] = append(s.items[roomID], it)
 }
 
 func (s *fakeStore) now() time.Time {
@@ -123,6 +133,9 @@ func (s *fakeStore) item(id int) *WorldItem {
 func (s *fakeStore) setItemSource(id int, source string, enabled bool) {
 	it := s.item(id)
 	it.Script, it.ScriptEnabled = source, enabled
+	if s.declared != nil {
+		it.Verbs = s.declared(source)
+	}
 }
 
 func (s *fakeStore) deleteItem(id int) {
@@ -474,7 +487,7 @@ func (s *fakeStore) SetWorldItemScript(_ context.Context, roomID int, slug strin
 			continue
 		}
 		it.Script, it.ScriptEnabled = w.Source, w.Enabled
-		it.Verbs, it.VerbsKnown = append([]string{}, w.Verbs...), true
+		it.Verbs = append([]string{}, w.Verbs...)
 		if w.Enabled {
 			it.ScriptAuthorID, it.ScriptUpdatedAt, it.ScriptDisabledReason = w.AuthorID, s.now(), ""
 		} else {
@@ -526,18 +539,6 @@ func (s *fakeStore) CountEnabledWorldItemScriptsByCreator(_ context.Context, cre
 		}
 	}
 	return n, nil
-}
-
-// SetWorldItemVerbsIfSource has the real store's condition: only while the stored
-// source is still source and the verbs are unknown.
-func (s *fakeStore) SetWorldItemVerbsIfSource(_ context.Context, itemID int, source string, verbs []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.backfills = append(s.backfills, fmt.Sprintf("item %d", itemID))
-	if it := s.item(itemID); it != nil && it.Script == source && !it.VerbsKnown {
-		it.Verbs, it.VerbsKnown = append([]string{}, verbs...), true
-	}
-	return nil
 }
 
 func (s *fakeStore) AddWorldItemIgnore(_ context.Context, userID, itemID int) error {
@@ -708,6 +709,14 @@ func newKit(t *testing.T, tweak ...func(*WorldScriptConfig)) *kit {
 		scripts: map[string]*fakeScript{},
 	}
 	k.store.clock = k.clock
+	k.store.declared = func(src string) []string {
+		k.engMu.Lock()
+		defer k.engMu.Unlock()
+		if spec := k.scripts[src]; spec != nil {
+			return append([]string(nil), spec.verbs...)
+		}
+		return nil
+	}
 	cfg := WorldScriptConfig{Clock: k.clock}
 	for _, f := range tweak {
 		f(&cfg)
@@ -877,16 +886,6 @@ func (k *kit) use(roomID, itemID int, actor, verb string, args ...string) error 
 	err := k.rt.UseItem(roomID, item, actor, verb, args)
 	k.pump()
 	return err
-}
-
-func (k *kit) verbs(roomID int, item WorldItem) ([]string, error) {
-	k.t.Helper()
-	var verbs []string
-	err := k.await(func() (err error) {
-		verbs, err = k.rt.ItemVerbs(context.Background(), item)
-		return err
-	})
-	return verbs, err
 }
 
 func (k *kit) check(source string) error {

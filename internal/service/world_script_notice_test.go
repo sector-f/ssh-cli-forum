@@ -49,25 +49,6 @@ func TestTripNoticeGoesToTheAuthorNotTheCreator(t *testing.T) {
 	}
 }
 
-// Without a known author the creator is told; without a creator, the room's owner.
-func TestTripNoticeFallsBackToTheCreatorThenTheRoomOwner(t *testing.T) {
-	k, src := noticeKit(t)
-	k.store.addItem(noticeRoom, 10, "parrot", kitBob, src) // no author recorded
-	k.join(noticeRoom, "alice")
-	trip(k)
-	if all, _ := k.store.noticesFor(kitBob); len(all) != 1 {
-		t.Fatalf("the creator's notices = %q", all)
-	}
-
-	k2, src2 := noticeKit(t)
-	k2.store.addItem(noticeRoom, 10, "parrot", 0, src2) // neither author nor creator
-	k2.join(noticeRoom, "bob")
-	k2.say(noticeRoom, "bob", "timeout")
-	if all, _ := k2.store.noticesFor(kitAlice); len(all) != 1 {
-		t.Fatalf("the room owner's notices = %q", all)
-	}
-}
-
 // A room script's notice names the room and the command to turn it back on.
 func TestTripNoticeForARoomScript(t *testing.T) {
 	k, src := noticeKit(t)

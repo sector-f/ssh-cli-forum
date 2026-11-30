@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -169,31 +168,24 @@ func newLuaScript(src string, opts script.Options, store script.Store, emit scri
 	return s, nil
 }
 
-// compile builds an engine through the runtime's factory (a runtime built as a
-// bare struct has none and uses the Lua engine).
+// compile builds an engine through the runtime's factory.
 func (rt *WorldScriptRuntime) compile(src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error) {
-	factory := rt.newScript
-	if factory == nil {
-		factory = newLuaScript
-	}
-	return factory(src, opts, store, emit)
+	return rt.newScript(src, opts, store, emit)
 }
 
 // compileLimited is compile for a throwaway sandbox built in the caller's own
-// goroutine, not on the run loop: save-time source checks and verb lookups. It
+// goroutine, not on the run loop: the save-time source check. It
 // touches nothing the loop owns (the engine factory is stateless, and the store
 // and emitter it is given are the inert nopStore/readOnlyStore/discardEmitter).
 // At most maxConcurrentCompiles run at once; waiting for a slot respects ctx.
 func (rt *WorldScriptRuntime) compileLimited(ctx context.Context, src string, opts script.Options, store script.Store, emit script.Emitter) (scriptEngine, error) {
-	if rt.compileSlots != nil {
-		select {
-		case rt.compileSlots <- struct{}{}:
-			defer func() { <-rt.compileSlots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-rt.done:
-			return nil, ErrScriptRuntimeStopped
-		}
+	select {
+	case rt.compileSlots <- struct{}{}:
+		defer func() { <-rt.compileSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-rt.done:
+		return nil, ErrScriptRuntimeStopped
 	}
 	return rt.compile(src, opts, store, emit)
 }
@@ -210,8 +202,7 @@ type scriptObject struct {
 	slug     string // the item's slug (what a command names); empty for a room script
 	roomName string
 	ownerID  int // whose CPU budget pays for this object: an item's creator, a room's owner
-	// noticeTo is who is told if the script is switched off: its last editor, else
-	// its owner (an item's creator, a room's owner), else the room's owner.
+	// noticeTo is who is told if the script is switched off: its last editor.
 	noticeTo int
 	source   string // the source this object was loaded from; trip disables only this version
 	script   scriptEngine
@@ -238,7 +229,7 @@ type WorldScriptRuntime struct {
 	hub   *WorldHub
 	cfg   WorldScriptConfig
 
-	newScript scriptFactory // nil means the Lua engine; see compile
+	newScript scriptFactory // the engine constructor; tests substitute a fake
 
 	inbox chan func()
 	done  chan struct{} // closed when the run loop has exited
@@ -247,9 +238,8 @@ type WorldScriptRuntime struct {
 
 	startOnce sync.Once
 
-	// compileSlots bounds how many throwaway compiles (save-time checks and verb
-	// lookups for legacy scripts) run at once, off the run loop, in members'
-	// goroutines. Nil (a bare-struct runtime) means unbounded.
+	// compileSlots bounds how many throwaway compiles (save-time checks) run at
+	// once, off the run loop, in members' goroutines.
 	compileSlots chan struct{}
 
 	// owned by the run loop goroutine:
@@ -347,14 +337,8 @@ func (rt *WorldScriptRuntime) run(ticker clock.Ticker) {
 	}
 }
 
-// clk is the runtime's clock. A runtime built as a bare struct (some white-box
-// tests do) has none and uses real time.
-func (rt *WorldScriptRuntime) clk() clock.Clock {
-	if rt.cfg.Clock == nil {
-		return clock.Real{}
-	}
-	return rt.cfg.Clock
-}
+// clk is the runtime's clock (cfg.Clock, which withDefaults sets to real time).
+func (rt *WorldScriptRuntime) clk() clock.Clock { return rt.cfg.Clock }
 
 // now reads the runtime's clock. Every time read in the runtime goes through it.
 func (rt *WorldScriptRuntime) now() time.Time { return rt.clk().Now() }
@@ -461,8 +445,7 @@ func (rt *WorldScriptRuntime) Reload(roomID int) {
 
 // scriptPolicyBlocks says why a room's script policy keeps a script whose last
 // editor is authorID from running (and from being enabled), or "" if it does not.
-// Under "owner" only scripts last edited by the room's owner run, so a script with
-// no known editor does not.
+// Under "owner" only scripts last edited by the room's owner run.
 func scriptPolicyBlocks(policy string, ownerID, authorID int) string {
 	switch policy {
 	case ScriptPolicyOff:
@@ -511,9 +494,6 @@ func (rt *WorldScriptRuntime) loadRoom(roomID int) []*scriptObject {
 		if obj := rt.loadObject(roomID, room, scriptSpec{key: objectKey{WorldOwnerItem, item.ID}, slug: item.Slug, name: item.Name, source: item.Script,
 			ownerID: item.CreatorID, authorID: item.ScriptAuthorID}); obj != nil {
 			objects = append(objects, obj)
-			if !item.VerbsKnown {
-				rt.backfillVerbs(item, obj.script.Verbs())
-			}
 		}
 	}
 	return objects
@@ -526,7 +506,7 @@ type scriptSpec struct {
 	name     string
 	source   string
 	ownerID  int // whose CPU budget pays: an item's creator, a room's owner
-	authorID int // the script's last editor, 0 if unknown
+	authorID int // the script's last editor
 }
 
 func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, spec scriptSpec) *scriptObject {
@@ -558,25 +538,10 @@ func (rt *WorldScriptRuntime) loadObject(roomID int, room WorldRoom, spec script
 		log.add("script failed to load: " + err.Error())
 		return nil
 	}
-	noticeTo := spec.authorID
-	if noticeTo == 0 {
-		noticeTo = ownerID
-	}
-	if noticeTo == 0 {
-		noticeTo = room.OwnerID
-	}
-	obj := &scriptObject{key: key, name: name, slug: spec.slug, roomName: room.Name, ownerID: ownerID, noticeTo: noticeTo,
+	obj := &scriptObject{key: key, name: name, slug: spec.slug, roomName: room.Name, ownerID: ownerID, noticeTo: spec.authorID,
 		source: source, script: s, emitter: emitter, log: log}
 	obj.schedule(rt, rt.now())
 	return obj
-}
-
-// backfillVerbs records the verbs of a script saved before they were stored. The
-// write is conditional on the stored source still being item's (and its verbs
-// still being unknown), so a re-save that happened meanwhile is never clobbered.
-// A failure is only a missed optimisation: the next load tries again.
-func (rt *WorldScriptRuntime) backfillVerbs(item WorldItem, verbs []string) {
-	_ = rt.store.SetWorldItemVerbsIfSource(rt.ctx, item.ID, item.Script, verbs)
 }
 
 // schedule sets the object's next tick from its current `tick` declaration.
@@ -904,35 +869,6 @@ func (rt *WorldScriptRuntime) scriptingOff() bool { return rt.off.Load() }
 
 // --- verbs --------------------------------------------------------------------
 
-// ItemVerbs finds the verbs of a script whose verbs were never stored (saved
-// before they were recorded) by compiling it in a throwaway, side-effect-free
-// sandbox, in the caller's goroutine: it never waits for the run loop. It then
-// stores what it found, conditionally on the stored source still being item's, so
-// the question is asked once. An item without a usable script has no verbs, and
-// neither does one that no longer compiles.
-func (rt *WorldScriptRuntime) ItemVerbs(ctx context.Context, item WorldItem) ([]string, error) {
-	if !item.ScriptEnabled || strings.TrimSpace(item.Script) == "" {
-		return nil, nil
-	}
-	s, err := rt.compileLimited(ctx, item.Script, script.Options{Name: item.Name, Timeout: rt.cfg.Timeout},
-		readOnlyStore{rt: rt, key: objectKey{WorldOwnerItem, item.ID}}, discardEmitter{})
-	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, ErrScriptRuntimeStopped) {
-			return nil, err
-		}
-		// It does not compile: it has no verbs, and [] is recorded below.
-	}
-	var verbs []string
-	if s != nil {
-		verbs = s.Verbs()
-		s.Close()
-	}
-	if !item.VerbsKnown {
-		rt.backfillVerbs(item, verbs)
-	}
-	return verbs, nil
-}
-
 // UseItem queues verb on the item's live script on behalf of actor and returns at
 // once: it never waits for the run loop, and the caller learns nothing about how
 // the handler went except through what the script says. The session has already
@@ -962,6 +898,9 @@ func (rt *WorldScriptRuntime) runVerb(roomID int, item WorldItem, actor, verb st
 		rt.tellSystem(roomID, actor, item.Name+" no longer responds to commands.")
 		return
 	}
+	// The session checked the verb against the list stored at save time. A script
+	// can still change its own verbs table while it runs, so the live table has
+	// the last word.
 	known := false
 	for _, v := range obj.script.Verbs() {
 		if v == verb {
@@ -1067,17 +1006,6 @@ func (s *objectStore) Set(key, value string) error {
 	return s.rt.store.SetWorldObjectState(ctx, s.key.kind, s.key.id, key, value)
 }
 
-// readOnlyStore lets a throwaway script read memory without changing it.
-type readOnlyStore struct {
-	rt  *WorldScriptRuntime
-	key objectKey
-}
-
-func (s readOnlyStore) Get(key string) (string, bool, error) {
-	return s.rt.store.GetWorldObjectState(s.rt.ctx, s.key.kind, s.key.id, key)
-}
-func (s readOnlyStore) Set(string, string) error { return nil }
-
 type nopStore struct{}
 
 func (nopStore) Get(string) (string, bool, error) { return "", false, nil }
@@ -1130,9 +1058,6 @@ type outputState struct {
 func (e *objectEmitter) allow() bool {
 	o, cfg, now := e.out, e.rt.cfg, e.rt.now()
 	if e.reply {
-		if o.reply == nil { // state made without one (a bare-struct test fixture)
-			o.reply = newOutputBucket(cfg.ReplyInterval, cfg.ReplyBurst, now)
-		}
 		if o.reply.take(now) {
 			o.replyLimited = false
 			return true
@@ -1206,7 +1131,7 @@ func (e *objectEmitter) Log(text string) { e.log.add(text) }
 type scriptLog struct {
 	mu    sync.Mutex
 	max   int
-	now   func() time.Time // the runtime's clock; nil means real time
+	now   func() time.Time // the runtime's clock
 	lines []string
 }
 
@@ -1214,11 +1139,7 @@ func (l *scriptLog) add(text string) {
 	if len(text) > scriptLogLineSize {
 		text = text[:scriptLogLineSize]
 	}
-	stamp := time.Now
-	if l.now != nil {
-		stamp = l.now
-	}
-	line := stamp().Format("15:04:05") + " " + text
+	line := l.now().Format("15:04:05") + " " + text
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lines = append(l.lines, line)

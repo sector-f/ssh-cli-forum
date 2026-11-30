@@ -189,7 +189,7 @@ func TestTrippedScriptHasNoVerbsAndRefusesUse(t *testing.T) {
 	if got := systemLines(sub); !eq(got, "* spinner no longer responds to commands.") {
 		t.Fatalf("carol was told %q", got)
 	}
-	verbs, err := k.verbs(breakerRoom, *k.store.item(10))
+	verbs, err := bob.ItemVerbs(context.Background(), breakerRoom, "spinner")
 	if err != nil || len(verbs) != 0 {
 		t.Fatalf("ItemVerbs on a tripped script = %v, %v; want none", verbs, err)
 	}

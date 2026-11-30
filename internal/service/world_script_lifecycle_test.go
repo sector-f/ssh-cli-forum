@@ -314,7 +314,6 @@ func TestUseItemRules(t *testing.T) {
 	k := lifeKit(t)
 	src := k.script(&fakeScript{verbs: []string{"sign"}})
 	k.store.addItem(lifeRoom, 10, "book", kitBob, src)
-	k.store.item(10).Verbs, k.store.item(10).VerbsKnown = []string{"sign"}, true
 	k.store.addItem(lifeRoom, 11, "rock", kitBob, "")
 	alice, sub := k.joinSession(lifeRoom, kitAlice)
 	eng := k.engineOf(src)
@@ -360,7 +359,6 @@ func TestUseItemRules(t *testing.T) {
 	k2 := lifeKit(t)
 	broken := k2.script(&fakeScript{loadErr: errors.New("boom"), verbs: []string{"sign"}})
 	k2.store.addItem(lifeRoom, 10, "book", kitBob, broken)
-	k2.store.item(10).Verbs, k2.store.item(10).VerbsKnown = []string{"sign"}, true
 	alice2, sub2 := k2.joinSession(lifeRoom, kitAlice)
 	if err := alice2.UseItem(ctx, lifeRoom, "book", "sign", nil); err != nil {
 		t.Fatalf("UseItem = %v, want nil: the loop reports it", err)
@@ -371,14 +369,14 @@ func TestUseItemRules(t *testing.T) {
 	}
 }
 
-// A script saved before verbs were recorded cannot be checked in the caller's
-// goroutine; the loop checks the verb against the live script and says so.
-func TestUseItemOfALegacyScriptIsCheckedByTheLoop(t *testing.T) {
+// The stored list gets a verb past the caller's check; the live script, which can
+// change its own verbs table while it runs, is what the loop asks, and it says so.
+func TestUseItemOfAVerbTheLiveScriptNoLongerHasIsToldByTheLoop(t *testing.T) {
 	k := lifeKit(t)
 	src := k.script(&fakeScript{verbs: []string{"sign"}})
-	k.store.addItem(lifeRoom, 10, "book", kitBob, src)               // VerbsKnown is false
-	alice, sub := k.joinSession(lifeRoom, kitAlice)                  // loading the room backfills the verbs...
-	k.store.item(10).Verbs, k.store.item(10).VerbsKnown = nil, false // ...so undo that: say the write was lost
+	k.store.addItem(lifeRoom, 10, "book", kitBob, src)
+	k.store.item(10).Verbs = []string{"dance", "sign"} // "dance" was removed by the script since
+	alice, sub := k.joinSession(lifeRoom, kitAlice)
 	if err := alice.UseItem(context.Background(), lifeRoom, "book", "dance", nil); err != nil {
 		t.Fatalf("UseItem = %v, want nil", err)
 	}
@@ -406,53 +404,6 @@ func TestUseItemRefusesAtOnceWhenTheInboxIsFull(t *testing.T) {
 	err := k.rt.UseItem(lifeRoom, *k.store.item(10), "alice", "sign", nil)
 	if err != ErrScriptBusy {
 		t.Fatalf("UseItem into a full inbox = %v, want ErrScriptBusy", err)
-	}
-}
-
-func TestItemVerbsOfAnActiveAndAnIdleRoom(t *testing.T) {
-	k := lifeKit(t)
-	src := k.script(&fakeScript{verbs: []string{"read", "sign"}})
-	k.store.addItem(lifeRoom, 10, "book", kitBob, src)
-	k.store.addItem(lifeRoom, 11, "rock", kitBob, "")
-	k.store.addItem(lifeRoom, 12, "off", kitBob, src)
-	k.store.setItemSource(12, src, false)
-	book, rock, off := *k.store.item(10), *k.store.item(11), *k.store.item(12)
-
-	// Idle room: the verb table is read from a throwaway compile, which is closed.
-	verbs, err := k.verbs(lifeRoom, book)
-	if err != nil || strings.Join(verbs, ",") != "read,sign" {
-		t.Fatalf("ItemVerbs (idle) = %v, %v", verbs, err)
-	}
-	if len(k.engines) != 1 || k.engines[0].closes != 1 {
-		t.Fatalf("idle path built %d engines, closed %d; want one throwaway, closed", len(k.engines), k.engines[0].closes)
-	}
-	if k.active(lifeRoom) {
-		t.Fatal("asking for verbs activated the room")
-	}
-	// Unscripted and disabled items have no verbs and cost no compile.
-	for _, it := range []WorldItem{rock, off} {
-		if verbs, err := k.verbs(lifeRoom, it); err != nil || len(verbs) != 0 {
-			t.Fatalf("ItemVerbs(%s) = %v, %v; want none", it.Name, verbs, err)
-		}
-	}
-	if len(k.engines) != 1 {
-		t.Fatalf("%d engines built, want only the one throwaway", len(k.engines))
-	}
-	// A script that does not compile has no verbs either.
-	badSrc := k.script(&fakeScript{loadErr: errors.New("boom")})
-	bad := book
-	bad.Script = badSrc
-	if verbs, err := k.verbs(lifeRoom, bad); err != nil || len(verbs) != 0 {
-		t.Fatalf("ItemVerbs(broken) = %v, %v", verbs, err)
-	}
-
-	// Active room: the answer no longer comes from the live engine (that would
-	// mean waiting for the run loop); it is the same throwaway compile, closed again.
-	k.join(lifeRoom, "alice")
-	built := len(k.engines)
-	verbs, err = k.verbs(lifeRoom, book)
-	if err != nil || strings.Join(verbs, ",") != "read,sign" || len(k.engines) != built+1 || k.engines[built].closes != 1 {
-		t.Fatalf("ItemVerbs (active) = %v, %v with %d new engines", verbs, err, len(k.engines)-built)
 	}
 }
 
@@ -492,12 +443,5 @@ tick = 30`, opts, nopStore{}, discardEmitter{})
 	bad, err := newLuaScript("function (", opts, nopStore{}, discardEmitter{})
 	if err == nil || bad != nil {
 		t.Fatalf("newLuaScript(bad) = %v, %v; want an error and a nil engine", bad, err)
-	}
-	// A bare-struct runtime (as in the white-box tests) uses it too.
-	rt := &WorldScriptRuntime{}
-	if e, err := rt.compile("x = 1", opts, nopStore{}, discardEmitter{}); err != nil || e == nil {
-		t.Fatalf("zero-value runtime compile = %v, %v", e, err)
-	} else {
-		e.Close()
 	}
 }

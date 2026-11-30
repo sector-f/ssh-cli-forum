@@ -538,14 +538,7 @@ func scriptHeader(label string, info service.ScriptInfo) string {
 			state += ": " + info.DisabledReason
 		}
 	}
-	author := info.Author
-	if author == "" {
-		author = "unknown"
-	}
-	edited := "last edited by " + author
-	if !info.UpdatedAt.IsZero() {
-		edited += " on " + info.UpdatedAt.UTC().Format("2006-01-02 15:04")
-	}
+	edited := "last edited by " + info.Author + " on " + info.UpdatedAt.UTC().Format("2006-01-02 15:04")
 	return "Script for " + label + " (" + state + ") — " + edited
 }
 
@@ -756,24 +749,14 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput(item.Description)
 	m.addOutput("Placed by " + item.Creator + ".")
 	if item.ScriptEnabled {
-		hasVerbs := item.VerbsKnown && len(item.Verbs) > 0
-		if item.VerbsKnown {
-			if len(item.Verbs) == 0 {
-				m.addOutput("Verbs: none")
-			} else {
-				m.addOutput("Verbs: " + strings.Join(item.Verbs, ", "))
-			}
+		if len(item.Verbs) == 0 {
+			m.addOutput("Verbs: none")
+		} else {
+			m.addOutput("Verbs: " + strings.Join(item.Verbs, ", "))
 		}
-		author := item.ScriptAuthor
-		if author == "" {
-			author = "unknown"
-		}
-		by := "Script by " + author
-		if !item.ScriptUpdatedAt.IsZero() {
-			by += ", last edited " + item.ScriptUpdatedAt.UTC().Format("2006-01-02")
-		}
+		by := "Script by " + item.ScriptAuthor + ", last edited " + item.ScriptUpdatedAt.UTC().Format("2006-01-02")
 		m.addOutput(by + ". Read it with 'script show " + item.Slug + "'.")
-		if hasVerbs {
+		if len(item.Verbs) > 0 {
 			m.addOutput("It seems to respond to commands; try 'verbs " + item.Slug + "'.")
 		}
 		m.addOutput("If it gets noisy, 'ignore " + item.Slug + "' silences it for you.")
@@ -836,7 +819,7 @@ func (m *sessionModel) tryVerbFirst(args []string) bool {
 		return false
 	}
 	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[1])
-	if err != nil || !item.ScriptEnabled || !item.VerbsKnown {
+	if err != nil || !item.ScriptEnabled {
 		return false
 	}
 	for _, verb := range item.Verbs {

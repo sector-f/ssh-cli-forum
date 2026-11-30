@@ -74,7 +74,7 @@ func TestStoreListWorldScriptedObjects(t *testing.T) {
 	if err := f.s.SetWorldRoomScript(f.ctx, f.room.ID, service.ScriptWrite{Source: "tick = 30", Enabled: true, AuthorID: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "lamp", service.ScriptWrite{Source: "x = 1", Reason: "disabled by alice"}); err != nil {
+	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "lamp", service.ScriptWrite{Source: "x = 1", Reason: "disabled by alice", AuthorID: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.SetWorldRoomScriptPolicy(f.ctx, f.room.ID, service.ScriptPolicyOwner); err != nil {

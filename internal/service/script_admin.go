@@ -222,15 +222,6 @@ func (obj ScriptedObject) label() string {
 	return fmt.Sprintf("\"%s\" in %s", obj.Name, obj.RoomName)
 }
 
-// noticeRecipient is who an administrator's action on obj is told to: the script's
-// last editor, else its owner.
-func (obj ScriptedObject) noticeRecipient() int {
-	if obj.AuthorID != 0 {
-		return obj.AuthorID
-	}
-	return obj.OwnerID
-}
-
 // Disable switches off the script on target (a room or room/item path). The
 // reason is stored with it ("disabled by an administrator: <reason>"), the author
 // is sent a notice, and the epoch is bumped so that running servers stop it. It
@@ -245,14 +236,12 @@ func (a *ScriptAdmin) Disable(ctx context.Context, target, reason string) (chang
 	if err != nil || !changed {
 		return false, nil, err
 	}
-	if to := obj.noticeRecipient(); to != 0 {
-		text := fmt.Sprintf("Your script on %s was switched off by an administrator", obj.label())
-		if reason = strings.TrimSpace(reason); reason != "" {
-			text += ": " + reason
-		}
-		if id, err := a.store.AddWorldScriptNotice(ctx, to, text+"."); err == nil {
-			notices = append(notices, IssuedNotice{ID: id, UserID: to, Text: text + "."})
-		}
+	text := fmt.Sprintf("Your script on %s was switched off by an administrator", obj.label())
+	if reason = strings.TrimSpace(reason); reason != "" {
+		text += ": " + reason
+	}
+	if id, err := a.store.AddWorldScriptNotice(ctx, obj.AuthorID, text+"."); err == nil {
+		notices = append(notices, IssuedNotice{ID: id, UserID: obj.AuthorID, Text: text + "."})
 	}
 	_, err = a.store.BumpWorldScriptEpoch(ctx)
 	return true, notices, err
@@ -333,15 +322,8 @@ func FormatScriptList(objects []ScriptedObject) []string {
 			}
 			note += "room policy: " + ScriptPolicyLabel(o.Policy)
 		}
-		editor := o.Author
-		if editor == "" {
-			editor = "unknown"
-		}
-		edited := "unknown"
-		if !o.UpdatedAt.IsZero() {
-			edited = o.UpdatedAt.UTC().Format("2006-01-02 15:04")
-		}
-		lines = append(lines, fmt.Sprintf("%-28s %-12s %-12s %-8s %6d  %-16s %s", o.Path, o.Owner, editor, state, o.SourceBytes, edited, note))
+		edited := o.UpdatedAt.UTC().Format("2006-01-02 15:04")
+		lines = append(lines, fmt.Sprintf("%-28s %-12s %-12s %-8s %6d  %-16s %s", o.Path, o.Owner, o.Author, state, o.SourceBytes, edited, note))
 	}
 	return lines
 }

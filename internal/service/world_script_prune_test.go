@@ -2,14 +2,15 @@ package service
 
 import "testing"
 
-// prune is white-box tested on a bare runtime: it only touches rt.rooms, so no
-// store, hub or run loop is needed.
+// prune is white-box tested on a runtime with no store or run loop: it only
+// touches rt.rooms.
 func pruneFixture(tripped ...bool) (*WorldScriptRuntime, []*scriptObject) {
 	objects := make([]*scriptObject, len(tripped))
 	for i, t := range tripped {
 		objects[i] = &scriptObject{key: objectKey{WorldOwnerItem, i + 1}, tripped: t}
 	}
-	rt := &WorldScriptRuntime{rooms: map[int][]*scriptObject{7: objects}}
+	rt := bareRuntime(WorldScriptConfig{})
+	rt.rooms[7] = objects
 	return rt, objects
 }
 

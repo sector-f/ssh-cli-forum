@@ -120,10 +120,8 @@ type WorldItem struct {
 	Script        string
 	ScriptEnabled bool
 	// Verbs are the verbs the script declared when it was saved (names, sorted).
-	// VerbsKnown is false for scripts saved before verbs were recorded; the
-	// runtime fills them in the first time it loads the script.
-	Verbs      []string
-	VerbsKnown bool
+	// A script with none, or an empty one, has an empty list.
+	Verbs []string
 	// Provenance, as for WorldRoom.
 	ScriptAuthorID       int
 	ScriptAuthor         string
@@ -215,10 +213,6 @@ type WorldStore interface {
 	// returns a member's unread notices, oldest first, and marks them read.
 	MarkWorldScriptNoticeRead(ctx context.Context, id int) error
 	TakeWorldScriptNotices(ctx context.Context, userID int) ([]ScriptNotice, error)
-	// SetWorldItemVerbsIfSource records the verbs of a script whose verbs were not
-	// yet known, but only while the item's stored source is still source and its
-	// verbs are still unknown, so a concurrent re-save is never overwritten.
-	SetWorldItemVerbsIfSource(ctx context.Context, itemID int, source string, verbs []string) error
 	GetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key string) (string, bool, error)
 	SetWorldObjectState(ctx context.Context, ownerKind string, ownerID int, key, value string) error
 	CountWorldObjectState(ctx context.Context, ownerKind string, ownerID int) (int, error)

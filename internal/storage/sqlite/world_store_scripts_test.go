@@ -75,16 +75,47 @@ func TestStoreWorldScriptProvenanceRoundTrip(t *testing.T) {
 	}
 }
 
-// Rows written before provenance existed have no author and must keep working.
-func TestStoreWorldScriptsFromBeforeProvenanceReadAsUnknown(t *testing.T) {
+// A script always has an author: saving a non-empty one without one is a
+// programming mistake and is refused, for items and rooms, enabled or not. An
+// empty script needs none.
+func TestStoreRejectsANonEmptyScriptWithoutAnAuthor(t *testing.T) {
 	f := newWorldFixture(t)
-	f.item("old", 2)
-	if _, err := f.s.db.Exec("UPDATE world_items SET script = 'x = 1', script_enabled = 1 WHERE slug = 'old'"); err != nil {
+	ctx, s := f.ctx, f.s
+	f.item("lamp", 2)
+	for _, enabled := range []bool{true, false} {
+		w := service.ScriptWrite{Source: "x = 1", Enabled: enabled}
+		if err := s.SetWorldItemScript(ctx, f.room.ID, "lamp", w); err == nil {
+			t.Fatalf("item script saved with author 0 (enabled %v)", enabled)
+		}
+		if err := s.SetWorldRoomScript(ctx, f.room.ID, w); err == nil {
+			t.Fatalf("room script saved with author 0 (enabled %v)", enabled)
+		}
+	}
+	if item := f.getItem("lamp"); item.Script != "" || item.ScriptEnabled || f.getRoom().Script != "" {
+		t.Fatalf("a refused save changed the row: %+v", item)
+	}
+	if err := s.SetWorldItemScript(ctx, f.room.ID, "lamp", service.ScriptWrite{}); err != nil {
+		t.Fatalf("clearing a script without an author = %v", err)
+	}
+}
+
+// A script first saved while disabled still gets its author and time, and a later
+// disable does not overwrite them.
+func TestStoreFirstSaveWhileDisabledStillRecordsTheAuthor(t *testing.T) {
+	f := newWorldFixture(t)
+	f.item("lamp", 2)
+	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "lamp", service.ScriptWrite{Source: "x = 1", AuthorID: 3, Reason: "off"}); err != nil {
 		t.Fatal(err)
 	}
-	item := f.getItem("old")
-	if !item.ScriptEnabled || item.Script != "x = 1" || item.ScriptAuthor != "" || item.ScriptAuthorID != 0 || !item.ScriptUpdatedAt.IsZero() || item.VerbsKnown {
-		t.Fatalf("legacy item = %+v", item)
+	item := f.getItem("lamp")
+	if item.ScriptAuthorID != 3 || item.ScriptUpdatedAt.IsZero() || item.ScriptEnabled {
+		t.Fatalf("after a disabled first save: %+v", item)
+	}
+	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "lamp", service.ScriptWrite{Source: "x = 1", AuthorID: 1, Reason: "off again"}); err != nil {
+		t.Fatal(err)
+	}
+	if item = f.getItem("lamp"); item.ScriptAuthorID != 3 {
+		t.Fatalf("a later disable replaced the author: %+v", item)
 	}
 }
 
@@ -136,75 +167,42 @@ func rawVerbs(f *worldFixture, slug string) *string {
 	return v
 }
 
-// script_verbs: NULL means "not known", '[]' means "known to have none".
-func TestStoreStoredVerbsDistinguishUnknownFromNone(t *testing.T) {
+// script_verbs round-trips the list a save stored; an item that never had a script,
+// a script without verbs, and a disabled or blank save all read as no verbs, and
+// the store always writes a JSON array for a script it saves.
+func TestStoreStoredVerbsRoundTrip(t *testing.T) {
 	f := newWorldFixture(t)
 	s := f.s
-	if item := f.item("fresh", 2); item.VerbsKnown || item.Verbs != nil || rawVerbs(f, "fresh") != nil {
-		t.Fatalf("a new item's verbs are not NULL: %+v", item)
+	if item := f.item("fresh", 2); len(item.Verbs) != 0 {
+		t.Fatalf("a new item has verbs: %+v", item)
 	}
 	book := f.scripted("book", 2, 2, "verbs = {}", "read", "sign")
-	if raw := rawVerbs(f, "book"); raw == nil || *raw != `["read","sign"]` || !book.VerbsKnown || !reflect.DeepEqual(book.Verbs, []string{"read", "sign"}) {
+	if raw := rawVerbs(f, "book"); raw == nil || *raw != `["read","sign"]` || !reflect.DeepEqual(book.Verbs, []string{"read", "sign"}) {
 		t.Fatalf("saved verbs: raw %v, item %+v", raw, book)
 	}
-	// Disabled and blank saves store "known: none".
-	for _, w := range []service.ScriptWrite{{Source: "verbs = {}", Reason: "off"}, {Source: "", Enabled: true, AuthorID: 2}} {
+	for _, w := range []service.ScriptWrite{{Source: "verbs = {}", AuthorID: 2, Reason: "off"}, {Source: "", Enabled: true}} {
 		if err := s.SetWorldItemScript(f.ctx, f.room.ID, "book", w); err != nil {
 			t.Fatal(err)
 		}
 		if raw := rawVerbs(f, "book"); raw == nil || *raw != "[]" {
 			t.Fatalf("stored verbs after %+v = %v, want []", w, raw)
 		}
-		if item := f.getItem("book"); !item.VerbsKnown || len(item.Verbs) != 0 {
-			t.Fatalf("item after %+v = %+v, want known and empty", w, item)
+		if item := f.getItem("book"); len(item.Verbs) != 0 {
+			t.Fatalf("item after %+v has verbs: %+v", w, item)
 		}
 	}
-	// A script without verbs is known to have none, not NULL.
-	if plain := f.scripted("plain", 2, 2, "tick = 30"); !plain.VerbsKnown || len(plain.Verbs) != 0 {
+	if plain := f.scripted("plain", 2, 2, "tick = 30"); len(plain.Verbs) != 0 {
 		t.Fatalf("plain = %+v", plain)
 	}
-	// Unreadable JSON is treated as not known.
+	if raw := rawVerbs(f, "plain"); raw == nil || *raw != "[]" {
+		t.Fatalf("a script without verbs stored %v, want []", raw)
+	}
+	// The store never writes anything else, so unreadable JSON is a real error.
 	if _, err := f.s.db.Exec("UPDATE world_items SET script_verbs = 'not json' WHERE slug = 'plain'"); err != nil {
 		t.Fatal(err)
 	}
-	if plain := f.getItem("plain"); plain.VerbsKnown {
-		t.Fatalf("garbage verbs read as known: %+v", plain)
-	}
-}
-
-// The backfill is conditional on the stored source and on the verbs being unknown,
-// so a re-save made meanwhile keeps the verbs its own save recorded.
-func TestStoreSetWorldItemVerbsIfSourceIsConditional(t *testing.T) {
-	f := newWorldFixture(t)
-	const old, newer = "verbs = { old = function() end }", "verbs = { newer = function() end }"
-	item := f.scripted("book", 2, 2, old)
-	setRaw := func(raw any) {
-		t.Helper()
-		if _, err := f.s.db.Exec("UPDATE world_items SET script_verbs = ?", raw); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	setRaw(nil)
-	if err := f.s.SetWorldItemVerbsIfSource(f.ctx, item.ID, newer, []string{"stale"}); err != nil {
-		t.Fatal(err)
-	}
-	if raw := rawVerbs(f, "book"); raw != nil {
-		t.Fatalf("a stale-source backfill wrote %q", *raw)
-	}
-	setRaw(`["recorded"]`)
-	if err := f.s.SetWorldItemVerbsIfSource(f.ctx, item.ID, old, []string{"again"}); err != nil {
-		t.Fatal(err)
-	}
-	if raw := rawVerbs(f, "book"); raw == nil || *raw != `["recorded"]` {
-		t.Fatalf("a backfill overwrote known verbs: %v", raw)
-	}
-	setRaw(nil)
-	if err := f.s.SetWorldItemVerbsIfSource(f.ctx, item.ID, old, []string{"old"}); err != nil {
-		t.Fatal(err)
-	}
-	if raw := rawVerbs(f, "book"); raw == nil || *raw != `["old"]` {
-		t.Fatalf("matching backfill stored %v", raw)
+	if _, err := s.GetWorldItemBySlug(f.ctx, f.room.ID, "plain"); err == nil {
+		t.Fatal("garbage in script_verbs was read without an error")
 	}
 }
 
@@ -224,7 +222,7 @@ func TestStoreEnabledScriptCounts(t *testing.T) {
 	if err := f.s.SetWorldItemScript(f.ctx, attic.ID, "d", service.ScriptWrite{Source: "x = 1", Enabled: true, AuthorID: 2}); err != nil {
 		t.Fatal(err)
 	}
-	f.s.SetWorldItemScript(f.ctx, f.room.ID, "b", service.ScriptWrite{Source: "x = 1", Reason: "off"}) // disabled: not counted
+	f.s.SetWorldItemScript(f.ctx, f.room.ID, "b", service.ScriptWrite{Source: "x = 1", Reason: "off", AuthorID: 2}) // disabled: not counted
 
 	if n, err := f.s.CountEnabledWorldItemScripts(f.ctx, f.room.ID, 0); err != nil || n != 2 {
 		t.Fatalf("room count = %d, %v; want a and c", n, err)
@@ -266,10 +264,10 @@ func TestStoreRoomScriptPolicyDefaultsToOpenAndIsChecked(t *testing.T) {
 
 func TestStoreSetScriptOnAMissingObject(t *testing.T) {
 	f := newWorldFixture(t)
-	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "missing", service.ScriptWrite{Source: "x", Enabled: true}); err != service.ErrItemNotFound {
+	if err := f.s.SetWorldItemScript(f.ctx, f.room.ID, "missing", service.ScriptWrite{Source: "x", Enabled: true, AuthorID: 2}); err != service.ErrItemNotFound {
 		t.Fatalf("script on a missing item = %v", err)
 	}
-	if err := f.s.SetWorldRoomScript(f.ctx, 9999, service.ScriptWrite{Source: "x", Enabled: true}); err != service.ErrRoomNotFound {
+	if err := f.s.SetWorldRoomScript(f.ctx, 9999, service.ScriptWrite{Source: "x", Enabled: true, AuthorID: 2}); err != service.ErrRoomNotFound {
 		t.Fatalf("script on a missing room = %v", err)
 	}
 }

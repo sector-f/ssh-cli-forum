@@ -80,7 +80,7 @@ func TestVerbsAndTheGuestbookExample(t *testing.T) {
 	if err != nil || len(verbs) != 1 || verbs[0] != "sign" {
 		t.Fatalf("ItemVerbs = %v, %v", verbs, err)
 	}
-	if stored := w.stored("guestbook"); !stored.VerbsKnown || len(stored.Verbs) != 1 || stored.Verbs[0] != "sign" {
+	if stored := w.stored("guestbook"); len(stored.Verbs) != 1 || stored.Verbs[0] != "sign" {
 		t.Fatalf("stored verbs = %+v", stored)
 	}
 	if err := w.alice.UseItem(w.ctx, w.room.ID, "guestbook", "sign", []string{"hi"}); err != service.ErrPermissionDenied {

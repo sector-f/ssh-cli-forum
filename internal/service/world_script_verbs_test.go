@@ -30,7 +30,7 @@ func promptly(t *testing.T, what string, f func()) {
 }
 
 // Saving a script stores the verbs it declares, and a disabled or blank script
-// stores an empty (known) list.
+// stores an empty list.
 func TestSavingAScriptStoresItsVerbs(t *testing.T) {
 	k := verbsKit(t)
 	src := k.script(&fakeScript{verbs: []string{"read", "sign"}})
@@ -41,16 +41,16 @@ func TestSavingAScriptStoresItsVerbs(t *testing.T) {
 	if err := k.await(func() error { return bob.SetItemScript(ctx, verbsRoom, "book", src, true) }); err != nil {
 		t.Fatal(err)
 	}
-	if it := k.store.item(10); !it.VerbsKnown || !reflect.DeepEqual(it.Verbs, []string{"read", "sign"}) {
-		t.Fatalf("stored verbs after saving = %v (known %v)", it.Verbs, it.VerbsKnown)
+	if it := k.store.item(10); !reflect.DeepEqual(it.Verbs, []string{"read", "sign"}) {
+		t.Fatalf("stored verbs after saving = %v", it.Verbs)
 	}
 
 	// Disabling stores an empty list; the source is kept.
 	if err := bob.SetItemScript(ctx, verbsRoom, "book", src, false); err != nil {
 		t.Fatal(err)
 	}
-	if it := k.store.item(10); !it.VerbsKnown || len(it.Verbs) != 0 || it.Script != src {
-		t.Fatalf("after disabling: verbs %v known %v source %q", it.Verbs, it.VerbsKnown, it.Script)
+	if it := k.store.item(10); len(it.Verbs) != 0 || it.Script != src {
+		t.Fatalf("after disabling: verbs %v source %q", it.Verbs, it.Script)
 	}
 
 	// Re-enabling recomputes them.
@@ -65,8 +65,8 @@ func TestSavingAScriptStoresItsVerbs(t *testing.T) {
 	if err := bob.SetItemScript(ctx, verbsRoom, "book", "  \n", true); err != nil {
 		t.Fatal(err)
 	}
-	if it := k.store.item(10); !it.VerbsKnown || len(it.Verbs) != 0 {
-		t.Fatalf("blank script: verbs %v known %v", it.Verbs, it.VerbsKnown)
+	if it := k.store.item(10); len(it.Verbs) != 0 {
+		t.Fatalf("blank script: verbs %v", it.Verbs)
 	}
 }
 
@@ -76,8 +76,7 @@ func TestItemVerbsComeFromTheStoredListWithoutTheRuntime(t *testing.T) {
 	k := verbsKit(t)
 	src := k.script(&fakeScript{verbs: []string{"from-the-engine"}})
 	k.store.addItem(verbsRoom, 10, "book", kitBob, src)
-	it := k.store.item(10)
-	it.Verbs, it.VerbsKnown = []string{"read", "sign"}, true
+	k.store.item(10).Verbs = []string{"read", "sign"}
 	carol, bob := k.sessionFor(kitCarol), k.sessionFor(kitBob)
 	ctx := context.Background()
 
@@ -100,67 +99,5 @@ func TestItemVerbsComeFromTheStoredListWithoutTheRuntime(t *testing.T) {
 	k.store.setItemSource(10, src, false)
 	if verbs, _ := carol.ItemVerbs(ctx, verbsRoom, "book"); len(verbs) != 0 {
 		t.Fatalf("disabled script advertises %v", verbs)
-	}
-}
-
-// A script saved before verbs were recorded (unknown, not "none") is asked of the
-// runtime once; loading it there stores the list, after which nothing is asked.
-func TestVerbsOfALegacyScriptAreBackfilledWhenTheRuntimeLoadsIt(t *testing.T) {
-	k := verbsKit(t)
-	src := k.script(&fakeScript{verbs: []string{"read", "sign"}})
-	k.store.addItem(verbsRoom, 10, "book", kitBob, src) // VerbsKnown is false
-	carol := k.sessionFor(kitCarol)
-	ctx := context.Background()
-
-	// The fallback: the idle room compiles a throwaway, and stores what it learned.
-	var verbs []string
-	if err := k.await(func() (err error) { verbs, err = carol.ItemVerbs(ctx, verbsRoom, "book"); return }); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(verbs, []string{"read", "sign"}) {
-		t.Fatalf("fallback verbs = %v", verbs)
-	}
-	if it := k.store.item(10); !it.VerbsKnown || !reflect.DeepEqual(it.Verbs, []string{"read", "sign"}) {
-		t.Fatalf("the fallback did not store the verbs: %v known %v", it.Verbs, it.VerbsKnown)
-	}
-	built := len(k.engines)
-	promptly(t, "ItemVerbs", func() { verbs, _ = carol.ItemVerbs(ctx, verbsRoom, "book") })
-	if len(k.engines) != built || len(k.store.backfills) != 1 {
-		t.Fatalf("the second answer cost %d engines and %d backfills", len(k.engines)-built, len(k.store.backfills)-1)
-	}
-
-	// Loading a legacy script into a room stores them too.
-	k2 := verbsKit(t)
-	src2 := k2.script(&fakeScript{verbs: []string{"wave"}})
-	k2.store.addItem(verbsRoom, 20, "flag", kitBob, src2)
-	k2.join(verbsRoom, "alice")
-	if it := k2.store.item(20); !it.VerbsKnown || !reflect.DeepEqual(it.Verbs, []string{"wave"}) {
-		t.Fatalf("loading did not backfill: %v known %v", it.Verbs, it.VerbsKnown)
-	}
-	// Known scripts are never written again.
-	sub := k2.join(verbsRoom, "bob")
-	k2.leave(sub)
-	if len(k2.store.backfills) != 1 {
-		t.Fatalf("backfill ran %d times, want once", len(k2.store.backfills))
-	}
-}
-
-// The runtime backfills the source it loaded: if the author has saved a newer
-// version meanwhile (which records its own verbs), the newer row is untouched.
-func TestBackfillNeverClobbersAConcurrentSave(t *testing.T) {
-	k := verbsKit(t)
-	old := k.script(&fakeScript{verbs: []string{"old"}})
-	newer := k.script(&fakeScript{verbs: []string{"new"}})
-	k.store.addItem(verbsRoom, 10, "book", kitBob, old)
-	stale := *k.store.item(10)
-
-	// The author saves a new version (with its verbs known) before the runtime's
-	// backfill of the old one lands.
-	it := k.store.item(10)
-	it.Script, it.Verbs, it.VerbsKnown = newer, []string{"new"}, true
-
-	k.rt.backfillVerbs(stale, []string{"old"})
-	if got := k.store.item(10); !reflect.DeepEqual(got.Verbs, []string{"new"}) || got.Script != newer {
-		t.Fatalf("backfill clobbered a newer save: %+v", got)
 	}
 }

@@ -37,14 +37,11 @@ func TestMemberCommandsDoNotWaitForTheRunLoop(t *testing.T) {
 		}
 		return nil
 	}})
-	legacy := k.script(&fakeScript{verbs: []string{"wave"}})
 	replacement := k.script(&fakeScript{verbs: []string{"hello"}})
 
 	k.store.addItem(room, 10, "blocker", kitBob, blocker)
 	k.store.addItem(room, 11, "book", kitBob, book)
-	k.store.item(11).Verbs, k.store.item(11).VerbsKnown = []string{"sign"}, true
 	k.store.addItem(room, 12, "plain", kitBob, "")
-	k.store.addItem(room, 13, "legacy", kitBob, legacy)
 
 	// Registered after newKit's cleanup, so it runs first: the loop must be free
 	// before the runtime is stopped.
@@ -62,11 +59,6 @@ func TestMemberCommandsDoNotWaitForTheRunLoop(t *testing.T) {
 	if err := k.rt.Sync(ctx); err != nil { // the room is loaded
 		t.Fatal(err)
 	}
-	// Legacy rows are backfilled when the room loads; forget that so the lookup below
-	// takes the fallback path.
-	k.store.mu.Lock()
-	k.store.item(13).Verbs, k.store.item(13).VerbsKnown = nil, false
-	k.store.mu.Unlock()
 
 	// Wedge the loop: speaking reaches the blocker's on_say, which never returns.
 	if err := alice.Say(ctx, room, "hello"); err != nil {
@@ -78,7 +70,7 @@ func TestMemberCommandsDoNotWaitForTheRunLoop(t *testing.T) {
 		t.Fatal("the loop never reached the blocking handler")
 	}
 
-	var verbs, legacyVerbs []string
+	var verbs []string
 	var info ScriptInfo
 	for _, c := range []struct {
 		name string
@@ -86,7 +78,6 @@ func TestMemberCommandsDoNotWaitForTheRunLoop(t *testing.T) {
 	}{
 		{"UseItem", func() error { return alice.UseItem(ctx, room, "book", "sign", []string{"x"}) }},
 		{"ItemVerbs", func() (err error) { verbs, err = carol.ItemVerbs(ctx, room, "book"); return }},
-		{"ItemVerbs of a legacy script", func() (err error) { legacyVerbs, err = carol.ItemVerbs(ctx, room, "legacy"); return }},
 		{"ExamineItem", func() (err error) { _, err = carol.ExamineItem(ctx, room, "book"); return }},
 		{"SetItemScript (compile check)", func() error { return bob.SetItemScript(ctx, room, "plain", replacement, true) }},
 		{"ItemScript", func() (err error) { info, err = bob.ItemScript(ctx, room, "plain"); return }},
@@ -103,9 +94,6 @@ func TestMemberCommandsDoNotWaitForTheRunLoop(t *testing.T) {
 	}
 	if len(verbs) != 1 || verbs[0] != "sign" {
 		t.Fatalf("ItemVerbs = %v", verbs)
-	}
-	if len(legacyVerbs) != 1 || legacyVerbs[0] != "wave" {
-		t.Fatalf("ItemVerbs of a legacy script = %v", legacyVerbs)
 	}
 	if !info.Enabled || len(info.Verbs) != 1 || info.Verbs[0] != "hello" {
 		t.Fatalf("the saved script's info = %+v", info)
