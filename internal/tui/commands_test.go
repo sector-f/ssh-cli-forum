@@ -106,7 +106,7 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	member.help(nil)
 	rootHelp := strings.Join(member.output, "\n")
-	if !strings.Contains(rootHelp, "cd <path>") || !helpHasCommand(rootHelp, "show") {
+	if !strings.Contains(rootHelp, "cd [path]") || !helpHasCommand(rootHelp, "show") {
 		t.Fatalf("root help is missing global commands:\n%s", rootHelp)
 	}
 	for _, unavailable := range []string{"topics", "new", "reply", "delete-reply"} {
@@ -472,4 +472,17 @@ func boardNode(board service.Board) *pathNode {
 func topicNode(board service.Board, id int) *pathNode {
 	boardPath := boardNode(board)
 	return &pathNode{name: strconv.Itoa(id), object: topicObject{id: id}, parent: boardPath}
+}
+
+func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
+	start := boardsListNode() // a node at /boards whose parent is root
+	m := &sessionModel{
+		user:           service.User{Role: service.RoleMember, Status: service.StatusActive},
+		location:       start,
+		filesystemRoot: start.parent,
+	}
+	m.changeDirectory(nil)
+	if got := m.currentLocation().Path(); got != "/" {
+		t.Fatalf("cd with no argument went to %q, want /", got)
+	}
 }

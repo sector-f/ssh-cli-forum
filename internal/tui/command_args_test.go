@@ -21,18 +21,10 @@ func TestExecuteRejectsInvalidArgumentCountsBeforeCallingHandlers(t *testing.T) 
 	}
 
 	member.output = nil
-	member.execute("cd")
-	got = strings.Join(member.output, "\n")
-	if !strings.Contains(got, "Error: not enough arguments") ||
-		!strings.Contains(got, "Usage: cd <path>") {
-		t.Fatalf("cd with no argument was not rejected by the dispatcher: %q", got)
-	}
-
-	member.output = nil
 	member.execute("cd /boards extra")
 	got = strings.Join(member.output, "\n")
 	if !strings.Contains(got, "Error: too many arguments") ||
-		!strings.Contains(got, "Usage: cd <path>") {
+		!strings.Contains(got, "Usage: cd [path]") {
 		t.Fatalf("cd with extra arguments was not rejected by the dispatcher: %q", got)
 	}
 

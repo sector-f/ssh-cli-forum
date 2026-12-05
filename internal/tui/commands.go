@@ -100,7 +100,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
-			Arguments: []commandArgument{argument("path", "Destination; use .. for the parent location.").completedBy(completeFilesystemPaths)},
+			Arguments: []commandArgument{optionalArgument("path", "Destination; use .. for the parent location. Defaults to /.").completedBy(completeFilesystemPaths)},
 			Handler:   func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
 		},
 		{

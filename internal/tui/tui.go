@@ -624,12 +624,16 @@ func (m *sessionModel) showLocation(args []string) {
 }
 
 func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
-	target, err := m.filesystem().Resolve(m.currentLocation(), args[0])
+	target := "/"
+	if len(args) > 0 {
+		target = args[0]
+	}
+	node, err := m.filesystem().Resolve(m.currentLocation(), target)
 	if err != nil {
 		m.fail(err)
 		return nil
 	}
-	m.location = target
+	m.location = node
 	return m.syncWorldPresence()
 }
 
