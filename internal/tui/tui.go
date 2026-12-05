@@ -40,6 +40,7 @@ type sessionModel struct {
 	filesystemRoot *pathNode
 	input          textinput.Model
 	output         []string
+	printing       bool
 
 	commandHistory []string
 	historyIndex   int
@@ -123,6 +124,10 @@ type worldEventMsg struct {
 	ok         bool
 }
 
+// outputFlushedMsg reports that the in-flight tea.Println batch has finished, so
+// the next batch of buffered output may be printed. See drainOutput.
+type outputFlushedMsg struct{}
+
 func waitForWorldMessage(generation uint64, events <-chan service.WorldMessage) tea.Cmd {
 	return func() tea.Msg {
 		message, ok := <-events
@@ -143,6 +148,10 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case worldEventMsg:
 		return m.withOutput(m.applyWorldEvent(msg))
+
+	case outputFlushedMsg:
+		m.printing = false
+		return m.withOutput(nil)
 
 	case tea.KeyMsg:
 		switch msg.String() {
@@ -185,7 +194,7 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.addOutput(m.prompt() + line)
 					quit, cmd := m.execute(line)
 					if quit {
-						return m, tea.Sequence(m.drainOutput(), tea.Quit)
+						return m, tea.Sequence(m.takeOutput(), tea.Quit)
 					}
 					m.input.Prompt = m.currentPrompt()
 					return m.withOutput(cmd)
@@ -235,10 +244,21 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
 }
 
+// maxCommandHistory bounds the retained command history. It is the one
+// per-session structure that would otherwise grow for as long as the session
+// stays connected; like a shell's HISTSIZE, only the most recent entries are
+// kept.
+const maxCommandHistory = 1000
+
 func (m *sessionModel) recordCommand(line string) {
 	line = strings.TrimSpace(line)
 	if line != "" && (len(m.commandHistory) == 0 || m.commandHistory[len(m.commandHistory)-1] != line) {
 		m.commandHistory = append(m.commandHistory, line)
+		if len(m.commandHistory) > maxCommandHistory {
+			// Copy into a fresh slice so the oldest entries (and the larger
+			// backing array) can be collected rather than retained.
+			m.commandHistory = append([]string(nil), m.commandHistory[len(m.commandHistory)-maxCommandHistory:]...)
+		}
 	}
 	m.historyIndex = len(m.commandHistory)
 	m.historyDraft = ""
@@ -317,17 +337,38 @@ func (m *sessionModel) withOutput(cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, m.drainOutput())
 }
 
-// drainOutput returns a command that prints the buffered output lines above the
+// takeOutput returns a command that prints the buffered output lines above the
 // input and clears the buffer, or nil when nothing is buffered. tea.Println
 // writes with normal terminal output, so the lines enter the terminal's
 // scrollback instead of being overwritten on the next redraw.
-func (m *sessionModel) drainOutput() tea.Cmd {
+func (m *sessionModel) takeOutput() tea.Cmd {
 	if len(m.output) == 0 {
 		return nil
 	}
 	lines := strings.Join(m.output, "\n")
 	m.output = nil
 	return tea.Println(lines)
+}
+
+// drainOutput prints the buffered output, but at most one batch at a time. Each
+// batch of lines is sent as a single tea.Println, and a new batch does not start
+// until the previous one reports completion with outputFlushedMsg. This matters
+// because Bubble Tea runs the command from every Update in its own goroutine
+// (handleCommands), so two drains dispatched from separate Updates would race to
+// deliver their printLineMessages and could print out of order — observable when
+// many lines arrive back-to-back, e.g. a large paste. Holding to one in-flight
+// batch keeps printing in buffer order. Returns nil when a batch is already in
+// flight or nothing is buffered; the lines wait and the next drain prints them.
+func (m *sessionModel) drainOutput() tea.Cmd {
+	if m.printing {
+		return nil
+	}
+	print := m.takeOutput()
+	if print == nil {
+		return nil
+	}
+	m.printing = true
+	return tea.Sequence(print, func() tea.Msg { return outputFlushedMsg{} })
 }
 
 func (m *sessionModel) fail(err error) {
