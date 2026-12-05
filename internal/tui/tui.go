@@ -115,7 +115,7 @@ func Handler(userService service.UserService, boardService service.BoardService,
 	}
 }
 
-func (m *sessionModel) Init() tea.Cmd { return textinput.Blink }
+func (m *sessionModel) Init() tea.Cmd { return tea.Batch(textinput.Blink, m.drainOutput()) }
 
 type worldEventMsg struct {
 	generation uint64
@@ -139,43 +139,17 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			width = 20
 		}
 		m.input.Width = width
-		return m, nil
+		return m.withOutput(nil)
 
 	case worldEventMsg:
-		if msg.generation != m.worldGeneration {
-			return m, nil
-		}
-		if !msg.ok {
-			m.worldEvents = nil
-			m.worldCancel = nil
-			return m, nil
-		}
-		// Strip control characters from the event text BEFORE it reaches
-		// addOutput. addOutput splits on newlines, so a newline left in a message
-		// would become a second output line with no "name:" prefix and let one
-		// member forge another's line. This is not redundant with addOutput's own
-		// cleaning; do not remove it.
-		switch msg.message.Kind {
-		case service.WorldEventEnter, service.WorldEventLeave:
-			// Your own arrival and departure are implied by what you just did.
-			if msg.message.UserID != m.user.ID {
-				verb := "enters"
-				if msg.message.Kind == service.WorldEventLeave {
-					verb = "leaves"
-				}
-				m.addOutput("* " + cleanTerminalText(msg.message.Username) + " " + verb + ".")
-			}
-		default: // WorldEventSay
-			m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
-		}
-		return m, waitForWorldMessage(m.worldGeneration, m.worldEvents)
+		return m.withOutput(m.applyWorldEvent(msg))
 
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c":
 			if m.compose != composeNone {
 				m.cancelComposition()
-				return m, nil
+				return m.withOutput(nil)
 			}
 			if m.worldCancel != nil {
 				m.worldCancel()
@@ -185,17 +159,17 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "up":
 			if m.compose == composeNone {
 				m.previousCommand()
-				return m, nil
+				return m.withOutput(nil)
 			}
 		case "down":
 			if m.compose == composeNone {
 				m.nextCommand()
-				return m, nil
+				return m.withOutput(nil)
 			}
 		case "tab":
 			if m.compose == composeNone {
 				m.completeInput()
-				return m, nil
+				return m.withOutput(nil)
 			}
 		case "enter":
 			line := m.input.Value()
@@ -211,20 +185,54 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.addOutput(m.prompt() + line)
 					quit, cmd := m.execute(line)
 					if quit {
-						return m, tea.Quit
+						return m, tea.Sequence(m.drainOutput(), tea.Quit)
 					}
 					m.input.Prompt = m.currentPrompt()
-					return m, cmd
+					return m.withOutput(cmd)
 				}
 				m.addOutput(m.prompt())
 			}
 			m.input.Prompt = m.currentPrompt()
-			return m, nil
+			return m.withOutput(nil)
 		}
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	return m.withOutput(cmd)
+}
+
+// applyWorldEvent records a world event for display and returns the command that
+// waits for the next one, or nil when the event is stale or the subscription has
+// ended. It is separate from Update so its formatting and sanitisation can be
+// tested directly.
+func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
+	if msg.generation != m.worldGeneration {
+		return nil
+	}
+	if !msg.ok {
+		m.worldEvents = nil
+		m.worldCancel = nil
+		return nil
+	}
+	// Strip control characters from the event text BEFORE it reaches addOutput.
+	// addOutput splits on newlines, so a newline left in a message would become a
+	// second output line with no "name:" prefix and let one member forge
+	// another's line. This is not redundant with addOutput's own cleaning; do not
+	// remove it.
+	switch msg.message.Kind {
+	case service.WorldEventEnter, service.WorldEventLeave:
+		// Your own arrival and departure are implied by what you just did.
+		if msg.message.UserID != m.user.ID {
+			verb := "enters"
+			if msg.message.Kind == service.WorldEventLeave {
+				verb = "leaves"
+			}
+			m.addOutput("* " + cleanTerminalText(msg.message.Username) + " " + verb + ".")
+		}
+	default: // WorldEventSay
+		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
+	}
+	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
 }
 
 func (m *sessionModel) recordCommand(line string) {
@@ -264,7 +272,7 @@ func (m *sessionModel) nextCommand() {
 }
 
 func (m *sessionModel) View() string {
-	return strings.Join(m.output, "\n") + "\n" + m.input.View()
+	return m.input.View()
 }
 
 func cleanTerminalText(value string) string {
@@ -300,9 +308,26 @@ func (m *sessionModel) addOutput(value string) {
 		line = cleanTerminalText(line)
 		m.output = append(m.output, line)
 	}
-	if len(m.output) > 1200 {
-		m.output = append([]string(nil), m.output[len(m.output)-1000:]...)
+}
+
+// withOutput pairs a command with a flush of everything addOutput buffered while
+// handling the current message, so output reaches the terminal through
+// tea.Println (and thus the scrollback buffer) rather than through View.
+func (m *sessionModel) withOutput(cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	return m, tea.Batch(cmd, m.drainOutput())
+}
+
+// drainOutput returns a command that prints the buffered output lines above the
+// input and clears the buffer, or nil when nothing is buffered. tea.Println
+// writes with normal terminal output, so the lines enter the terminal's
+// scrollback instead of being overwritten on the next redraw.
+func (m *sessionModel) drainOutput() tea.Cmd {
+	if len(m.output) == 0 {
+		return nil
 	}
+	lines := strings.Join(m.output, "\n")
+	m.output = nil
+	return tea.Println(lines)
 }
 
 func (m *sessionModel) fail(err error) {
