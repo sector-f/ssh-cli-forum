@@ -37,12 +37,12 @@ func TestAuthenticateUserVerifiesKeyWithoutApplyingAccountPolicy(t *testing.T) {
 		code := "invite-" + tc.username
 		if _, err := store.db.ExecContext(ctx,
 			"INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)",
-			code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
+			code, now(), farFuture.Unix()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := store.db.ExecContext(ctx,
 			"INSERT INTO users (username, pubkey, invite_code, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-			tc.username, key, code, tc.role, tc.status, nowText()); err != nil {
+			tc.username, key, code, tc.role, tc.status, now()); err != nil {
 			t.Fatalf("insert user %q: %v", tc.username, err)
 		}
 

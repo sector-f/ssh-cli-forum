@@ -31,13 +31,13 @@ func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 	var room service.WorldRoom
 	var ownerID sql.NullInt64
 	var owner sql.NullString
-	var created string
+	var created sql.NullInt64
 	err := row.Scan(&room.ID, &ownerID, &owner, &room.Description, &created)
 	if err != nil {
 		return service.WorldRoom{}, err
 	}
 	room.OwnerID, room.Owner = int(ownerID.Int64), owner.String
-	room.CreatedAt = parseTime(created)
+	room.CreatedAt = fromUnix(created)
 	return room, nil
 }
 
@@ -54,7 +54,7 @@ func (s *Store) UpdateWorldRoomDescription(ctx context.Context, roomID int, desc
 
 func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO items (room_id, slug, name, description, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, roomID, slug, name, description, creatorID, nowText())
+		VALUES (?, ?, ?, ?, ?, ?)`, roomID, slug, name, description, creatorID, now())
 	if isUniqueConstraint(err) {
 		return service.ErrItemExists
 	}
@@ -91,12 +91,12 @@ func (s *Store) GetWorldItemBySlug(ctx context.Context, roomID int, slug string)
 
 func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 	var item service.WorldItem
-	var created string
+	var created sql.NullInt64
 	err := row.Scan(&item.ID, &item.RoomID, &item.Slug, &item.Name, &item.Description, &item.CreatorID, &item.Creator, &created)
 	if err != nil {
 		return service.WorldItem{}, err
 	}
-	item.CreatedAt = parseTime(created)
+	item.CreatedAt = fromUnix(created)
 	return item, nil
 }
 

@@ -44,9 +44,9 @@ func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, 
 // insertUser adds a member and their room in the caller's transaction. A room
 // is created together with its member, so every member always has one.
 func insertUser(ctx context.Context, tx *sql.Tx, username string, pubKey []byte, inviteCode, role string) error {
-	now := nowText()
+	at := now()
 	res, err := tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
-		VALUES (?, ?, ?, ?, 'active', ?)`, username, pubKey, inviteCode, role, now)
+		VALUES (?, ?, ?, ?, 'active', ?)`, username, pubKey, inviteCode, role, at)
 	if err != nil {
 		if isUniqueConstraint(err) {
 			var exists int
@@ -63,7 +63,7 @@ func insertUser(ctx context.Context, tx *sql.Tx, username string, pubKey []byte,
 	if err != nil {
 		return err
 	}
-	res, err = tx.ExecContext(ctx, "INSERT INTO rooms (owner_id, created_at) VALUES (?, ?)", userID, now)
+	res, err = tx.ExecContext(ctx, "INSERT INTO rooms (owner_id, created_at) VALUES (?, ?)", userID, at)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []by
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)", code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)", code, now(), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC).Unix()); err != nil {
 		return err
 	}
 	if err := insertUser(ctx, tx, username, pubKey, code, service.RoleAdmin); err != nil {
@@ -132,14 +132,14 @@ const userSelect = `SELECT ` + userColumns + ` FROM users u`
 
 // userScan scans userColumns into a service.User. The nullable timestamp columns
 // are held until finish converts them.
-type userScan struct{ created, last sql.NullString }
+type userScan struct{ created, last sql.NullInt64 }
 
 func (s *userScan) dest(u *service.User) []any {
 	return []any{&u.ID, &u.Username, &u.Role, &u.Status, &s.created, &s.last}
 }
 
 func (s *userScan) finish(u *service.User) {
-	u.CreatedAt, u.LastSeenAt = parseTime(s.created.String), parseTime(s.last.String)
+	u.CreatedAt, u.LastSeenAt = fromUnix(s.created), fromUnix(s.last)
 }
 
 func scanUser(row rowScanner) (service.User, error) {
@@ -183,7 +183,7 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 
 // UpdateLastSeen records activity after the application has accepted the account.
 func (s *Store) UpdateLastSeen(ctx context.Context, userID int) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE id = ?", nowText(), userID)
+	res, err := s.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE id = ?", now(), userID)
 	if err != nil {
 		return fmt.Errorf("update last-seen timestamp: %w", err)
 	}

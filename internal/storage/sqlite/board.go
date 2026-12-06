@@ -11,7 +11,7 @@ import (
 
 func (s *Store) CreateBoard(ctx context.Context, slug, name, description string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boards (slug, name, description, status, created_at)
-		VALUES (?, ?, ?, 'active', ?)`, slug, name, description, nowText())
+		VALUES (?, ?, ?, 'active', ?)`, slug, name, description, now())
 	return err
 }
 

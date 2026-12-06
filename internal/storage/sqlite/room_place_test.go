@@ -18,7 +18,7 @@ func TestNewRoomsAreClosedToItemsAndTheCommonsIsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := store.CreateInvite(ctx, "newcomer-invite", parseTime("9999-12-31T23:59:59Z")); err != nil {
+	if err := store.CreateInvite(ctx, "newcomer-invite", farFuture); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.CreateUser(ctx, "newcomer", []byte("key"), "newcomer-invite", "member"); err != nil {

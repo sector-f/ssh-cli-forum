@@ -14,11 +14,11 @@ func (s *Store) CreateComment(ctx context.Context, threadID, authorID int, body 
 		return err
 	}
 	defer tx.Rollback()
-	now := nowText()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO replies (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", threadID, authorID, body, now); err != nil {
+	at := now()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO replies (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", threadID, authorID, body, at); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", now, threadID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", at, threadID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -67,10 +67,10 @@ func (s *Store) DeleteComment(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE replies SET deleted_at = ? WHERE id = ?", nowText(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE replies SET deleted_at = ? WHERE id = ?", now(), id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", nowText(), threadID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", now(), threadID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -85,7 +85,7 @@ const commentSelect = `SELECT c.id, c.thread_id, c.body, c.created_at, ` + userC
 
 func scanComment(row rowScanner) (service.Comment, error) {
 	var c service.Comment
-	var posted sql.NullString
+	var posted sql.NullInt64
 	var author userScan
 	dest := append([]any{&c.ID, &c.ThreadID, &c.Body, &posted}, author.dest(&c.Author)...)
 	if err := row.Scan(dest...); err != nil {
@@ -94,7 +94,7 @@ func scanComment(row rowScanner) (service.Comment, error) {
 		}
 		return service.Comment{}, err
 	}
-	c.PostedAt = parseTime(posted.String)
+	c.PostedAt = fromUnix(posted)
 	author.finish(&c.Author)
 	return c, nil
 }

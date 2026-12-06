@@ -70,11 +70,11 @@ func TestForumWriteOperations(t *testing.T) {
 	if err := store.CreateBoard(ctx, "general", "General", "General discussion"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES('test-invite', ?, ?)", nowText(), "9999-12-31T23:59:59Z"); err != nil {
+	if _, err := store.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES('test-invite', ?, ?)", now(), farFuture.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO users(username, pubkey, invite_code, role, status, created_at)
-		VALUES('alice', x'01', 'test-invite', 'member', 'active', ?)`, nowText()); err != nil {
+		VALUES('alice', x'01', 'test-invite', 'member', 'active', ?)`, now()); err != nil {
 		t.Fatal(err)
 	}
 

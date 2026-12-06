@@ -11,23 +11,23 @@ import (
 )
 
 func (s *Store) CreateInvite(ctx context.Context, code string, expiresAt time.Time) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)", code, nowText(), expiresAt.UTC().Format(time.RFC3339Nano))
+	_, err := s.db.ExecContext(ctx, "INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)", code, now(), expiresAt.Unix())
 	return err
 }
 
 // inviteSelect projects an invite together with its redeeming user, if any.
 const inviteSelect = `SELECT i.code, i.created_at, i.expires_at, COALESCE(u.username, ''),
-	COALESCE(i.revoked_at, '')
+	i.revoked_at
 	FROM invites i LEFT JOIN users u ON u.invite_code = i.code`
 
 func scanInvite(row rowScanner) (service.Invite, error) {
 	var i service.Invite
-	var created, expires, revoked string
+	var created, expires, revoked sql.NullInt64
 	if err := row.Scan(&i.Code, &created, &expires, &i.RedeemedBy, &revoked); err != nil {
 		return service.Invite{}, err
 	}
-	i.CreatedAt, i.ExpiresAt = parseTime(created), parseTime(expires)
-	i.RevokedAt = parseTime(revoked)
+	i.CreatedAt, i.ExpiresAt = fromUnix(created), fromUnix(expires)
+	i.RevokedAt = fromUnix(revoked)
 	return i, nil
 }
 
@@ -78,7 +78,7 @@ func (s *Store) RevokeInvite(ctx context.Context, code string) error {
 	if inv.RedeemedBy != "" {
 		return service.ErrInviteRedeemed
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE invites SET revoked_at = ? WHERE code = ? AND revoked_at IS NULL", nowText(), code); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE invites SET revoked_at = ? WHERE code = ? AND revoked_at IS NULL", now(), code); err != nil {
 		return err
 	}
 	return tx.Commit()

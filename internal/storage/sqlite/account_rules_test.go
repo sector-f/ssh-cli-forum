@@ -15,11 +15,11 @@ func seedUser(t *testing.T, s *Store, name, role, status string) {
 	t.Helper()
 	code := "seed-" + name
 	if _, err := s.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES(?, ?, ?)",
-		code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
+		code, now(), farFuture.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`INSERT INTO users(username, pubkey, invite_code, role, status, created_at)
-		VALUES(?, ?, ?, ?, ?, ?)`, name, []byte(name), code, role, status, nowText()); err != nil {
+		VALUES(?, ?, ?, ?, ?, ?)`, name, []byte(name), code, role, status, now()); err != nil {
 		t.Fatal(err)
 	}
 }

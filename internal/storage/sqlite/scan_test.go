@@ -9,11 +9,11 @@ import (
 func newScanTestStore(t *testing.T) *Store {
 	t.Helper()
 	store := openHandles(t, 1)[0]
-	if _, err := store.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES('inv', ?, ?)", nowText(), "9999-12-31T23:59:59Z"); err != nil {
+	if _, err := store.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES('inv', ?, ?)", now(), farFuture.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO users(username, pubkey, invite_code, role, status, created_at, last_seen_at)
-		VALUES('alice', x'01', 'inv', 'member', 'active', ?, ?)`, nowText(), nowText()); err != nil {
+		VALUES('alice', x'01', 'inv', 'member', 'active', ?, ?)`, now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	return store

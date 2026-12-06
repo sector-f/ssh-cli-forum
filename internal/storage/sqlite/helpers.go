@@ -1,26 +1,16 @@
 package sqlite
 
 import (
+	"database/sql"
 	"time"
 )
 
-func parseTime(value string) time.Time {
-	if value == "" {
+// fromUnix converts a nullable Unix-seconds column; NULL becomes the zero time.
+func fromUnix(v sql.NullInt64) time.Time {
+	if !v.Valid {
 		return time.Time{}
 	}
-	layouts := []string{
-		time.RFC3339Nano, time.RFC3339,
-		"2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02 15:04:05.999999999",
-		"2006-01-02 15:04:05",
-		"2006-01-02",
-	}
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, value); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
+	return time.Unix(v.Int64, 0).UTC()
 }
 
 // rowScanner is satisfied by both *sql.Row and *sql.Rows.

@@ -81,11 +81,11 @@ func TestConcurrentLastAdminSuspension(t *testing.T) {
 	ctx := context.Background()
 	for i, name := range []string{"alice", "bob"} {
 		code := "inv" + name
-		if _, err := stores[0].db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES(?, ?, ?)", code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
+		if _, err := stores[0].db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES(?, ?, ?)", code, now(), farFuture.Unix()); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := stores[0].db.Exec(`INSERT INTO users(username, pubkey, invite_code, role, status, created_at)
-			VALUES(?, ?, ?, 'admin', 'active', ?)`, name, []byte{byte(i + 1)}, code, nowText()); err != nil {
+			VALUES(?, ?, ?, 'admin', 'active', ?)`, name, []byte{byte(i + 1)}, code, now()); err != nil {
 			t.Fatal(err)
 		}
 	}

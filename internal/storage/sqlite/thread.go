@@ -9,8 +9,9 @@ import (
 )
 
 func (s *Store) CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error) {
+	at := now()
 	res, err := s.db.ExecContext(ctx, `INSERT INTO threads (title, board_id, author_id, body, created_at, last_activity_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, title, boardID, authorID, body, nowText(), nowText())
+		VALUES (?, ?, ?, ?, ?, ?)`, title, boardID, authorID, body, at, at)
 	if err != nil {
 		return 0, err
 	}
@@ -26,7 +27,7 @@ const threadSelect = `SELECT t.id, t.title, t.board_id, t.body,
 
 func scanThreadListing(row rowScanner) (service.ThreadListing, error) {
 	var t service.ThreadListing
-	var created, activity sql.NullString
+	var created, activity sql.NullInt64
 	var author userScan
 	dest := []any{&t.ID, &t.Title, &t.BoardID, &t.Body, &created, &activity}
 	dest = append(dest, author.dest(&t.Author)...)
@@ -34,7 +35,7 @@ func scanThreadListing(row rowScanner) (service.ThreadListing, error) {
 	if err := row.Scan(dest...); err != nil {
 		return service.ThreadListing{}, err
 	}
-	t.CreatedAt, t.LastActivityAt = parseTime(created.String), parseTime(activity.String)
+	t.CreatedAt, t.LastActivityAt = fromUnix(created), fromUnix(activity)
 	author.finish(&t.Author)
 	return t, nil
 }
@@ -111,7 +112,7 @@ func (s *Store) RecentThreads(ctx context.Context, limit int) ([]service.ThreadL
 }
 
 func (s *Store) DeleteThread(ctx context.Context, id int) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE threads SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", nowText(), id)
+	result, err := s.db.ExecContext(ctx, "UPDATE threads SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", now(), id)
 	if err != nil {
 		return err
 	}

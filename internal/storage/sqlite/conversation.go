@@ -16,9 +16,9 @@ func (s *Store) CreateConversation(ctx context.Context, subject string, startedB
 		return 0, 0, 0, err
 	}
 	defer tx.Rollback()
-	now := nowText()
+	at := now()
 	res, err := tx.ExecContext(ctx, `INSERT INTO conversations (subject, started_by, created_at, last_activity_at)
-		VALUES (?, ?, ?, ?)`, subject, startedBy, now, now)
+		VALUES (?, ?, ?, ?)`, subject, startedBy, at, at)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -69,11 +69,11 @@ func (s *Store) queryConversationListings(ctx context.Context, query string, arg
 	var listings []service.ConversationListing
 	for rows.Next() {
 		var l service.ConversationListing
-		var activity sql.NullString
+		var activity sql.NullInt64
 		if err := rows.Scan(&l.DisplayID, &l.Subject, &l.OtherUsername, &activity, &l.MessageCount); err != nil {
 			return nil, err
 		}
-		l.LastActivityAt = parseTime(activity.String)
+		l.LastActivityAt = fromUnix(activity)
 		listings = append(listings, l)
 	}
 	return listings, rows.Err()
@@ -83,7 +83,7 @@ func (s *Store) queryConversationListings(ctx context.Context, query string, arg
 // numbering. A conversation the user is not a member of is not found.
 func (s *Store) GetConversationByDisplayID(ctx context.Context, userID, displayID int) (service.Conversation, error) {
 	var c service.Conversation
-	var created, activity sql.NullString
+	var created, activity sql.NullInt64
 	var starter userScan
 	dest := []any{&c.ID, &c.DisplayID, &c.Subject, &created, &activity}
 	dest = append(dest, starter.dest(&c.StartedBy)...)
@@ -98,7 +98,7 @@ func (s *Store) GetConversationByDisplayID(ctx context.Context, userID, displayI
 	if err != nil {
 		return service.Conversation{}, err
 	}
-	c.CreatedAt, c.LastActivityAt = parseTime(created.String), parseTime(activity.String)
+	c.CreatedAt, c.LastActivityAt = fromUnix(created), fromUnix(activity)
 	starter.finish(&c.StartedBy)
 	return c, nil
 }
@@ -109,11 +109,11 @@ func (s *Store) CreateConversationMessage(ctx context.Context, conversationID, a
 		return err
 	}
 	defer tx.Rollback()
-	now := nowText()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO conversation_messages (conversation_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", conversationID, authorID, body, now); err != nil {
+	at := now()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO conversation_messages (conversation_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", conversationID, authorID, body, at); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE conversations SET last_activity_at = ? WHERE id = ?", now, conversationID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE conversations SET last_activity_at = ? WHERE id = ?", at, conversationID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -141,12 +141,12 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID, pa
 	var messages []service.ConversationMessage
 	for rows.Next() {
 		var m service.ConversationMessage
-		var posted sql.NullString
+		var posted sql.NullInt64
 		var author userScan
 		if err := rows.Scan(append([]any{&m.ID, &m.Body, &posted}, author.dest(&m.Author)...)...); err != nil {
 			return nil, 0, err
 		}
-		m.PostedAt = parseTime(posted.String)
+		m.PostedAt = fromUnix(posted)
 		author.finish(&m.Author)
 		messages = append(messages, m)
 	}

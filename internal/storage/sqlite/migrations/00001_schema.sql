@@ -1,12 +1,11 @@
 -- +goose Up
--- Timestamps are TEXT for now; the next commit converts them to INTEGER Unix
--- seconds (UTC). NULL means "never".
+-- Timestamps are INTEGER Unix seconds (UTC). NULL means "never".
 
 CREATE TABLE invites (
     code       TEXT    PRIMARY KEY,
-    created_at TEXT    NOT NULL,
-    expires_at TEXT    NOT NULL,
-    revoked_at TEXT
+    created_at INTEGER    NOT NULL,
+    expires_at INTEGER    NOT NULL,
+    revoked_at INTEGER
 );
 
 CREATE TABLE users (
@@ -16,8 +15,8 @@ CREATE TABLE users (
     invite_code  TEXT    NOT NULL UNIQUE REFERENCES invites(code),
     role         TEXT    NOT NULL CHECK (role IN ('member', 'admin')),
     status       TEXT    NOT NULL CHECK (status IN ('active', 'suspended')),
-    created_at   TEXT    NOT NULL,
-    last_seen_at TEXT
+    created_at   INTEGER    NOT NULL,
+    last_seen_at INTEGER
 );
 
 CREATE TABLE boards (
@@ -26,7 +25,7 @@ CREATE TABLE boards (
     name        TEXT    NOT NULL UNIQUE,
     description TEXT    NOT NULL DEFAULT '',
     status      TEXT    NOT NULL CHECK (status IN ('active', 'archived')),
-    created_at  TEXT    NOT NULL
+    created_at  INTEGER    NOT NULL
 );
 
 CREATE TABLE threads (
@@ -35,9 +34,9 @@ CREATE TABLE threads (
     author_id        INTEGER NOT NULL REFERENCES users(id),
     title            TEXT    NOT NULL,
     body             TEXT    NOT NULL,
-    created_at       TEXT    NOT NULL,
-    last_activity_at TEXT    NOT NULL,
-    deleted_at       TEXT             -- soft delete: rows are kept as an audit trail
+    created_at       INTEGER    NOT NULL,
+    last_activity_at INTEGER    NOT NULL,
+    deleted_at       INTEGER             -- soft delete: rows are kept as an audit trail
 );
 CREATE INDEX idx_threads_board_activity ON threads(board_id, last_activity_at DESC);
 
@@ -46,8 +45,8 @@ CREATE TABLE replies (
     thread_id  INTEGER NOT NULL REFERENCES threads(id),
     author_id  INTEGER NOT NULL REFERENCES users(id),
     body       TEXT    NOT NULL,
-    created_at TEXT    NOT NULL,
-    deleted_at TEXT                   -- soft delete: rows are kept as an audit trail
+    created_at INTEGER    NOT NULL,
+    deleted_at INTEGER                   -- soft delete: rows are kept as an audit trail
 );
 CREATE INDEX idx_replies_thread ON replies(thread_id, id);
 
@@ -58,11 +57,11 @@ CREATE TABLE rooms (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     owner_id    INTEGER UNIQUE REFERENCES users(id),
     description TEXT    NOT NULL DEFAULT '',
-    created_at  TEXT    NOT NULL,
+    created_at  INTEGER    NOT NULL,
     CHECK ((id = 1) = (owner_id IS NULL))
 );
 INSERT INTO rooms (id, owner_id, description, created_at)
-VALUES (1, NULL, 'Everyone is welcome here.', strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+VALUES (1, NULL, 'Everyone is welcome here.', unixepoch());
 
 CREATE TABLE items (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,7 +70,7 @@ CREATE TABLE items (
     name        TEXT    NOT NULL,
     description TEXT    NOT NULL,
     created_by  INTEGER NOT NULL REFERENCES users(id),
-    created_at  TEXT    NOT NULL,
+    created_at  INTEGER    NOT NULL,
     UNIQUE (room_id, slug)
 );
 
@@ -79,8 +78,8 @@ CREATE TABLE conversations (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     subject          TEXT    NOT NULL,
     started_by       INTEGER NOT NULL REFERENCES users(id),
-    created_at       TEXT    NOT NULL,
-    last_activity_at TEXT    NOT NULL
+    created_at       INTEGER    NOT NULL,
+    last_activity_at INTEGER    NOT NULL
 );
 
 CREATE TABLE conversation_members (
@@ -97,7 +96,7 @@ CREATE TABLE conversation_messages (
     conversation_id INTEGER NOT NULL REFERENCES conversations(id),
     author_id       INTEGER NOT NULL REFERENCES users(id),
     body            TEXT    NOT NULL,
-    created_at      TEXT    NOT NULL
+    created_at      INTEGER    NOT NULL
 );
 CREATE INDEX idx_conversation_messages_conv ON conversation_messages(conversation_id, id);
 
