@@ -8,9 +8,9 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// Users from openWorldAuthorizationStore: alice=1, bob=2, admin=3.
+// Users from openTestStore: alice=1, bob=2, admin=3.
 func TestConversationsUseTheirRealIDAndAlwaysStartNew(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -52,7 +52,7 @@ func TestConversationsUseTheirRealIDAndAlwaysStartNew(t *testing.T) {
 }
 
 func TestConversationIsPrivateToItsMembers(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -102,7 +102,7 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 }
 
 func TestConversationInputValidation(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	alice := service.NewForum(store).Session(1)

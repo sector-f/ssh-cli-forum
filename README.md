@@ -1,6 +1,6 @@
 # SSH Community Forum
 
-SSH Community Forum is a self-hosted discussion service that people use through an SSH connection. Discussions are organized into boards and topics.
+SSH Community Forum is a self-hosted discussion service that people use through an SSH connection. Discussions are organized into boards and threads.
 
 Members sign in with SSH keys. An administrator creates invitation codes for new accounts and manages the boards and member accounts.
 
@@ -74,7 +74,7 @@ From the SSH interface, administrators can create invitations and manage boards 
 Once connected, create at least one board and an invitation for the first member, inside the SSH session:
 
 ```
-board create general "General Discussion" "Topics for the community"
+board create general "General Discussion" "Threads for the community"
 invite create
 ```
 
@@ -106,23 +106,23 @@ After connecting, enter `help` to see the commands available to your account. Th
 | --- | --- |
 | `pwd` | Show the current location. |
 | `ls [path]` | List the entries in a directory. |
-| `cd <path>` | Move to a directory or topic. |
+| `cd <path>` | Move to a directory or thread. |
 | `show [path]` | Display the current resource or the resource at a path. |
-| `recent` | Show recently active topics. |
+| `recent` | Show recently active threads. |
 | `whoami` | Show your account name, role, and status. |
 | `help [command]` | Show available commands or details for one command. |
 
 The forum is organized as a browsable path tree:
 
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, and status.
-- `/boards/<slug>` is a board. Use `show` to see its description and topics, or `ls` to list its topic IDs.
-- `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
+- `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
+- `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
-- `/chat` is the commons, a room everyone can talk and build in.
+- `/chat` is the chat room, a room everyone can talk and build in.
 - `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
 - A room's `items/` directory exposes the things in it.
 
-For example, these commands display the topics in the General Discussion board and open topic 42:
+For example, these commands display the threads in the General Discussion board and open thread 42:
 
 ```text
 show /boards
@@ -134,15 +134,15 @@ show
 
 You can also pass a path directly to `show` or `ls` without changing your current location. Absolute paths begin with `/`; relative paths begin at your current location. Use `cd ..` to move to the parent directory.
 
-### Create topics and replies
+### Create threads and replies
 
 From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
 
-From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies, and administrators can delete any; use `help delete-topic` and `help delete-reply` for command usage.
+From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage.
 
 ### Private conversations
 
-Use `msg <username>` to start a private conversation with another member. Enter a subject, then the first message using the same period and cancellation rules as topics. Only the two members in a conversation can read it; administrators cannot.
+Use `msg <username>` to start a private conversation with another member. Enter a subject, then the first message using the same period and cancellation rules as threads. Only the two members in a conversation can read it; administrators cannot.
 
 Your conversations live in `/self/messages` (`/self` is a shortcut for your own `/users/<username>`). Each conversation is named by its ID, which both members see:
 
@@ -156,7 +156,7 @@ reply
 
 ### Rooms
 
-Every member has a personal room at `/users/<username>/room`, and everyone shares the commons at `/chat`. Rooms hold items (a name and a description), and rooms and items persist across sessions and server restarts. A room holds at most 50 items.
+Every member has a personal room at `/users/<username>/room`, and everyone shares the chat room at `/chat`. Rooms hold items (a name and a description), and rooms and items persist across sessions and server restarts. A room holds at most 50 items.
 
 Use `cd` to move between rooms, then explore:
 
@@ -172,7 +172,7 @@ say Hello, everyone.
 
 - `look` shows the room's title, description, items, and the people in it.
 - `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
-- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the commons everyone can place items, and an item's creator can remove it. Only administrators can `describe` the commons or remove other people's items there.
+- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the chat room everyone can place items, and an item's creator can remove it. Only administrators can `describe` the chat room or remove other people's items there.
 - `examine` reads an item's description.
 
 ### Permissions
@@ -199,12 +199,12 @@ access <permission> everyone-except <user>...
 | --- | --- | --- | --- |
 | Room | `enter` | Who may enter the room. | The room's owner, or an administrator. |
 | Room | `place` | Who may place items in the room. | The room's owner, or an administrator. |
-| Board | `post` | Who may start topics and reply in the board. | Administrators. |
-| Topic | `post` | Who may reply to the topic. | Administrators. |
+| Board | `post` | Who may start threads and reply in the board. | Administrators. |
+| Thread | `post` | Who may reply to the thread. | Administrators. |
 
 If an owner or administrator changes `enter` so that someone already inside can no longer enter, that person is moved out of the room and stops hearing it.
 
-An administrator closes a board to posting, or locks a single topic, with `access post nobody` while standing in it; `access post everyone` reopens it. Archiving a board still stops all posting.
+An administrator closes a board to posting, or locks a single thread, with `access post nobody` while standing in it; `access post everyone` reopens it. Archiving a board still stops all posting.
 
 ## Administrator commands
 

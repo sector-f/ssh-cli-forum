@@ -9,7 +9,7 @@ import (
 // Forum is the application: the store plus process-wide live state.
 type Forum struct {
 	store Store
-	hub   *WorldHub
+	hub   *Hub
 	// admission makes "check a room's enter rule, then change who is inside"
 	// atomic. JoinRoom holds it from reading the rule through joining the hub;
 	// SetRoomPermission holds it from writing the rule through evicting. Without
@@ -21,7 +21,7 @@ type Forum struct {
 }
 
 func NewForum(store Store) *Forum {
-	return &Forum{store: store, hub: NewWorldHub()}
+	return &Forum{store: store, hub: NewHub()}
 }
 
 // Authenticate checks a login's key. An unknown user or a wrong key is

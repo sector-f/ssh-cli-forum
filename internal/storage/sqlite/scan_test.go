@@ -35,7 +35,7 @@ func TestListUsersMatchesGetUserByID(t *testing.T) {
 	}
 }
 
-func TestCommentReadsAgree(t *testing.T) {
+func TestReplyReadsAgree(t *testing.T) {
 	store := newScanTestStore(t)
 	ctx := context.Background()
 	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
@@ -45,29 +45,29 @@ func TestCommentReadsAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	threadID, err := store.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, 1)
+	threadID, err := store.CreateThreadWithBody(ctx, "Thread", "Body", board.ID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateComment(ctx, threadID, 1, "reply"); err != nil {
+	if err := store.CreateReply(ctx, threadID, 1, "reply"); err != nil {
 		t.Fatal(err)
 	}
-	comments, err := store.ListComments(ctx, threadID)
-	if err != nil || len(comments) == 0 {
-		t.Fatalf("ListComments: %v, %d comments", err, len(comments))
+	replies, err := store.ListReplies(ctx, threadID)
+	if err != nil || len(replies) == 0 {
+		t.Fatalf("ListReplies: %v, %d replies", err, len(replies))
 	}
-	for _, listed := range comments {
-		got, err := store.GetCommentByID(ctx, listed.ID)
+	for _, listed := range replies {
+		got, err := store.GetReplyByID(ctx, listed.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(got, listed) {
-			t.Fatalf("GetCommentByID = %+v, listed = %+v", got, listed)
+			t.Fatalf("GetReplyByID = %+v, listed = %+v", got, listed)
 		}
 	}
 }
 
-// Every query that embeds a user (thread and comment authors) must project it the
+// Every query that embeds a user (thread and reply authors) must project it the
 // same way as GetUserByID; this fails if one of them drifts from userColumns.
 func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 	store := newScanTestStore(t)
@@ -83,11 +83,11 @@ func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	threadID, err := store.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, 1)
+	threadID, err := store.CreateThreadWithBody(ctx, "Thread", "Body", board.ID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateComment(ctx, threadID, 1, "reply"); err != nil {
+	if err := store.CreateReply(ctx, threadID, 1, "reply"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -109,11 +109,11 @@ func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 		t.Errorf("recent thread board slug = %q, want %q", recent[0].BoardSlug, "general")
 	}
 
-	comments, err := store.ListComments(ctx, threadID)
-	if err != nil || len(comments) != 1 {
-		t.Fatalf("ListComments: %v, %d comments", err, len(comments))
+	replies, err := store.ListReplies(ctx, threadID)
+	if err != nil || len(replies) != 1 {
+		t.Fatalf("ListReplies: %v, %d replies", err, len(replies))
 	}
-	if !reflect.DeepEqual(comments[0].Author, want) {
-		t.Errorf("comment author = %+v, want %+v", comments[0].Author, want)
+	if !reflect.DeepEqual(replies[0].Author, want) {
+		t.Errorf("reply author = %+v, want %+v", replies[0].Author, want)
 	}
 }

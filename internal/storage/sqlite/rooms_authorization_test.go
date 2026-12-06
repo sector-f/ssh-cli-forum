@@ -13,9 +13,9 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func openWorldAuthorizationStore(t *testing.T) *Store {
+func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := Open(filepath.Join(t.TempDir(), "world-authorization.db"))
+	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,29 +30,29 @@ func openWorldAuthorizationStore(t *testing.T) *Store {
 	return store
 }
 
-func TestSuspendedMemberCannotUseTheWorld(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+func TestSuspendedMemberCannotUseRooms(t *testing.T) {
+	store := openTestStore(t)
 	defer store.Close()
 
 	ctx := context.Background()
 	forum := service.NewForum(store)
 	session := forum.Session(1)
-	if _, err := session.Room(ctx, service.WorldCommonsID); err != nil {
+	if _, err := session.Room(ctx, service.ChatRoomID); err != nil {
 		t.Fatalf("active member Room() error = %v", err)
 	}
 
 	if _, err := store.db.ExecContext(ctx, "UPDATE users SET status = 'suspended' WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.Room(ctx, service.WorldCommonsID); !errors.Is(err, service.ErrUserSuspended) {
+	if _, err := session.Room(ctx, service.ChatRoomID); !errors.Is(err, service.ErrUserSuspended) {
 		t.Fatalf("suspended account Room() error = %v, want %v", err, service.ErrUserSuspended)
 	}
 }
 
-// TestWorldBuildingPermissions checks the permission table for items and descriptions
-// in a personal room (alice's, closed) and in the commons (open, no owner).
-func TestWorldBuildingPermissions(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+// TestRoomBuildingPermissions checks the permission table for items and descriptions
+// in a personal room (alice's, closed) and in the chat room (open, no owner).
+func TestRoomBuildingPermissions(t *testing.T) {
+	store := openTestStore(t)
 	defer store.Close()
 
 	ctx := context.Background()
@@ -64,13 +64,13 @@ func TestWorldBuildingPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rooms := map[string]int{"personal": aliceRoom.ID, "commons": service.WorldCommonsID}
+	rooms := map[string]int{"personal": aliceRoom.ID, "chat": service.ChatRoomID}
 
 	// want[room][actor] = {place, remove someone else's item, describe}
 	type allowed struct{ place, removeOthers, describe bool }
 	want := map[string]map[string]allowed{
 		"personal": {"owner": {true, true, true}, "stranger": {false, false, false}, "admin": {true, true, true}},
-		"commons":  {"owner": {true, false, false}, "stranger": {true, false, false}, "admin": {true, true, true}},
+		"chat":     {"owner": {true, false, false}, "stranger": {true, false, false}, "admin": {true, true, true}},
 	}
 	check := func(t *testing.T, what string, err error, ok bool) {
 		t.Helper()
@@ -116,7 +116,7 @@ func TestWorldBuildingPermissions(t *testing.T) {
 }
 
 func TestStrangerCannotPlaceInClosedRoomWithRoomClosedError(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -130,7 +130,7 @@ func TestStrangerCannotPlaceInClosedRoomWithRoomClosedError(t *testing.T) {
 }
 
 func TestRoomHoldsAtMostFiftyItems(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	alice := service.NewForum(store).Session(1)
@@ -138,7 +138,7 @@ func TestRoomHoldsAtMostFiftyItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < service.WorldMaxItemsPerRoom; i++ {
+	for i := 0; i < service.MaxItemsPerRoom; i++ {
 		if err := alice.CreateItem(ctx, room.ID, fmt.Sprintf("item %d", i), "An item."); err != nil {
 			t.Fatalf("item %d: %v", i, err)
 		}
@@ -187,7 +187,7 @@ func (p *pausingRules) Rule(ctx context.Context, objectType string, objectID int
 // the owner closes it: either their join lands first and the close evicts them,
 // or the close lands first and their join is refused.
 func TestJoinRacingARoomCloseNeverLeavesTheMemberInside(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	gate := &pausingRules{Store: store, reached: make(chan struct{}), release: make(chan struct{})}
@@ -270,7 +270,7 @@ func TestJoinRacingARoomCloseNeverLeavesTheMemberInside(t *testing.T) {
 }
 
 func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -342,7 +342,7 @@ func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
 			if !ok {
 				t.Fatal("the owner's subscription was ended")
 			}
-			sawLeave = m.Kind == service.WorldEventLeave && m.UserID == 2
+			sawLeave = m.Kind == service.EventLeave && m.UserID == 2
 		case <-timeout:
 			t.Fatal("the owner never saw bob leave")
 		}
@@ -357,7 +357,7 @@ func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
 }
 
 func TestExcludingOneMemberEvictsOnlyThem(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)

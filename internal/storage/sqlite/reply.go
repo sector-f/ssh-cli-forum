@@ -8,7 +8,7 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func (s *Store) CreateComment(ctx context.Context, threadID, authorID int, body string) error {
+func (s *Store) CreateReply(ctx context.Context, threadID, authorID int, body string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -24,26 +24,26 @@ func (s *Store) CreateComment(ctx context.Context, threadID, authorID int, body 
 	return tx.Commit()
 }
 
-func (s *Store) ListComments(ctx context.Context, threadID int) ([]service.Comment, error) {
-	rows, err := s.db.QueryContext(ctx, commentSelect+`
+func (s *Store) ListReplies(ctx context.Context, threadID int) ([]service.Reply, error) {
+	rows, err := s.db.QueryContext(ctx, replySelect+`
 		WHERE c.thread_id = ? AND c.deleted_at IS NULL
 		ORDER BY c.id ASC`, threadID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var comments []service.Comment
+	var replies []service.Reply
 	for rows.Next() {
-		c, err := scanComment(rows)
+		c, err := scanReply(rows)
 		if err != nil {
 			return nil, err
 		}
-		comments = append(comments, c)
+		replies = append(replies, c)
 	}
-	return comments, rows.Err()
+	return replies, rows.Err()
 }
 
-func (s *Store) DeleteComment(ctx context.Context, id int) error {
+func (s *Store) DeleteReply(ctx context.Context, id int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -52,7 +52,7 @@ func (s *Store) DeleteComment(ctx context.Context, id int) error {
 	var threadID int
 	err = tx.QueryRowContext(ctx, "SELECT thread_id FROM replies WHERE id = ? AND deleted_at IS NULL", id).Scan(&threadID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return service.ErrCommentNotFound
+		return service.ErrReplyNotFound
 	}
 	if err != nil {
 		return err
@@ -66,23 +66,23 @@ func (s *Store) DeleteComment(ctx context.Context, id int) error {
 	return tx.Commit()
 }
 
-func (s *Store) GetCommentByID(ctx context.Context, id int) (service.Comment, error) {
-	return scanComment(s.db.QueryRowContext(ctx, commentSelect+" WHERE c.id = ? AND c.deleted_at IS NULL", id))
+func (s *Store) GetReplyByID(ctx context.Context, id int) (service.Reply, error) {
+	return scanReply(s.db.QueryRowContext(ctx, replySelect+" WHERE c.id = ? AND c.deleted_at IS NULL", id))
 }
 
-const commentSelect = `SELECT c.id, c.thread_id, c.body, c.created_at, ` + userColumns + `
+const replySelect = `SELECT c.id, c.thread_id, c.body, c.created_at, ` + userColumns + `
 	FROM replies c JOIN users u ON u.id = c.author_id`
 
-func scanComment(row rowScanner) (service.Comment, error) {
-	var c service.Comment
+func scanReply(row rowScanner) (service.Reply, error) {
+	var c service.Reply
 	var posted sql.NullInt64
 	var author userScan
 	dest := append([]any{&c.ID, &c.ThreadID, &c.Body, &posted}, author.dest(&c.Author)...)
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return service.Comment{}, service.ErrCommentNotFound
+			return service.Reply{}, service.ErrReplyNotFound
 		}
-		return service.Comment{}, err
+		return service.Reply{}, err
 	}
 	c.PostedAt = fromUnix(posted)
 	author.finish(&c.Author)

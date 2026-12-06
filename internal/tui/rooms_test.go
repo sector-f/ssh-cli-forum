@@ -7,10 +7,10 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func TestWorldCommandScopes(t *testing.T) {
+func TestRoomCommandScopes(t *testing.T) {
 	root := rootNode()
-	chat := &pathNode{name: "chat", object: roomObject{id: service.WorldCommonsID}, parent: root}
-	items := &pathNode{name: "items", object: itemsDirectory{roomID: service.WorldCommonsID}, parent: chat}
+	chat := &pathNode{name: "chat", object: roomObject{id: service.ChatRoomID}, parent: root}
+	items := &pathNode{name: "items", object: itemsDirectory{roomID: service.ChatRoomID}, parent: chat}
 
 	for name, location := range map[string]*pathNode{"room": chat, "items": items} {
 		m := &sessionModel{user: service.User{Role: service.RoleMember}, location: location}
@@ -42,8 +42,8 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 
 	chat, err := fs.Resolve(fs.root, "/chat")
 	check(t, err)
-	if room, ok := chat.object.(roomObject); !ok || room.id != service.WorldCommonsID {
-		t.Fatalf("/chat resolved to %#v, want the commons", chat.object)
+	if room, ok := chat.object.(roomObject); !ok || room.id != service.ChatRoomID {
+		t.Fatalf("/chat resolved to %#v, want the chat room", chat.object)
 	}
 
 	personal, err := fs.Resolve(fs.root, "/users/alice/room")
@@ -68,7 +68,7 @@ func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
 	alice := f.model("alice")
 	room, err := alice.session.UserRoom(alice.ctx, "alice")
 	check(t, err)
-	check(t, f.store.UpdateWorldRoomDescription(alice.ctx, room.ID, "A cosy room."))
+	check(t, f.store.UpdateRoomDescription(alice.ctx, room.ID, "A cosy room."))
 
 	content, err := roomObject{id: room.ID}.Display(alice.filesystem())
 	check(t, err)

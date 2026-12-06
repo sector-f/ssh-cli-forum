@@ -7,14 +7,14 @@ import (
 )
 
 // nextEvent waits for the next event on a subscription; the timeout only bounds a failure.
-func nextEvent(t *testing.T, sub *Presence) WorldMessage {
+func nextEvent(t *testing.T, sub *Presence) RoomEvent {
 	t.Helper()
 	select {
 	case m := <-sub.Events:
 		return m
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for a world event")
-		return WorldMessage{}
+		t.Fatal("timed out waiting for a room event")
+		return RoomEvent{}
 	}
 }
 
@@ -27,8 +27,8 @@ func expectNoEvent(t *testing.T, sub *Presence) {
 	}
 }
 
-func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
+	hub := NewHub()
 	alice := hub.Join(context.Background(), 7, 1, "alice")
 	defer alice.Leave()
 	bob := hub.Join(context.Background(), 7, 2, "bob")
@@ -47,7 +47,7 @@ func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	nextEvent(t, alice)
 	nextEvent(t, bob)
 
-	message := WorldMessage{RoomID: 7, UserID: 1, Username: "alice", Body: "hello"}
+	message := RoomEvent{RoomID: 7, UserID: 1, Username: "alice", Body: "hello"}
 	hub.Publish(message)
 	for name, subscription := range map[string]*Presence{"alice": alice, "bob": bob} {
 		select {
@@ -66,8 +66,8 @@ func TestWorldHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	}
 }
 
-func TestWorldHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
+	hub := NewHub()
 	first := hub.Join(context.Background(), 7, 1, "alice")
 	second := hub.Join(context.Background(), 7, 1, "alice")
 	defer second.Leave()
@@ -84,28 +84,28 @@ func TestWorldHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 	}
 }
 
-func TestWorldHubAnnouncesEnterAndLeave(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubAnnouncesEnterAndLeave(t *testing.T) {
+	hub := NewHub()
 	alice := hub.Join(context.Background(), 7, 1, "alice")
 	defer alice.Leave()
-	if got := nextEvent(t, alice); got.Kind != WorldEventEnter || got.UserID != 1 {
+	if got := nextEvent(t, alice); got.Kind != EventEnter || got.UserID != 1 {
 		t.Fatalf("alice's own join event = %+v", got)
 	}
 
 	bob := hub.Join(context.Background(), 7, 2, "bob")
-	if got := nextEvent(t, alice); got.Kind != WorldEventEnter || got.UserID != 2 || got.Username != "bob" {
+	if got := nextEvent(t, alice); got.Kind != EventEnter || got.UserID != 2 || got.Username != "bob" {
 		t.Fatalf("event after bob joined = %+v, want bob entering", got)
 	}
 
 	bob.Leave()
-	if got := nextEvent(t, alice); got.Kind != WorldEventLeave || got.UserID != 2 {
+	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
 		t.Fatalf("event after bob left = %+v, want bob leaving", got)
 	}
 	expectNoEvent(t, alice)
 }
 
-func TestWorldHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
+	hub := NewHub()
 	alice := hub.Join(context.Background(), 7, 1, "alice")
 	defer alice.Leave()
 	nextEvent(t, alice) // alice's own enter
@@ -118,7 +118,7 @@ func TestWorldHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
 	first.Leave()
 	expectNoEvent(t, alice)
 	second.Leave()
-	if got := nextEvent(t, alice); got.Kind != WorldEventLeave || got.UserID != 2 {
+	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
 		t.Fatalf("event after bob's last session left = %+v, want leave", got)
 	}
 }
@@ -139,8 +139,8 @@ func channelClosed(t *testing.T, sub *Presence) bool {
 	}
 }
 
-func TestWorldHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
+	hub := NewHub()
 	alice := hub.Join(context.Background(), 7, 1, "alice")
 	defer alice.Leave()
 	bob := hub.Join(context.Background(), 7, 2, "bob")
@@ -167,26 +167,26 @@ func TestWorldHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
 	}
 }
 
-func TestWorldHubEvictionAnnouncesTheLeave(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubEvictionAnnouncesTheLeave(t *testing.T) {
+	hub := NewHub()
 	alice := hub.Join(context.Background(), 7, 1, "alice")
 	defer alice.Leave()
 	bob := hub.Join(context.Background(), 7, 2, "bob")
 	defer bob.Leave()
-	for _, kind := range []WorldEventKind{WorldEventEnter, WorldEventEnter} { // her own join, then bob's
+	for _, kind := range []RoomEventKind{EventEnter, EventEnter} { // her own join, then bob's
 		if got := nextEvent(t, alice); got.Kind != kind {
 			t.Fatalf("event = %+v, want kind %v", got, kind)
 		}
 	}
 
 	hub.EvictUsers(7, []int{2})
-	if got := nextEvent(t, alice); got.Kind != WorldEventLeave || got.UserID != 2 {
+	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
 		t.Fatalf("event after eviction = %+v, want bob leaving", got)
 	}
 }
 
-func TestWorldHubEvictUsersWithNobodyIsANoOp(t *testing.T) {
-	hub := NewWorldHub()
+func TestHubEvictUsersWithNobodyIsANoOp(t *testing.T) {
+	hub := NewHub()
 	alice := hub.Join(context.Background(), 7, 1, "alice")
 	defer alice.Leave()
 	hub.EvictUsers(7, nil)

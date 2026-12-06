@@ -15,7 +15,7 @@ func TestValidateAccountAccess(t *testing.T) {
 }
 
 func TestRoomCanManage(t *testing.T) {
-	room := WorldRoom{ID: 1, OwnerID: 10}
+	room := Room{ID: 1, OwnerID: 10}
 	tests := []struct {
 		name string
 		user User

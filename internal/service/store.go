@@ -55,20 +55,20 @@ type Store interface {
 	ListThreads(ctx context.Context, boardID int) ([]ThreadListing, error)
 	RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error)
 	DeleteThread(ctx context.Context, id int) error
-	CreateComment(ctx context.Context, threadID, authorID int, body string) error
-	ListComments(ctx context.Context, threadID int) ([]Comment, error)
-	GetCommentByID(ctx context.Context, id int) (Comment, error)
-	DeleteComment(ctx context.Context, id int) error
+	CreateReply(ctx context.Context, threadID, authorID int, body string) error
+	ListReplies(ctx context.Context, threadID int) ([]Reply, error)
+	GetReplyByID(ctx context.Context, id int) (Reply, error)
+	DeleteReply(ctx context.Context, id int) error
 
 	// Rooms
 
-	GetWorldUserRoom(ctx context.Context, username string) (WorldRoom, error)
-	GetWorldRoomByID(ctx context.Context, id int) (WorldRoom, error)
-	UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error
-	CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error
-	ListWorldItems(ctx context.Context, roomID int) ([]WorldItem, error)
-	GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
-	DeleteWorldItem(ctx context.Context, roomID int, slug string) error
+	GetUserRoom(ctx context.Context, username string) (Room, error)
+	GetRoomByID(ctx context.Context, id int) (Room, error)
+	UpdateRoomDescription(ctx context.Context, roomID int, description string) error
+	CreateItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error
+	ListItems(ctx context.Context, roomID int) ([]Item, error)
+	GetItemBySlug(ctx context.Context, roomID int, slug string) (Item, error)
+	DeleteItem(ctx context.Context, roomID int, slug string) error
 
 	// Conversations
 

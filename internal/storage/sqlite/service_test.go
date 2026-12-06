@@ -83,26 +83,26 @@ func TestForumWriteOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	appSession := service.NewForum(store).Session(1)
-	threadID, err := appSession.CreateThread(ctx, board.ID, "Test topic", "Initial post")
+	threadID, err := appSession.CreateThread(ctx, board.ID, "Test thread", "Initial post")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := appSession.CreateComment(ctx, threadID, "A reply"); err != nil {
+	if err := appSession.CreateReply(ctx, threadID, "A reply"); err != nil {
 		t.Fatal(err)
 	}
 
-	topics, err := store.ListThreads(ctx, board.ID)
+	threads, err := store.ListThreads(ctx, board.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(topics) != 1 || topics[0].ReplyCount != 1 {
-		t.Fatalf("unexpected topic listing: %+v", topics)
+	if len(threads) != 1 || threads[0].ReplyCount != 1 {
+		t.Fatalf("unexpected thread listing: %+v", threads)
 	}
 
 	if err := appSession.DeleteThread(ctx, threadID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := appSession.Thread(ctx, threadID); err != service.ErrThreadNotFound {
-		t.Fatalf("deleted topic lookup error = %v, want ErrThreadNotFound", err)
+		t.Fatalf("deleted thread lookup error = %v, want ErrThreadNotFound", err)
 	}
 }

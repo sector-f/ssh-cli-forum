@@ -29,13 +29,13 @@ func TestFilesystemResolveBuildsPathsOutsideObjects(t *testing.T) {
 
 	board := boardObject{id: 7}
 	boardPath := &pathNode{name: "general", object: board, parent: boards}
-	topic := topicObject{id: 42}
-	topicPath := &pathNode{name: "42", object: topic, parent: boardPath}
+	thread := threadObject{id: 42}
+	threadPath := &pathNode{name: "42", object: thread, parent: boardPath}
 
-	if boardPath.Path() != "/boards/general" || topicPath.Path() != "/boards/general/42" {
-		t.Fatalf("unexpected paths: board=%q topic=%q", boardPath.Path(), topicPath.Path())
+	if boardPath.Path() != "/boards/general" || threadPath.Path() != "/boards/general/42" {
+		t.Fatalf("unexpected paths: board=%q thread=%q", boardPath.Path(), threadPath.Path())
 	}
-	if topicPath.Parent() != boardPath || boardPath.Parent() != boards {
+	if threadPath.Parent() != boardPath || boardPath.Parent() != boards {
 		t.Fatal("path tree did not preserve parent links")
 	}
 
@@ -43,12 +43,12 @@ func TestFilesystemResolveBuildsPathsOutsideObjects(t *testing.T) {
 	if board.id != 7 {
 		t.Fatalf("board object changed unexpectedly: %d", board.id)
 	}
-	if topic.id != 42 {
-		t.Fatalf("topic object changed unexpectedly: %d", topic.id)
+	if thread.id != 42 {
+		t.Fatalf("thread object changed unexpectedly: %d", thread.id)
 	}
 }
 
-func TestFilesystemResolveDoesNotTraverseThroughTopic(t *testing.T) {
+func TestFilesystemResolveDoesNotTraverseThroughThread(t *testing.T) {
 	root := &pathNode{object: rootDirectory{}}
 	fs := virtualFilesystem{root: root}
 	boards := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
@@ -56,10 +56,10 @@ func TestFilesystemResolveDoesNotTraverseThroughTopic(t *testing.T) {
 		name: "general", object: boardObject{id: 7},
 		parent: boards,
 	}
-	topic := &pathNode{name: "42", object: topicObject{id: 42}, parent: board}
+	thread := &pathNode{name: "42", object: threadObject{id: 42}, parent: board}
 
-	if _, err := fs.Resolve(topic, "replies"); err == nil {
-		t.Fatal("expected a topic object to reject child traversal")
+	if _, err := fs.Resolve(thread, "replies"); err == nil {
+		t.Fatal("expected a thread object to reject child traversal")
 	}
 }
 
@@ -80,9 +80,9 @@ func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.
 		name: "general", object: boardObject{id: 7},
 		parent: boards,
 	}
-	topic := &pathNode{name: "42", object: topicObject{id: 42}, parent: board}
+	thread := &pathNode{name: "42", object: threadObject{id: 42}, parent: board}
 
-	got, err = fs.Resolve(topic, "../..")
+	got, err = fs.Resolve(thread, "../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.
 		t.Fatalf("Resolve(../..) = %s, want /boards", got.Path())
 	}
 
-	got, err = fs.Resolve(topic, "../../..")
+	got, err = fs.Resolve(thread, "../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestFilesystemTraversalUsesDirectoryInterface(t *testing.T) {
 	}
 }
 
-func TestFilesystemDoesNotExposeRecentAsAnAlternateTopicPath(t *testing.T) {
+func TestFilesystemDoesNotExposeRecentAsAnAlternateThreadPath(t *testing.T) {
 	if _, err := (virtualFilesystem{root: &pathNode{object: rootDirectory{}}}).Resolve(nil, "/recent/42"); err == nil {
 		t.Fatal("expected /recent to be absent from the filesystem tree")
 	}
@@ -183,27 +183,27 @@ func TestCdToMissingPathReportsENOENT(t *testing.T) {
 	}
 }
 
-// addBoard creates a board "general" with the given number of topics by alice.
-// The first topic gets the given number of replies, by bob. It returns the
-// board's ID and the first topic's ID.
-func addBoard(t *testing.T, f testForum, topics, replies int) (boardID, topicID int) {
+// addBoard creates a board "general" with the given number of threads by alice.
+// The first thread gets the given number of replies, by bob. It returns the
+// board's ID and the first thread's ID.
+func addBoard(t *testing.T, f testForum, threads, replies int) (boardID, threadID int) {
 	t.Helper()
 	ctx := context.Background()
-	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general topics."))
+	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general threads."))
 	board, err := f.store.GetBoardBySlug(ctx, "general")
 	check(t, err)
 	alice, bob := f.model("alice"), f.model("bob")
-	for i := 1; i <= topics; i++ {
-		id, err := alice.session.CreateThread(ctx, board.ID, fmt.Sprintf("Topic %03d", i), "Opening post")
+	for i := 1; i <= threads; i++ {
+		id, err := alice.session.CreateThread(ctx, board.ID, fmt.Sprintf("Thread %03d", i), "Opening post")
 		check(t, err)
 		if i == 1 {
-			topicID = id
+			threadID = id
 		}
 	}
 	for i := 1; i <= replies; i++ {
-		check(t, bob.session.CreateComment(ctx, topicID, fmt.Sprintf("Reply %03d", i)))
+		check(t, bob.session.CreateReply(ctx, threadID, fmt.Sprintf("Reply %03d", i)))
 	}
-	return board.ID, topicID
+	return board.ID, threadID
 }
 
 func TestBoardsDirectoryReadsCurrentBoardsOnEveryListing(t *testing.T) {
@@ -236,7 +236,7 @@ func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 
 	// The object holds only identity, so Display has nothing to render but the
 	// state it loads from the service.
-	check(t, f.store.UpdateWorldRoomDescription(alice.ctx, room.ID, "The current description."))
+	check(t, f.store.UpdateRoomDescription(alice.ctx, room.ID, "The current description."))
 	content, err := roomObject{id: room.ID}.Display(fs)
 	check(t, err)
 	if !strings.Contains(content, "The current description.") {
@@ -244,21 +244,21 @@ func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 	}
 }
 
-func TestBoardReadDirReturnsEveryTopicAcrossPages(t *testing.T) {
+func TestBoardReadDirReturnsEveryThreadAcrossPages(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	boardID, _ := addBoard(t, f, 105, 0)
 
 	entries, err := (boardObject{id: boardID}).ReadDir(f.model("bob").filesystem())
 	check(t, err)
 	if len(entries) != 105 {
-		t.Fatalf("ReadDir returned %d topics, want 105", len(entries))
+		t.Fatalf("ReadDir returned %d threads, want 105", len(entries))
 	}
 }
 
 func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
 	f := newTestForum(t)
 	ctx := context.Background()
-	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general topics."))
+	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general threads."))
 	check(t, f.store.CreateBoard(ctx, "development", "Development", ""))
 	check(t, f.store.SetBoardStatus(ctx, "development", service.BoardArchived))
 
@@ -267,7 +267,7 @@ func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
 	for _, want := range []string{
 		"SLUG                 BOARD                         STATUS",
 		"general", "General Discussion", "active",
-		"A place for general topics.", "development", "Development", "archived",
+		"A place for general threads.", "development", "Development", "archived",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("boards directory display is missing %q:\n%s", want, content)
@@ -275,27 +275,27 @@ func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
 	}
 }
 
-func TestBoardAndTopicDisplayTheirOwnContent(t *testing.T) {
+func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
-	boardID, topicID := addBoard(t, f, 105, 105)
+	boardID, threadID := addBoard(t, f, 105, 105)
 	fs := f.model("bob").filesystem()
 
 	boardContent, err := boardObject{id: boardID}.Display(fs)
 	check(t, err)
 	for _, want := range []string{
-		"General Discussion — A place for general topics.",
-		"Board status: active", "ID    TOPIC", "Topic 001", "Topic 105",
+		"General Discussion — A place for general threads.",
+		"Board status: active", "ID    THREAD", "Thread 001", "Thread 105",
 	} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("board content does not contain %q:\n%s", want, boardContent)
 		}
 	}
 
-	topicContent, err := (topicObject{id: topicID}).Display(fs)
+	threadContent, err := (threadObject{id: threadID}).Display(fs)
 	check(t, err)
-	for _, want := range []string{"Topic 001", "alice:", "Opening post", "105 replies", "Reply 001", "Reply 105"} {
-		if !strings.Contains(topicContent, want) {
-			t.Errorf("topic content does not contain %q", want)
+	for _, want := range []string{"Thread 001", "alice:", "Opening post", "105 replies", "Reply 001", "Reply 105"} {
+		if !strings.Contains(threadContent, want) {
+			t.Errorf("thread content does not contain %q", want)
 		}
 	}
 }

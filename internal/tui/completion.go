@@ -328,7 +328,7 @@ func completeDirectory(directoryPath string) completionProvider {
 
 func completeCurrentRoomDirectory(directoryName string) completionProvider {
 	return func(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error) {
-		node, ok := m.currentWorldRoomNode()
+		node, ok := m.currentRoomNode()
 		if !ok {
 			return nil, nil
 		}
@@ -336,14 +336,14 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 	}
 }
 
-func completeRecentTopicIDs(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	topics, err := m.session.RecentThreads(m.ctx, recentTopicLimit)
+func completeRecentThreadIDs(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
+	threads, err := m.session.RecentThreads(m.ctx, recentThreadLimit)
 	if err != nil {
 		return nil, err
 	}
-	options := make([]completionCandidate, 0, len(topics))
-	for _, topic := range topics {
-		options = append(options, completionCandidate{Value: strconv.Itoa(topic.ID)})
+	options := make([]completionCandidate, 0, len(threads))
+	for _, thread := range threads {
+		options = append(options, completionCandidate{Value: strconv.Itoa(thread.ID)})
 	}
 	return options, nil
 }

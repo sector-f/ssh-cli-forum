@@ -23,9 +23,9 @@ const (
 	composeNewTitle
 	composeNewBody
 	composeReplyBody
-	composeDMSubject
-	composeDMBody
-	composeDMReplyBody
+	composeConversationSubject
+	composeConversationBody
+	composeConversationReplyBody
 )
 
 type sessionModel struct {
@@ -43,15 +43,15 @@ type sessionModel struct {
 	historyIndex   int
 	historyDraft   string
 
-	compose          composeState
-	draftTitle       string
-	draftLines       []string
-	draftThreadID    int
-	draftDMRecipient string
+	compose                    composeState
+	draftTitle                 string
+	draftLines                 []string
+	draftThreadID              int
+	draftConversationRecipient string
 
 	draftConversationID int
 
-	worldRoomID  int
+	roomID       int
 	presence     *service.Presence
 	windowWidth  int
 	windowHeight int
@@ -114,9 +114,9 @@ func Handler(forum *service.Forum) bubbletea.ProgramHandler {
 
 func (m *sessionModel) Init() tea.Cmd { return tea.Batch(textinput.Blink, m.drainOutput()) }
 
-type worldEventMsg struct {
+type roomEventMsg struct {
 	presence *service.Presence
-	message  service.WorldMessage
+	message  service.RoomEvent
 	ok       bool
 }
 
@@ -124,10 +124,10 @@ type worldEventMsg struct {
 // the next batch of buffered output may be printed. See drainOutput.
 type outputFlushedMsg struct{}
 
-func waitForWorldMessage(presence *service.Presence) tea.Cmd {
+func waitForRoomEvent(presence *service.Presence) tea.Cmd {
 	return func() tea.Msg {
 		message, ok := <-presence.Events
-		return worldEventMsg{presence: presence, message: message, ok: ok}
+		return roomEventMsg{presence: presence, message: message, ok: ok}
 	}
 }
 
@@ -142,8 +142,8 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.input.Width = width
 		return m.withOutput(nil)
 
-	case worldEventMsg:
-		return m.withOutput(m.applyWorldEvent(msg))
+	case roomEventMsg:
+		return m.withOutput(m.applyRoomEvent(msg))
 
 	case outputFlushedMsg:
 		m.printing = false
@@ -206,11 +206,11 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m.withOutput(cmd)
 }
 
-// applyWorldEvent records a world event for display and returns the command that
+// applyRoomEvent records a room event for display and returns the command that
 // waits for the next one, or nil when the event is stale or the subscription has
 // ended. It is separate from Update so its formatting and sanitisation can be
 // tested directly.
-func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
+func (m *sessionModel) applyRoomEvent(msg roomEventMsg) tea.Cmd {
 	if msg.presence != m.presence {
 		return nil // a presence this terminal already replaced or left
 	}
@@ -220,13 +220,13 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 		// Session shutdown also lands here; moving a terminal that is going
 		// away is harmless.
 		if m.presence.Evicted() {
-			if node, ok := m.currentWorldRoomNode(); ok && node.Parent() != nil {
+			if node, ok := m.currentRoomNode(); ok && node.Parent() != nil {
 				m.location = node.Parent()
 			}
 			m.addOutput("You can no longer enter this room; you have been moved out.")
 			m.input.Prompt = m.currentPrompt()
 		}
-		m.worldRoomID = 0
+		m.roomID = 0
 		m.presence = nil
 		return nil
 	}
@@ -236,19 +236,19 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 	// another's line. This is not redundant with addOutput's own cleaning; do not
 	// remove it.
 	switch msg.message.Kind {
-	case service.WorldEventEnter, service.WorldEventLeave:
+	case service.EventEnter, service.EventLeave:
 		// Your own arrival and departure are implied by what you just did.
 		if msg.message.UserID != m.user.ID {
 			verb := "enters"
-			if msg.message.Kind == service.WorldEventLeave {
+			if msg.message.Kind == service.EventLeave {
 				verb = "leaves"
 			}
 			m.addOutput("* " + cleanTerminalText(msg.message.Username) + " " + verb + ".")
 		}
-	default: // WorldEventSay
+	default: // EventSay
 		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
 	}
-	return waitForWorldMessage(m.presence)
+	return waitForRoomEvent(m.presence)
 }
 
 // maxCommandHistory bounds the retained command history. It is the one
@@ -318,10 +318,10 @@ func (m *sessionModel) prompt() string {
 func (m *sessionModel) currentPrompt() string {
 	switch m.compose {
 	case composeNewTitle:
-		return "Topic title: "
-	case composeDMSubject:
+		return "Thread title: "
+	case composeConversationSubject:
 		return "Subject: "
-	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
+	case composeNewBody, composeReplyBody, composeConversationBody, composeConversationReplyBody:
 		return "| "
 	default:
 		return m.prompt()
@@ -596,25 +596,25 @@ func (m *sessionModel) listLocation(args []string) {
 	}
 }
 
-const recentTopicLimit = 100
+const recentThreadLimit = 100
 
-func (m *sessionModel) listRecentTopics() {
-	threads, err := m.session.RecentThreads(m.ctx, recentTopicLimit)
+func (m *sessionModel) listRecentThreads() {
+	threads, err := m.session.RecentThreads(m.ctx, recentThreadLimit)
 	if err != nil {
 		m.fail(err)
 		return
 	}
 	if len(threads) == 0 {
-		m.addOutput("No recent topics.")
+		m.addOutput("No recent threads.")
 		return
 	}
 	m.addOutput("RECENT ACTIVITY")
-	m.addOutput("ID    TOPIC                                            REPLIES  LAST ACTIVITY")
+	m.addOutput("ID    THREAD                                         REPLIES  LAST ACTIVITY")
 	for _, thread := range threads {
 		m.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
 		m.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
 	}
-	m.addOutput("Use 'cd <path>' to open a topic.")
+	m.addOutput("Use 'cd <path>' to open a thread.")
 }
 
 func (m *sessionModel) showCurrent() {
@@ -660,10 +660,10 @@ func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
 		return nil
 	}
 	m.location = node
-	return m.syncWorldPresence()
+	return m.syncPresence()
 }
 
-func (m *sessionModel) startNewTopic() {
+func (m *sessionModel) startNewThread() {
 	currentBoard, ok := m.currentBoard()
 	if !ok {
 		m.addOutput("'new' is only available inside a board.")
@@ -677,13 +677,13 @@ func (m *sessionModel) startNewTopic() {
 	m.compose = composeNewTitle
 	m.draftLines = nil
 	m.input.Prompt = m.currentPrompt()
-	m.addOutput("Creating a topic. Enter /cancel at any prompt to abort.")
+	m.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
 }
 
 func (m *sessionModel) startReply() {
-	thread, ok := m.currentTopic()
+	thread, ok := m.currentThread()
 	if !ok {
-		m.addOutput("'reply' is only available inside a topic.")
+		m.addOutput("'reply' is only available inside a thread.")
 		return
 	}
 	// Refuse before the member writes anything; the service checks again on save.
@@ -706,21 +706,21 @@ func (m *sessionModel) handleComposition(line string) {
 	switch m.compose {
 	case composeNewTitle:
 		if strings.TrimSpace(line) == "" {
-			m.addOutput("A topic title is required.")
+			m.addOutput("A thread title is required.")
 			return
 		}
 		m.draftTitle = strings.TrimSpace(line)
 		m.compose = composeNewBody
-		m.addOutput("Topic body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	case composeDMSubject:
+		m.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
+	case composeConversationSubject:
 		if strings.TrimSpace(line) == "" {
 			m.addOutput("A subject is required.")
 			return
 		}
 		m.draftTitle = strings.TrimSpace(line)
-		m.compose = composeDMBody
+		m.compose = composeConversationBody
 		m.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
-	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
+	case composeNewBody, composeReplyBody, composeConversationBody, composeConversationReplyBody:
 		if line == "." {
 			m.finishComposition()
 			return
@@ -737,8 +737,8 @@ func (m *sessionModel) handleComposition(line string) {
 func (m *sessionModel) finishComposition() {
 	body := strings.Join(m.draftLines, "\n")
 	switch m.compose {
-	case composeDMBody, composeDMReplyBody:
-		m.finishDMComposition(body)
+	case composeConversationBody, composeConversationReplyBody:
+		m.finishConversationComposition(body)
 	case composeNewBody:
 		board, ok := m.currentBoard()
 		if !ok {
@@ -754,7 +754,7 @@ func (m *sessionModel) finishComposition() {
 			m.fail(err)
 			break
 		}
-		m.addOutput(fmt.Sprintf("Topic created: #%d", threadID))
+		m.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
 		target, err := m.filesystem().Resolve(m.currentLocation(), strconv.Itoa(threadID))
 		if err != nil {
 			m.fail(err)
@@ -763,7 +763,7 @@ func (m *sessionModel) finishComposition() {
 		m.location = target
 		m.showCurrent()
 	case composeReplyBody:
-		err := m.session.CreateComment(m.ctx, m.draftThreadID, body)
+		err := m.session.CreateReply(m.ctx, m.draftThreadID, body)
 		if err != nil {
 			m.fail(err)
 		} else {
@@ -776,7 +776,7 @@ func (m *sessionModel) finishComposition() {
 
 func (m *sessionModel) resetComposition() {
 	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
-	m.draftThreadID, m.draftDMRecipient, m.draftConversationID = 0, "", 0
+	m.draftThreadID, m.draftConversationRecipient, m.draftConversationID = 0, "", 0
 	m.input.Prompt = m.currentPrompt()
 }
 
@@ -785,7 +785,7 @@ func (m *sessionModel) cancelComposition() {
 	m.resetComposition()
 }
 
-func (m *sessionModel) deleteOwnTopic(args []string) {
+func (m *sessionModel) deleteOwnThread(args []string) {
 	id, err := m.targetID(args)
 	if err != nil {
 		m.fail(err)
@@ -795,8 +795,8 @@ func (m *sessionModel) deleteOwnTopic(args []string) {
 		m.fail(err)
 		return
 	}
-	m.addOutput("Topic deleted.")
-	if current, ok := m.currentTopic(); ok && current.id == id {
+	m.addOutput("Thread deleted.")
+	if current, ok := m.currentThread(); ok && current.id == id {
 		m.location = m.currentLocation().Parent()
 	}
 }
@@ -807,7 +807,7 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 		m.addOutput("Invalid reply ID.")
 		return
 	}
-	if err := m.session.DeleteComment(m.ctx, id); err != nil {
+	if err := m.session.DeleteReply(m.ctx, id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -816,14 +816,14 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 
 func (m *sessionModel) targetID(args []string) (int, error) {
 	if len(args) == 0 {
-		if current, ok := m.currentTopic(); ok {
+		if current, ok := m.currentThread(); ok {
 			return current.id, nil
 		}
-		return 0, fmt.Errorf("delete-topic requires a topic ID outside a topic location")
+		return 0, fmt.Errorf("delete-thread requires a thread ID outside a thread location")
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		return 0, fmt.Errorf("invalid topic ID %q", args[0])
+		return 0, fmt.Errorf("invalid thread ID %q", args[0])
 	}
 	return id, nil
 }

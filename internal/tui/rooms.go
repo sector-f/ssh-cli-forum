@@ -11,13 +11,13 @@ func roomCommands() []command {
 		{
 			Name: "look", Group: "Room",
 			Description: "Look around the current room.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.lookWorldRoom() }),
+			Handler:     commandCallNoArgs(func(m *sessionModel) { m.lookRoom() }),
 		},
 		{
 			Name: "say", Group: "Room",
 			Description: "Say something to everyone in the current room.",
 			Arguments:   []commandArgument{variadicArgument("message", "Message to send.")},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.sayInWorldRoom(args) }),
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.sayInRoom(args) }),
 		},
 		{
 			Name: "place-item", Group: "Room",
@@ -26,32 +26,32 @@ func roomCommands() []command {
 				argument("name", "Item name."),
 				variadicArgument("description", "Item description."),
 			},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.placeWorldItem(args) }),
+			Handler: commandCall(func(m *sessionModel, args []string) { m.placeItem(args) }),
 		},
 		{
 			Name: "describe", Group: "Room",
 			Description: "Change the current room's description.",
 			Arguments:   []commandArgument{variadicArgument("description", "New room description.")},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.describeWorldRoom(args) }),
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.describeRoom(args) }),
 		},
 		{
 			Name: "examine", Group: "Room",
 			Description: "Read an item's description.",
 			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.examineWorldItem(args) }),
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.examineItem(args) }),
 		},
 		{
 			Name: "remove-item", Group: "Room",
 			Description: "Remove an item you placed, or any item in a room you own.",
 			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.removeWorldItem(args) }),
+			Handler:     commandCall(func(m *sessionModel, args []string) { m.removeItem(args) }),
 		},
 	}
 }
 
-// currentWorldRoomNode walks up from the current location to the node of the room
+// currentRoomNode walks up from the current location to the node of the room
 // the member is in.
-func (m *sessionModel) currentWorldRoomNode() (*pathNode, bool) {
+func (m *sessionModel) currentRoomNode() (*pathNode, bool) {
 	for node := m.currentLocation(); node != nil; node = node.Parent() {
 		if _, ok := node.object.(roomObject); ok {
 			return node, true
@@ -60,18 +60,18 @@ func (m *sessionModel) currentWorldRoomNode() (*pathNode, bool) {
 	return nil, false
 }
 
-func (m *sessionModel) currentWorldRoom() (roomObject, bool) {
-	node, ok := m.currentWorldRoomNode()
+func (m *sessionModel) currentRoom() (roomObject, bool) {
+	node, ok := m.currentRoomNode()
 	if !ok {
 		return roomObject{}, false
 	}
 	return node.object.(roomObject), true
 }
 
-// requireWorldRoom returns the current room, or reports why none is usable and
+// requireRoom returns the current room, or reports why none is usable and
 // returns false.
-func (m *sessionModel) requireWorldRoom() (roomObject, bool) {
-	room, ok := m.currentWorldRoom()
+func (m *sessionModel) requireRoom() (roomObject, bool) {
+	room, ok := m.currentRoom()
 	if !ok {
 		m.addOutput("You are not in a room.")
 		return roomObject{}, false
@@ -79,8 +79,8 @@ func (m *sessionModel) requireWorldRoom() (roomObject, bool) {
 	return room, true
 }
 
-func (m *sessionModel) lookWorldRoom() {
-	room, ok := m.currentWorldRoom()
+func (m *sessionModel) lookRoom() {
+	room, ok := m.currentRoom()
 	if !ok {
 		m.addOutput("You are not in a room.")
 		return
@@ -93,7 +93,7 @@ func (m *sessionModel) lookWorldRoom() {
 	m.addOutput(content)
 }
 
-func (m *sessionModel) sayInWorldRoom(args []string) {
+func (m *sessionModel) sayInRoom(args []string) {
 	if m.presence == nil {
 		m.addOutput("You are not in a room.")
 		return
@@ -103,8 +103,8 @@ func (m *sessionModel) sayInWorldRoom(args []string) {
 	}
 }
 
-func (m *sessionModel) placeWorldItem(args []string) {
-	room, ok := m.requireWorldRoom()
+func (m *sessionModel) placeItem(args []string) {
+	room, ok := m.requireRoom()
 	if !ok {
 		return
 	}
@@ -115,8 +115,8 @@ func (m *sessionModel) placeWorldItem(args []string) {
 	m.addOutput("Placed " + args[0] + ".")
 }
 
-func (m *sessionModel) describeWorldRoom(args []string) {
-	room, ok := m.requireWorldRoom()
+func (m *sessionModel) describeRoom(args []string) {
+	room, ok := m.requireRoom()
 	if !ok {
 		return
 	}
@@ -127,8 +127,8 @@ func (m *sessionModel) describeWorldRoom(args []string) {
 	m.addOutput("Room description updated.")
 }
 
-func (m *sessionModel) examineWorldItem(args []string) {
-	room, ok := m.requireWorldRoom()
+func (m *sessionModel) examineItem(args []string) {
+	room, ok := m.requireRoom()
 	if !ok {
 		return
 	}
@@ -143,8 +143,8 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	m.addOutput("Placed by " + item.Creator + ".")
 }
 
-func (m *sessionModel) removeWorldItem(args []string) {
-	room, ok := m.requireWorldRoom()
+func (m *sessionModel) removeItem(args []string) {
+	room, ok := m.requireRoom()
 	if !ok {
 		return
 	}
@@ -155,29 +155,29 @@ func (m *sessionModel) removeWorldItem(args []string) {
 	m.addOutput("Item removed.")
 }
 
-func (m *sessionModel) syncWorldPresence() tea.Cmd {
-	room, ok := m.currentWorldRoom()
+func (m *sessionModel) syncPresence() tea.Cmd {
+	room, ok := m.currentRoom()
 	roomID := 0
 	if ok {
 		roomID = room.id
 	}
-	if roomID == m.worldRoomID {
+	if roomID == m.roomID {
 		return nil
 	}
 	if m.presence != nil {
 		m.presence.Leave()
 		m.presence = nil
 	}
-	m.worldRoomID = roomID
+	m.roomID = roomID
 	if roomID == 0 {
 		return nil
 	}
 	presence, err := m.session.JoinRoom(m.ctx, roomID)
 	if err != nil {
-		m.worldRoomID = 0
+		m.roomID = 0
 		m.fail(err)
 		return nil
 	}
 	m.presence = presence
-	return waitForWorldMessage(presence)
+	return waitForRoomEvent(presence)
 }

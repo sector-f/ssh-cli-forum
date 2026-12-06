@@ -11,7 +11,7 @@ func conversationCommands() []command {
 	return []command{
 		{
 			Name: "reply", Group: "Conversation", Description: "Reply to the current conversation.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.startDMReplyInCurrent() }),
+			Handler: commandCallNoArgs(func(m *sessionModel) { m.startConversationReplyInCurrent() }),
 		},
 	}
 }
@@ -23,7 +23,7 @@ func messagesDirectoryCommands() []command {
 		{
 			Name: "reply", Group: "Messages", Description: "Reply to a conversation without opening it.",
 			Arguments: []commandArgument{argument("id", "Conversation to reply to.").completedBy(completeCurrentDirectory)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.startDMReplyTo(args[0]) }),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.startConversationReplyTo(args[0]) }),
 		},
 	}
 }
@@ -40,9 +40,9 @@ func (m *sessionModel) currentConversation() (conversationObject, bool) {
 	return conversation, ok
 }
 
-// startDM begins composing a new conversation with the named member. It does not
+// startConversation begins composing a new conversation with the named member. It does not
 // move the user: the conversation's path is printed once the message is sent.
-func (m *sessionModel) startDM(args []string) {
+func (m *sessionModel) startConversation(args []string) {
 	profile, err := m.session.UserProfile(m.ctx, args[0])
 	if err != nil {
 		m.fail(err)
@@ -52,26 +52,26 @@ func (m *sessionModel) startDM(args []string) {
 		m.fail(service.ErrConversationWithSelf)
 		return
 	}
-	m.compose = composeDMSubject
-	m.draftDMRecipient = profile.Username
+	m.compose = composeConversationSubject
+	m.draftConversationRecipient = profile.Username
 	m.draftLines = nil
 	m.addOutput("Messaging " + profile.Username + ". Enter /cancel at any prompt to abort.")
 	m.input.Prompt = m.currentPrompt()
 }
 
-func (m *sessionModel) startDMReplyInCurrent() {
+func (m *sessionModel) startConversationReplyInCurrent() {
 	conversation, ok := m.currentConversation()
 	if !ok {
 		m.addOutput("'reply' is only available inside a conversation.")
 		return
 	}
-	m.startDMReply(conversation.id)
+	m.startConversationReply(conversation.id)
 }
 
-// startDMReplyTo starts a reply to the conversation at path, which is normally
+// startConversationReplyTo starts a reply to the conversation at path, which is normally
 // just its ID. Resolving through the filesystem applies the same visibility
 // rules as cd, so a conversation that is not listed here cannot be replied to.
-func (m *sessionModel) startDMReplyTo(path string) {
+func (m *sessionModel) startConversationReplyTo(path string) {
 	target, err := m.filesystem().Resolve(m.currentLocation(), path)
 	if err != nil {
 		m.fail(err)
@@ -82,33 +82,33 @@ func (m *sessionModel) startDMReplyTo(path string) {
 		m.addOutput(target.Path() + " is not a conversation.")
 		return
 	}
-	m.startDMReply(conversation.id)
+	m.startConversationReply(conversation.id)
 }
 
-func (m *sessionModel) startDMReply(conversationID int) {
-	m.compose = composeDMReplyBody
+func (m *sessionModel) startConversationReply(conversationID int) {
+	m.compose = composeConversationReplyBody
 	m.draftConversationID = conversationID
 	m.draftLines = nil
 	m.addOutput("Reply body. Enter a single '.' on a line to send; use /cancel to abort.")
 	m.input.Prompt = m.currentPrompt()
 }
 
-// finishDMComposition sends the composed text: either the first message of a new
+// finishConversationComposition sends the composed text: either the first message of a new
 // conversation or a reply in the current one.
-func (m *sessionModel) finishDMComposition(body string) {
+func (m *sessionModel) finishConversationComposition(body string) {
 	if strings.TrimSpace(body) == "" {
 		m.fail(service.ErrEmptyConversationMessage)
 		return
 	}
 	switch m.compose {
-	case composeDMBody:
-		conversationID, err := m.session.StartConversation(m.ctx, m.draftDMRecipient, m.draftTitle, body)
+	case composeConversationBody:
+		conversationID, err := m.session.StartConversation(m.ctx, m.draftConversationRecipient, m.draftTitle, body)
 		if err != nil {
 			m.fail(err)
 			return
 		}
 		m.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
-	case composeDMReplyBody:
+	case composeConversationReplyBody:
 		if err := m.session.SendMessage(m.ctx, m.draftConversationID, body); err != nil {
 			m.fail(err)
 			return

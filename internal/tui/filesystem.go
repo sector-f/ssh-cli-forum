@@ -62,7 +62,7 @@ type staticDirectory interface {
 }
 
 // displayable is a filesystemObject that "show" can render. A directory may also
-// be displayable — a board both lists its topics and shows its description — so
+// be displayable — a board both lists its threads and shows its description — so
 // the two interfaces are independent.
 //
 // A displayable stores only the immutable identity it needs to find itself again
@@ -81,7 +81,7 @@ type displayable interface {
 
 // inheritedCommandProvider is an optional interface for a directory whose
 // commands should stay available throughout its subtree, not only while it is
-// the current location — for example the world "room" commands remain usable
+// the current location — for example the "room" commands remain usable
 // inside a room's items/ directory.
 type inheritedCommandProvider interface {
 	// InheritedCommands returns the commands propagated to every descendant
@@ -128,8 +128,8 @@ var (
 	_ displayable  = (*boardObject)(nil)
 	_ permissioned = (*boardObject)(nil)
 
-	_ displayable  = (*topicObject)(nil)
-	_ permissioned = (*topicObject)(nil)
+	_ displayable  = (*threadObject)(nil)
+	_ permissioned = (*threadObject)(nil)
 
 	_ directory   = (*messagesDirectory)(nil)
 	_ displayable = (*messagesDirectory)(nil)
@@ -315,12 +315,12 @@ func (r rootDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
-		{name: "chat", object: roomObject{id: service.WorldCommonsID}},
+		{name: "chat", object: roomObject{id: service.ChatRoomID}},
 		{name: "self", object: userObject{username: r.currentUsername}},
 	}
 }
 
-// roomObject is a member's personal room or the commons; they are the same kind of
+// roomObject is a member's personal room or the chat room; they are the same kind of
 // thing and differ only in their data.
 type roomObject struct {
 	id int
@@ -522,7 +522,7 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 	if thread.BoardID != l.id {
 		return nil, errNoEnt
 	}
-	return topicObject{id: id}, nil
+	return threadObject{id: id}, nil
 }
 
 func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
@@ -534,13 +534,13 @@ func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 	for _, thread := range threads {
 		entries = append(entries, filesystemEntry{
 			name:   strconv.Itoa(thread.ID),
-			object: topicObject{id: thread.ID},
+			object: threadObject{id: thread.ID},
 		})
 	}
 	return entries, nil
 }
 
-// Display returns the board metadata followed by its topics. The directory
+// Display returns the board metadata followed by its threads. The directory
 // entries remain independently available through ls and path navigation.
 func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
@@ -568,11 +568,11 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	}
 
 	if len(threads) == 0 {
-		content.WriteString("No topics found.")
+		content.WriteString("No threads found.")
 		return strings.TrimRight(content.String(), "\n"), nil
 	}
 
-	content.WriteString("ID    TOPIC                                            REPLIES  LAST ACTIVITY\n")
+	content.WriteString("ID    THREAD                                         REPLIES  LAST ACTIVITY\n")
 	for _, thread := range threads {
 		fmt.Fprintf(&content, "%-4d  %-46s %7d  %s\n",
 			thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt))
@@ -580,31 +580,31 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
-type topicObject struct {
+type threadObject struct {
 	id int
 }
 
-func (topicObject) Commands() []command { return threadCommands() }
+func (threadObject) Commands() []command { return threadCommands() }
 
-func (l topicObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+func (l threadObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
 	session := fs.model.session
-	return session.TopicPermissions(fs.model.ctx, l.id)
+	return session.ThreadPermissions(fs.model.ctx, l.id)
 }
 
-func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
+func (l threadObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
-	return session.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
+	return session.SetThreadPermission(fs.model.ctx, l.id, key, base, except)
 }
 
-// Display returns the topic's opening post and all replies.
-func (l topicObject) Display(fs virtualFilesystem) (string, error) {
+// Display returns the thread's opening post and all replies.
+func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
 	thread, err := session.Thread(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
 
-	comments, err := session.ListComments(fs.model.ctx, l.id)
+	replies, err := session.ListReplies(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
@@ -613,7 +613,7 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
-		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(comments))
+		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(replies))
 	settings, err := l.Permissions(fs)
 	if err != nil {
 		return "", err
@@ -623,10 +623,10 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	fmt.Fprintf(&content, "%s:\n", thread.Author.Username)
 	fmt.Fprintf(&content, "%s\n", thread.Body)
 	fmt.Fprintf(&content, "%s\n", separator)
-	for _, comment := range comments {
+	for _, reply := range replies {
 		fmt.Fprintf(&content, "%s · %s\n",
-			comment.Author.Username, comment.PostedAt.Format("2006-01-02 15:04"))
-		fmt.Fprintf(&content, "%s\n", comment.Body)
+			reply.Author.Username, reply.PostedAt.Format("2006-01-02 15:04"))
+		fmt.Fprintf(&content, "%s\n", reply.Body)
 		fmt.Fprintf(&content, "%s\n", separator)
 	}
 	return strings.TrimRight(content.String(), "\n"), nil
@@ -735,11 +735,11 @@ func (m *sessionModel) currentBoard() (boardObject, bool) {
 	return loc, ok
 }
 
-func (m *sessionModel) currentTopic() (topicObject, bool) {
+func (m *sessionModel) currentThread() (threadObject, bool) {
 	if m.currentLocation().object == nil {
-		return topicObject{}, false
+		return threadObject{}, false
 	}
-	loc, ok := m.currentLocation().object.(topicObject)
+	loc, ok := m.currentLocation().object.(threadObject)
 	return loc, ok
 }
 

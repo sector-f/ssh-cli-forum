@@ -8,8 +8,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func TestDeletingThreadsAndComments(t *testing.T) {
-	store := openWorldAuthorizationStore(t) // 1 alice, 2 bob, 3 admin
+func TestDeletingThreadsAndReplies(t *testing.T) {
+	store := openTestStore(t) // 1 alice, 2 bob, 3 admin
 	defer store.Close()
 	ctx := context.Background()
 	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
@@ -33,19 +33,19 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 		{name: "other member", session: bob, want: service.ErrPermissionDenied},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			threadID, err := alice.CreateThread(ctx, board.ID, "Topic", "Body")
+			threadID, err := alice.CreateThread(ctx, board.ID, "Thread", "Body")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := alice.CreateComment(ctx, threadID, "A reply"); err != nil {
+			if err := alice.CreateReply(ctx, threadID, "A reply"); err != nil {
 				t.Fatal(err)
 			}
-			comments, err := store.ListComments(ctx, threadID)
-			if err != nil || len(comments) != 1 {
-				t.Fatalf("ListComments() = %+v, %v", comments, err)
+			replies, err := store.ListReplies(ctx, threadID)
+			if err != nil || len(replies) != 1 {
+				t.Fatalf("ListReplies() = %+v, %v", replies, err)
 			}
-			if err := test.session.DeleteComment(ctx, comments[0].ID); !errors.Is(err, test.want) {
-				t.Errorf("DeleteComment() error = %v, want %v", err, test.want)
+			if err := test.session.DeleteReply(ctx, replies[0].ID); !errors.Is(err, test.want) {
+				t.Errorf("DeleteReply() error = %v, want %v", err, test.want)
 			}
 			if err := test.session.DeleteThread(ctx, threadID); !errors.Is(err, test.want) {
 				t.Errorf("DeleteThread() error = %v, want %v", err, test.want)

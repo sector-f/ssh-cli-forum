@@ -118,8 +118,8 @@ func commandRegistry() []command {
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
 		},
 		{
-			Name: "recent", Group: "Navigation", Description: "List recently active topics.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.listRecentTopics() }),
+			Name: "recent", Group: "Navigation", Description: "List recently active threads.",
+			Handler: commandCallNoArgs(func(m *sessionModel) { m.listRecentThreads() }),
 		},
 		{
 			Name: "whoami", Group: "General", Description: "Show your account name, role, and status.",
@@ -130,12 +130,12 @@ func commandRegistry() []command {
 		{
 			Name: "msg", Group: "Messages", Description: "Start a private conversation with a member.",
 			Arguments: []commandArgument{argument("username", "Member to message.").completedBy(completeDirectory("/users"))},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.startDM(args) }),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.startConversation(args) }),
 		},
 		{
-			Name: "delete-topic", Group: "Posting", Description: "Delete a topic by ID: your own, or any topic as an administrator.",
-			Arguments: []commandArgument{argument("topic-id", "Topic to delete.").completedBy(completeRecentTopicIDs)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
+			Name: "delete-thread", Group: "Posting", Description: "Delete a thread by ID: your own, or any thread as an administrator.",
+			Arguments: []commandArgument{argument("thread-id", "Thread to delete.").completedBy(completeRecentThreadIDs)},
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnThread(args) }),
 		},
 		{
 			Name: "access", Group: "Permissions",
@@ -192,8 +192,8 @@ func commandRegistry() []command {
 func boardCommands() []command {
 	return []command{
 		{
-			Name: "new", Group: "Board", Description: "Create a topic in the current board.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.startNewTopic() }),
+			Name: "new", Group: "Board", Description: "Create a thread in the current board.",
+			Handler: commandCallNoArgs(func(m *sessionModel) { m.startNewThread() }),
 		},
 	}
 }
@@ -201,16 +201,16 @@ func boardCommands() []command {
 func threadCommands() []command {
 	return []command{
 		{
-			Name: "reply", Group: "Topic", Description: "Reply to the current topic.",
+			Name: "reply", Group: "Thread", Description: "Reply to the current thread.",
 			Handler: commandCallNoArgs(func(m *sessionModel) { m.startReply() }),
 		},
 		{
-			Name: "delete-topic", Group: "Topic", Description: "Delete the current topic or another by ID: your own, or any as an administrator.",
-			Arguments: []commandArgument{optionalArgument("topic-id", "Topic to delete; defaults to the current topic.").completedBy(completeRecentTopicIDs)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
+			Name: "delete-thread", Group: "Thread", Description: "Delete the current thread or another by ID: your own, or any as an administrator.",
+			Arguments: []commandArgument{optionalArgument("thread-id", "Thread to delete; defaults to the current thread.").completedBy(completeRecentThreadIDs)},
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnThread(args) }),
 		},
 		{
-			Name: "delete-reply", Group: "Topic", Description: "Delete a reply: your own, or any reply as an administrator.",
+			Name: "delete-reply", Group: "Thread", Description: "Delete a reply: your own, or any reply as an administrator.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnReply(args) }),
 		},

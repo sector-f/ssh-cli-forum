@@ -25,19 +25,19 @@ var (
 	ErrInviteRedeemed = errors.New("invite has already been redeemed and cannot be revoked")
 
 	ErrBoardNotFound    = errors.New("board not found")
-	ErrThreadNotFound   = errors.New("topic not found")
-	ErrCommentNotFound  = errors.New("reply not found")
+	ErrThreadNotFound   = errors.New("thread not found")
+	ErrReplyNotFound    = errors.New("reply not found")
 	ErrPermissionDenied = errors.New("permission denied")
 	ErrBoardArchived    = errors.New("this board is archived")
 	ErrBoardClosed      = errors.New("posting is closed in this board")
-	ErrTopicLocked      = errors.New("this topic is locked")
+	ErrThreadLocked     = errors.New("this thread is locked")
 	ErrAdminExists      = errors.New("an administrator account already exists")
 	ErrLastAdmin        = errors.New("cannot remove the last administrator")
 	ErrInvalidStatus    = errors.New("status must be active or suspended")
 	ErrInvalidBoardSlug = errors.New("invalid board slug")
 	ErrEmptyBoardName   = errors.New("board name cannot be empty")
-	ErrEmptyThreadTitle = errors.New("topic title cannot be empty")
-	ErrEmptyCommentBody = errors.New("reply cannot be empty")
+	ErrEmptyThreadTitle = errors.New("thread title cannot be empty")
+	ErrEmptyReplyBody   = errors.New("reply cannot be empty")
 )
 
 const (
@@ -149,7 +149,7 @@ type Thread struct {
 	LastActivityAt time.Time
 }
 
-type Comment struct {
+type Reply struct {
 	ID       int
 	ThreadID int
 	Author   User
