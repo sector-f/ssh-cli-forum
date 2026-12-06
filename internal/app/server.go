@@ -35,7 +35,7 @@ func Run(cfg Config) error {
 		return fmt.Errorf("host key path cannot be empty")
 	}
 
-	logger, err := zap.NewDevelopment()
+	logger, err := zap.NewProduction()
 	if err != nil {
 		return fmt.Errorf("create logger: %w", err)
 	}
