@@ -601,14 +601,48 @@ func relativeTime(t time.Time) string {
 	}
 }
 
+// splitCommand splits a command line into arguments. Single or double quotes
+// group words, and inside quotes a backslash escapes the next character.
 func splitCommand(line string) ([]string, error) {
-	tokens, err := tokenizeCommand(line, false)
-	if err != nil {
-		return nil, err
+	var args []string
+	var current strings.Builder
+	var quote rune
+	started, escaped := false, false // started: an argument is open, even if empty
+	for _, r := range line {
+		switch {
+		case escaped:
+			current.WriteRune(r)
+			escaped = false
+		case quote != 0:
+			switch r {
+			case '\\':
+				escaped = true
+			case quote:
+				quote = 0
+			default:
+				current.WriteRune(r)
+			}
+		case unicode.IsSpace(r):
+			if started {
+				args = append(args, current.String())
+				current.Reset()
+				started = false
+			}
+		case r == '\'' || r == '"':
+			started, quote = true, r
+		default:
+			started = true
+			current.WriteRune(r)
+		}
 	}
-	args := make([]string, len(tokens))
-	for i, token := range tokens {
-		args[i] = token.Value
+	if escaped {
+		current.WriteRune('\\')
+	}
+	if quote != 0 {
+		return nil, errors.New("unterminated quoted argument")
+	}
+	if started {
+		args = append(args, current.String())
 	}
 	return args, nil
 }

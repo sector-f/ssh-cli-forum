@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"errors"
 	"path"
 	"sort"
 	"strconv"
@@ -15,22 +14,6 @@ type completionCandidate struct {
 }
 
 type completionProvider func(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error)
-
-type commandToken struct {
-	Value     string
-	Start     int
-	End       int
-	Quote     rune
-	OpenQuote bool
-}
-
-type completionContextInfo struct {
-	Before     []string
-	Prefix     string
-	TokenStart int
-	Quote      rune
-	OpenQuote  bool
-}
 
 // completer adapts the shell's completion to readline.
 type completer struct{ m *sessionModel }
@@ -57,9 +40,6 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 	}
 	var suffixes [][]rune
 	for _, candidate := range c.m.completionOptions(before, prefix) {
-		if !strings.HasPrefix(candidate.Value, prefix) {
-			continue
-		}
 		suffix := candidate.Value[len(prefix):] + " "
 		if candidate.IsDirectory {
 			suffix = candidate.Value[len(prefix):] + "/"
@@ -67,112 +47,6 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 		suffixes = append(suffixes, []rune(suffix))
 	}
 	return suffixes, len([]rune(prefix))
-}
-
-func completionContextAt(line string, cursor int) (completionContextInfo, bool) {
-	runes := []rune(line)
-	if cursor < 0 || cursor != len(runes) {
-		return completionContextInfo{}, false
-	}
-	tokens, err := tokenizeCommand(line, true)
-	if err != nil {
-		return completionContextInfo{}, false
-	}
-
-	trailingSpace := cursor == 0 || unicode.IsSpace(runes[cursor-1])
-	// Whitespace inside an unfinished quoted argument belongs to that argument.
-	if len(tokens) > 0 && tokens[len(tokens)-1].OpenQuote {
-		trailingSpace = false
-	}
-	if trailingSpace {
-		return completionContextInfo{Before: tokenValues(tokens), TokenStart: cursor}, true
-	}
-	if len(tokens) == 0 {
-		return completionContextInfo{TokenStart: cursor}, true
-	}
-	current := tokens[len(tokens)-1]
-	return completionContextInfo{
-		Before: tokenValues(tokens[:len(tokens)-1]), Prefix: current.Value,
-		TokenStart: current.Start, Quote: current.Quote, OpenQuote: current.OpenQuote,
-	}, true
-}
-
-// tokenizeCommand is the common parser for command execution and completion.
-// Incomplete quotes are accepted only while completing an input line.
-func tokenizeCommand(line string, allowIncomplete bool) ([]commandToken, error) {
-	runes := []rune(line)
-	tokens := make([]commandToken, 0, 4)
-	var current strings.Builder
-	var quote, tokenQuote rune
-	var tokenStart int
-	var tokenStarted, escaped bool
-
-	startToken := func(index int) {
-		if !tokenStarted {
-			tokenStarted, tokenStart = true, index
-		}
-	}
-	flush := func(end int) {
-		if !tokenStarted {
-			return
-		}
-		tokens = append(tokens, commandToken{
-			Value: current.String(), Start: tokenStart, End: end,
-			Quote: tokenQuote, OpenQuote: quote != 0,
-		})
-		current.Reset()
-		quote, tokenQuote = 0, 0
-		tokenStarted, escaped = false, false
-	}
-
-	for i, r := range runes {
-		if escaped {
-			current.WriteRune(r)
-			escaped = false
-			continue
-		}
-		if quote != 0 {
-			switch r {
-			case '\\':
-				escaped = true
-			case quote:
-				quote = 0
-			default:
-				current.WriteRune(r)
-			}
-			continue
-		}
-		if unicode.IsSpace(r) {
-			flush(i)
-			continue
-		}
-		startToken(i)
-		switch r {
-		case '\'', '"':
-			if tokenQuote == 0 {
-				tokenQuote = r
-			}
-			quote = r
-		default:
-			current.WriteRune(r)
-		}
-	}
-	if escaped {
-		current.WriteRune('\\')
-	}
-	if quote != 0 && !allowIncomplete {
-		return nil, errors.New("unterminated quoted argument")
-	}
-	flush(len(runes))
-	return tokens, nil
-}
-
-func tokenValues(tokens []commandToken) []string {
-	values := make([]string, len(tokens))
-	for i, token := range tokens {
-		values[i] = token.Value
-	}
-	return values
 }
 
 func (m *sessionModel) completionOptions(before []string, prefix string) []completionCandidate {
@@ -360,7 +234,6 @@ func completeActiveInviteCodes(m *sessionModel, _ []string, _ string) ([]complet
 func matchingCompletionCandidates(candidates []completionCandidate, prefix string) []completionCandidate {
 	matches := make([]completionCandidate, 0, len(candidates))
 	seen := make(map[string]struct{}, len(candidates))
-	prefix = strings.ToLower(prefix)
 	for _, candidate := range candidates {
 		if candidate.Value == "" {
 			continue
@@ -369,98 +242,12 @@ func matchingCompletionCandidates(candidates []completionCandidate, prefix strin
 			continue
 		}
 		seen[candidate.Value] = struct{}{}
-		if strings.HasPrefix(strings.ToLower(candidate.Value), prefix) {
+		if strings.HasPrefix(candidate.Value, prefix) {
 			matches = append(matches, candidate)
 		}
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Value < matches[j].Value })
 	return matches
-}
-
-func displayCompletionCandidates(candidates []completionCandidate) []string {
-	values := make([]string, len(candidates))
-	for i, candidate := range candidates {
-		values[i] = candidate.Value
-		if candidate.IsDirectory {
-			values[i] += "/"
-		}
-	}
-	return values
-}
-
-func renderCompletion(candidate completionCandidate, quote rune, openQuote bool) (string, bool) {
-	value := candidate.Value
-	if candidate.IsDirectory {
-		value += "/"
-	}
-	if quote != 0 {
-		escaped := escapeCompletionValue(value, quote)
-		if openQuote {
-			if candidate.IsDirectory {
-				return string(quote) + escaped, false
-			}
-			return string(quote) + escaped + string(quote), true
-		}
-		if candidate.IsDirectory {
-			return string(quote) + escaped + string(quote), false
-		}
-		return string(quote) + escaped + string(quote), true
-	}
-	if needsCompletionQuotes(candidate.Value) {
-		escaped := escapeCompletionValue(value, '"')
-		if candidate.IsDirectory {
-			return "\"" + escaped, false
-		}
-		return "\"" + escaped + "\"", true
-	}
-	return value, !candidate.IsDirectory
-}
-
-func renderPartialCompletion(value string, quote rune, openQuote bool) string {
-	if quote != 0 {
-		result := string(quote) + escapeCompletionValue(value, quote)
-		if !openQuote {
-			result += string(quote)
-		}
-		return result
-	}
-	if needsCompletionQuotes(value) {
-		return "\"" + escapeCompletionValue(value, '"')
-	}
-	return value
-}
-
-func needsCompletionQuotes(value string) bool {
-	for _, r := range value {
-		if unicode.IsSpace(r) || r == '"' || r == '\'' {
-			return true
-		}
-	}
-	return false
-}
-
-func escapeCompletionValue(value string, quote rune) string {
-	var result strings.Builder
-	for _, r := range value {
-		if r == '\\' || r == quote {
-			result.WriteRune('\\')
-		}
-		result.WriteRune(r)
-	}
-	return result.String()
-}
-
-func longestCommonPrefix(values []string) string {
-	if len(values) == 0 {
-		return ""
-	}
-	prefix := values[0]
-	for _, value := range values[1:] {
-		for !strings.HasPrefix(value, prefix) && prefix != "" {
-			prefix = prefix[:len(prefix)-1]
-		}
-	}
-	return prefix
 }
 
 // completePermissionKeys offers the permissions of the current location, if it

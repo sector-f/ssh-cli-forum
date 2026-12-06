@@ -9,34 +9,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func TestCompletionContext(t *testing.T) {
-	tests := []struct {
-		line   string
-		before []string
-		prefix string
-		start  int
-	}{
-		{line: "cd /boards/gen", before: []string{"cd"}, prefix: "/boards/gen", start: 3},
-		{line: "board ", before: []string{"board"}, prefix: "", start: 6},
-		{line: "user role ali", before: []string{"user", "role"}, prefix: "ali", start: 10},
-	}
-	for _, test := range tests {
-		got, ok := completionContextAt(test.line, len([]rune(test.line)))
-		if !ok || !reflect.DeepEqual(got.Before, test.before) || got.Prefix != test.prefix || got.TokenStart != test.start {
-			t.Errorf("completionContextAt(%q) = (%v, %q, %d, %t)", test.line, got.Before, got.Prefix, got.TokenStart, ok)
-		}
-	}
-}
-
-func TestCompletionContextRequiresCursorAtEnd(t *testing.T) {
-	if _, ok := completionContextAt("chat now", 4); ok {
-		t.Fatal("expected completion to be disabled when the cursor is not at the end")
-	}
-}
-
-func TestCommandTokenizationIsSharedWithCompletion(t *testing.T) {
-	line := "place-item \"strange device\" \"a description\""
-	args, err := splitCommand(line)
+func TestSplitCommandKeepsQuotedWords(t *testing.T) {
+	args, err := splitCommand("place-item \"strange device\" \"a description\"")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,21 +18,19 @@ func TestCommandTokenizationIsSharedWithCompletion(t *testing.T) {
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("splitCommand() = %#v, want %#v", args, want)
 	}
+}
 
-	incomplete := "place-item \"strange device "
-	context, ok := completionContextAt(incomplete, len([]rune(incomplete)))
-	if !ok || !reflect.DeepEqual(context.Before, []string{"place-item"}) || context.Prefix != "strange device " || !context.OpenQuote {
-		t.Fatalf("unfinished quoted context was parsed incorrectly: %+v, ok=%t", context, ok)
+func TestSplitCommandHonorsEscapesInsideQuotes(t *testing.T) {
+	args, err := splitCommand(`say "a \"quoted\" word" 'it\'s'`)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	closedLine := "place-item \"strange device\""
-	closed, ok := completionContextAt(closedLine, len([]rune(closedLine)))
-	if !ok || closed.Prefix != "strange device" || closed.OpenQuote {
-		t.Fatalf("closed-quote context = %+v, ok=%t", closed, ok)
+	if want := []string{"say", `a "quoted" word`, "it's"}; !reflect.DeepEqual(args, want) {
+		t.Fatalf("splitCommand() = %#v, want %#v", args, want)
 	}
 }
 
-func TestTokenizeCommandPreservesEmptyQuotedArguments(t *testing.T) {
+func TestSplitCommandPreservesEmptyQuotedArguments(t *testing.T) {
 	args, err := splitCommand("place-item \"\"")
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +40,7 @@ func TestTokenizeCommandPreservesEmptyQuotedArguments(t *testing.T) {
 	}
 }
 
-func TestTokenizeCommandRejectsUnterminatedQuotesDuringExecution(t *testing.T) {
+func TestSplitCommandRejectsUnterminatedQuotes(t *testing.T) {
 	if _, err := splitCommand("say \"unfinished"); err == nil {
 		t.Fatal("expected command execution to reject an unterminated quote")
 	}
@@ -85,12 +57,12 @@ func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
 	model := &sessionModel{location: root, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
 
 	relative := model.completionOptions([]string{"cd"}, "rooms/w")
-	if got, want := displayCompletionCandidates(relative), []string{"rooms/warehouse", "rooms/workshop/"}; !reflect.DeepEqual(got, want) {
+	if got, want := candidateNames(relative), []string{"rooms/warehouse", "rooms/workshop/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("nested relative candidates = %v, want %v", got, want)
 	}
 
 	absolute := model.completionOptions([]string{"cd"}, "/rooms/w")
-	if got, want := displayCompletionCandidates(absolute), []string{"/rooms/warehouse", "/rooms/workshop/"}; !reflect.DeepEqual(got, want) {
+	if got, want := candidateNames(absolute), []string{"/rooms/warehouse", "/rooms/workshop/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("nested absolute candidates = %v, want %v", got, want)
 	}
 
@@ -100,7 +72,7 @@ func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
 	}
 	model.location = current
 	local := model.completionOptions([]string{"cd"}, "w")
-	if got, want := displayCompletionCandidates(local), []string{"warehouse", "workshop/"}; !reflect.DeepEqual(got, want) {
+	if got, want := candidateNames(local), []string{"warehouse", "workshop/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("current-directory candidates = %v, want %v", got, want)
 	}
 }
@@ -115,7 +87,7 @@ func TestPathCompletionOffersParentFromNonDirectoryLocation(t *testing.T) {
 	}
 	model := &sessionModel{location: thread, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
 	got := model.completionOptions([]string{"cd"}, "..")
-	if values := displayCompletionCandidates(got); !reflect.DeepEqual(values, []string{".."}) {
+	if values := candidateNames(got); !reflect.DeepEqual(values, []string{".."}) {
 		t.Fatalf("parent completion from a resource = %v, want [..]", values)
 	}
 }
@@ -134,37 +106,32 @@ func TestCommandArgumentPositionHandlesOptionalAndVariadicArguments(t *testing.T
 	}
 }
 
-func TestRenderingCompletionPreservesQuotesAndDirectories(t *testing.T) {
-	directory, addSpace := renderCompletion(completionCandidate{Value: "rooms/workshop", IsDirectory: true}, 0, false)
-	if directory != "rooms/workshop/" || addSpace {
-		t.Fatalf("directory completion = %q, addSpace=%t", directory, addSpace)
-	}
-	quoted, addSpace := renderCompletion(completionCandidate{Value: "strange device"}, '"', true)
-	if quoted != "\"strange device\"" || !addSpace {
-		t.Fatalf("quoted completion = %q, addSpace=%t", quoted, addSpace)
-	}
-	quotedDirectory, addSpace := renderCompletion(completionCandidate{Value: "room name", IsDirectory: true}, '"', true)
-	if quotedDirectory != "\"room name/" || addSpace {
-		t.Fatalf("quoted directory completion = %q, addSpace=%t", quotedDirectory, addSpace)
-	}
-}
-
-func TestMatchingCandidatesAndLongestCommonPrefix(t *testing.T) {
-	got := displayCompletionCandidates(matchingCompletionCandidates([]completionCandidate{
-		{Value: "restore"}, {Value: "reply"}, {Value: "recent"}, {Value: "reply"},
+func TestMatchingCandidatesAreSortedUniqueAndCaseSensitive(t *testing.T) {
+	got := candidateNames(matchingCompletionCandidates([]completionCandidate{
+		{Value: "restore"}, {Value: "reply"}, {Value: "recent"}, {Value: "reply"}, {Value: "Remote"},
 	}, "re"))
 	want := []string{"recent", "reply", "restore"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("matchingCompletionCandidates() = %v, want %v", got, want)
 	}
-	if got := longestCommonPrefix([]string{"delete-thread", "delete-reply"}); got != "delete-" {
-		t.Fatalf("longestCommonPrefix() = %q, want %q", got, "delete-")
+}
+
+// candidateNames lists candidates as a member would see them: directories end in
+// a slash.
+func candidateNames(candidates []completionCandidate) []string {
+	names := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		names[i] = candidate.Value
+		if candidate.IsDirectory {
+			names[i] += "/"
+		}
 	}
+	return names
 }
 
 func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	got := displayCompletionCandidates(member.completionOptions([]string{"help"}, ""))
+	got := candidateNames(member.completionOptions([]string{"help"}, ""))
 	for _, want := range []string{"help", "ls", "cd"} {
 		if !contains(got, want) {
 			t.Errorf("member help completion is missing %q: %v", want, got)
@@ -175,27 +142,27 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 	}
 
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	if got := displayCompletionCandidates(admin.completionOptions([]string{"help"}, "")); !contains(got, "board") {
+	if got := candidateNames(admin.completionOptions([]string{"help"}, "")); !contains(got, "board") {
 		t.Errorf("admin help completion is missing admin-only command: %v", got)
 	}
 
-	for _, name := range displayCompletionCandidates(member.completionOptions([]string{"help"}, "c")) {
+	for _, name := range candidateNames(member.completionOptions([]string{"help"}, "c")) {
 		if !strings.HasPrefix(name, "c") {
 			t.Errorf("prefix %q completion returned %q", "c", name)
 		}
 	}
-	if got := displayCompletionCandidates(member.completionOptions([]string{"help"}, "c")); len(got) == 0 {
+	if got := candidateNames(member.completionOptions([]string{"help"}, "c")); len(got) == 0 {
 		t.Error("prefix completion returned nothing")
 	}
 
-	if got, want := displayCompletionCandidates(member.completionOptions([]string{"?"}, "")), displayCompletionCandidates(member.completionOptions([]string{"help"}, "")); strings.Join(got, " ") != strings.Join(want, " ") {
+	if got, want := candidateNames(member.completionOptions([]string{"?"}, "")), candidateNames(member.completionOptions([]string{"help"}, "")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("alias completion = %v, want %v", got, want)
 	}
 }
 
 func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	got := displayCompletionCandidates(admin.completionOptions([]string{"help", "board"}, ""))
+	got := candidateNames(admin.completionOptions([]string{"help", "board"}, ""))
 	for _, want := range []string{"list", "create", "archive"} {
 		if !contains(got, want) {
 			t.Errorf("admin help board completion is missing %q: %v", want, got)
@@ -204,18 +171,18 @@ func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	if contains(got, "restore") {
 		t.Errorf("help board completion offers a subcommand board does not define: %v", got)
 	}
-	if got, want := displayCompletionCandidates(admin.completionOptions([]string{"help", "board"}, "arc")), []string{"archive"}; !reflect.DeepEqual(got, want) {
+	if got, want := candidateNames(admin.completionOptions([]string{"help", "board"}, "arc")), []string{"archive"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("prefix completion = %v, want %v", got, want)
 	}
-	if got := displayCompletionCandidates(admin.completionOptions([]string{"help", "ls"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions([]string{"help", "ls"}, "")); len(got) != 0 {
 		t.Errorf("command without subcommands completed %v", got)
 	}
-	if got := displayCompletionCandidates(admin.completionOptions([]string{"help", "not-a-command"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions([]string{"help", "not-a-command"}, "")); len(got) != 0 {
 		t.Errorf("unknown command completed %v", got)
 	}
 
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	if got := displayCompletionCandidates(member.completionOptions([]string{"help", "board"}, "")); len(got) != 0 {
+	if got := candidateNames(member.completionOptions([]string{"help", "board"}, "")); len(got) != 0 {
 		t.Errorf("member completed admin-only subcommands %v", got)
 	}
 }
