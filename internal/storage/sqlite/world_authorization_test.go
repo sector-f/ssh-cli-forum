@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -193,6 +194,111 @@ func awaitClosed(sub service.WorldSubscription) bool {
 			}
 		case <-timeout:
 			return false
+		}
+	}
+}
+
+// pausingRules wraps a PermissionStore. Once armed, the next RulesFor call reads
+// the real rules and then waits for release before returning them, so the caller
+// holds a soon-to-be-stale rule for as long as the test likes.
+type pausingRules struct {
+	service.PermissionStore
+	armed   atomic.Bool
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (p *pausingRules) RulesFor(ctx context.Context, objectType string, objectID int) (map[string]service.AudienceRule, error) {
+	rules, err := p.PermissionStore.RulesFor(ctx, objectType, objectID)
+	if p.armed.CompareAndSwap(true, false) {
+		close(p.reached)
+		<-p.release
+	}
+	return rules, err
+}
+
+// A member who read the old, open rule must not end up inside the room after
+// the owner closes it: either their join lands first and the close evicts them,
+// or the close lands first and their join is refused.
+func TestJoinRacingARoomCloseNeverLeavesTheMemberInside(t *testing.T) {
+	store := openWorldAuthorizationStore(t)
+	defer store.Close()
+	ctx := context.Background()
+	gate := &pausingRules{PermissionStore: store, reached: make(chan struct{}), release: make(chan struct{})}
+	world := service.NewWorldService(store, store, gate)
+	owner, bob := world.NewSession(1), world.NewSession(2)
+	room, err := owner.UserRoom(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bob starts to join and pauses just after reading the open rule.
+	type joinResult struct {
+		sub service.WorldSubscription
+		err error
+	}
+	joined := make(chan joinResult, 1)
+	gate.armed.Store(true)
+	go func() {
+		sub, err := bob.JoinRoom(ctx, room.ID)
+		joined <- joinResult{sub, err}
+	}()
+	select {
+	case <-gate.reached:
+	case <-time.After(2 * time.Second):
+		t.Fatal("bob's join never read the room's rules")
+	}
+
+	// Alice closes the room while Bob is paused.
+	closed := make(chan error, 1)
+	go func() { closed <- owner.SetRoomPermission(ctx, room.ID, "enter", service.AudienceNobody, nil) }()
+
+	// Without the admission lock Alice finishes now, before Bob joins — the
+	// interleaving that used to leave Bob inside. With the lock she waits for
+	// Bob, so this times out and we release him anyway. The timeout can only
+	// hide the bug on a very slow machine; it can never fail a correct fix.
+	var closeErr error
+	closeDone := false
+	select {
+	case closeErr = <-closed:
+		closeDone = true
+	case <-time.After(250 * time.Millisecond):
+	}
+	close(gate.release)
+
+	var result joinResult
+	select {
+	case result = <-joined:
+	case <-time.After(2 * time.Second):
+		t.Fatal("bob's join never returned")
+	}
+	if !closeDone {
+		select {
+		case closeErr = <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("closing the room never returned")
+		}
+	}
+	if closeErr != nil {
+		t.Fatalf("SetRoomPermission: %v", closeErr)
+	}
+
+	// Either way, Bob must not be inside now.
+	if result.err == nil {
+		t.Cleanup(result.sub.Cancel)
+		if !awaitClosed(result.sub) {
+			t.Error("bob joined a room he may no longer enter and was never evicted")
+		}
+	} else if !errors.Is(result.err, service.ErrRoomEntryDenied) {
+		t.Fatalf("bob's JoinRoom error = %v, want nil or %v", result.err, service.ErrRoomEntryDenied)
+	}
+	occupants, err := owner.Occupants(ctx, room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range occupants {
+		if o.UserID == 2 {
+			t.Errorf("bob is still an occupant: %+v", occupants)
 		}
 	}
 }

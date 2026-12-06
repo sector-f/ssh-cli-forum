@@ -133,6 +133,14 @@ type WorldService struct {
 	users       UserService
 	permissions PermissionStore
 	hub         *WorldHub
+	// admission makes "check a room's enter rule, then change who is inside"
+	// atomic. JoinRoom holds it from reading the rule through joining the hub;
+	// SetRoomPermission holds it from writing the rule through evicting. Without
+	// it a join that read the old rule could land just after an eviction and
+	// leave someone inside a room they may not enter. It is held across SQLite
+	// calls on purpose: the forum is small and one lock is easy to reason about.
+	// Take it before the hub's lock, never while holding it.
+	admission sync.Mutex
 }
 
 func NewWorldService(store WorldStore, users UserService, permissions PermissionStore) *WorldService {
@@ -141,7 +149,7 @@ func NewWorldService(store WorldStore, users UserService, permissions Permission
 
 func (s *WorldService) NewSession(actorID int) *WorldSession {
 	return &WorldSession{
-		store: s.store, users: s.users, permissions: s.permissions, hub: s.hub,
+		store: s.store, users: s.users, permissions: s.permissions, hub: s.hub, admission: &s.admission,
 		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
 	}
 }
@@ -151,6 +159,7 @@ type WorldSession struct {
 	users       UserService
 	permissions PermissionStore
 	hub         *WorldHub
+	admission   *sync.Mutex
 	actorID     int
 	sessionID   uint64
 }
@@ -245,6 +254,8 @@ func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key st
 	if err := room.CanManage(user); err != nil {
 		return err
 	}
+	s.admission.Lock()
+	defer s.admission.Unlock()
 	if err := setPermission(ctx, s.permissions, s.users, room.Permissions(), roomID, key, base, except); err != nil {
 		return err
 	}
@@ -252,7 +263,9 @@ func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key st
 	// removed, which ends their subscription so they stop hearing the room and
 	// can no longer say anything in it. Owners and administrators always pass
 	// CanEnter, so they are never evicted. Only the enter rule can evict (place
-	// leaves CanEnter unchanged), so this runs after every rule change.
+	// leaves CanEnter unchanged), so this runs after every rule change. It all
+	// runs under admission, which keeps a concurrent JoinRoom from slipping in
+	// after the occupant snapshot.
 	updated, err := s.roomByID(ctx, roomID)
 	if err != nil {
 		return err
@@ -348,6 +361,8 @@ func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscript
 	if err != nil {
 		return WorldSubscription{}, err
 	}
+	s.admission.Lock()
+	defer s.admission.Unlock()
 	room, err := s.roomByID(ctx, roomID)
 	if err != nil {
 		return WorldSubscription{}, err
