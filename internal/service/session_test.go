@@ -45,7 +45,7 @@ func TestMemberCanReadPublicUserProfiles(t *testing.T) {
 		actor: User{ID: 1, Username: "member", Role: RoleMember, Status: StatusActive},
 		users: []User{
 			{
-				ID: 2, Username: "alice", DisplayName: "Alice Example",
+				ID: 2, Username: "alice",
 				Role: RoleAdmin, Status: StatusActive,
 				CreatedAt: joinedAt, LastSeenAt: lastSeenAt,
 			},
@@ -62,7 +62,7 @@ func TestMemberCanReadPublicUserProfiles(t *testing.T) {
 		t.Fatalf("ListUserProfiles() error = %v", err)
 	}
 	want := []UserProfile{
-		{Username: "alice", DisplayName: "Alice Example", Role: RoleAdmin, JoinedAt: joinedAt, LastSeenAt: lastSeenAt},
+		{Username: "alice", Role: RoleAdmin, JoinedAt: joinedAt, LastSeenAt: lastSeenAt},
 		{Username: "bob", Role: RoleMember, JoinedAt: joinedAt},
 	}
 	if len(profiles) != len(want) {

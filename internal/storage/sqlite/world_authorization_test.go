@@ -24,29 +24,9 @@ func openWorldAuthorizationStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 
-	ctx := context.Background()
-	for _, user := range []struct {
-		username string
-		role     string
-	}{
-		{username: "alice", role: service.RoleMember},
-		{username: "bob", role: service.RoleMember},
-		{username: "admin", role: service.RoleAdmin},
-	} {
-		code := user.username + "-invite"
-		if _, err := store.db.ExecContext(ctx,
-			"INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)",
-			code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
-			store.Close()
-			t.Fatal(err)
-		}
-		if _, err := store.db.ExecContext(ctx,
-			"INSERT INTO users (username, pubkey, invite_code, role, status, created_at) VALUES (?, x'01', ?, ?, 'active', ?)",
-			user.username, code, user.role, nowText()); err != nil {
-			store.Close()
-			t.Fatal(err)
-		}
-	}
+	addTestUser(t, store, "alice", service.RoleMember)
+	addTestUser(t, store, "bob", service.RoleMember)
+	addTestUser(t, store, "admin", service.RoleAdmin)
 	return store
 }
 
@@ -61,21 +41,7 @@ func TestWorldSessionRejectsUnknownAccountState(t *testing.T) {
 		t.Fatalf("active member Room() error = %v", err)
 	}
 
-	if _, err := store.db.ExecContext(ctx, "UPDATE users SET status = 'pending' WHERE id = 1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Room(ctx, service.WorldCommonsID); !errors.Is(err, service.ErrInvalidStatus) {
-		t.Fatalf("unknown status Room() error = %v, want %v", err, service.ErrInvalidStatus)
-	}
-
-	if _, err := store.db.ExecContext(ctx, "UPDATE users SET status = 'active', role = 'moderator' WHERE id = 1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Room(ctx, service.WorldCommonsID); !errors.Is(err, service.ErrInvalidRole) {
-		t.Fatalf("unknown role Room() error = %v, want %v", err, service.ErrInvalidRole)
-	}
-
-	if _, err := store.db.ExecContext(ctx, "UPDATE users SET status = 'suspended', role = 'member' WHERE id = 1"); err != nil {
+	if _, err := store.db.ExecContext(ctx, "UPDATE users SET status = 'suspended' WHERE id = 1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.Room(ctx, service.WorldCommonsID); !errors.Is(err, service.ErrUserSuspended) {

@@ -370,7 +370,7 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 	users := &testUserSession{
 		actor: actor,
 		profiles: []service.UserProfile{{
-			Username: "alice", DisplayName: "Alice Example",
+			Username: "alice",
 			Role:     service.RoleMember,
 			JoinedAt: actor.CreatedAt,
 		}},
@@ -389,7 +389,7 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 	member.output = nil
 	member.execute("show /users/alice")
 	got := strings.Join(member.output, "\n")
-	for _, want := range []string{"Username: alice", "Display name: Alice Example", "Role: member", "Joined:"} {
+	for _, want := range []string{"Username: alice", "Role: member", "Joined:"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("member show /users/alice is missing %q:\n%s", want, got)
 		}

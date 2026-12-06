@@ -230,9 +230,6 @@ func (u userObject) Display(fs virtualFilesystem) (string, error) {
 	}
 	var content strings.Builder
 	fmt.Fprintf(&content, "Username: %s\n", profile.Username)
-	if profile.DisplayName != "" {
-		fmt.Fprintf(&content, "Display name: %s\n", profile.DisplayName)
-	}
 	fmt.Fprintf(&content, "Role: %s\n", profile.Role)
 	fmt.Fprintf(&content, "Joined: %s\n", profile.JoinedAt.Format(time.DateTime))
 	if profile.LastSeenAt.IsZero() {

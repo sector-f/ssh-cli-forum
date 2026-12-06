@@ -38,7 +38,7 @@ func TestListUsersMatchesGetUserByID(t *testing.T) {
 func TestCommentReadsAgree(t *testing.T) {
 	store := newScanTestStore(t)
 	ctx := context.Background()
-	if err := store.CreateBoardWithDetails(ctx, "general", "General", "", 0, 0); err != nil {
+	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
 		t.Fatal(err)
 	}
 	board, err := store.GetBoardBySlug(ctx, "general")
@@ -76,7 +76,7 @@ func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateBoardWithDetails(ctx, "general", "General", "", 0, 0); err != nil {
+	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
 		t.Fatal(err)
 	}
 	board, err := store.GetBoardBySlug(ctx, "general")

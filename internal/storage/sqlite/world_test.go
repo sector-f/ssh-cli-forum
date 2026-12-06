@@ -19,20 +19,8 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for _, code := range []string{"alice-invite", "bob-invite"} {
-		if _, err := store.db.ExecContext(ctx, "INSERT INTO invites(code, created_at, expires_at) VALUES (?, ?, ?)", code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, user := range []struct {
-		name string
-		code string
-		role string
-	}{{"alice", "alice-invite", service.RoleMember}, {"bob", "bob-invite", service.RoleMember}} {
-		if _, err := store.db.ExecContext(ctx, "INSERT INTO users(username, pubkey, invite_code, role, status, created_at) VALUES (?, x'01', ?, ?, 'active', ?)", user.name, user.code, user.role, nowText()); err != nil {
-			t.Fatal(err)
-		}
-	}
+	addTestUser(t, store, "alice", service.RoleMember)
+	addTestUser(t, store, "bob", service.RoleMember)
 
 	world := service.NewWorldService(store, store, store)
 	alice := world.NewSession(1)
@@ -95,12 +83,7 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx, "INSERT INTO invites(code, created_at, expires_at) VALUES('invite', ?, '9999-12-31T23:59:59Z')", nowText()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(ctx, "INSERT INTO users(username, pubkey, invite_code, role, status, created_at) VALUES('alice', x'01', 'invite', 'member', 'active', ?)", nowText()); err != nil {
-		t.Fatal(err)
-	}
+	addTestUser(t, store, "alice", service.RoleMember)
 	world := service.NewWorldService(store, store, store)
 	alice := world.NewSession(1)
 	room, err := alice.UserRoom(ctx, "alice")
@@ -152,35 +135,7 @@ func TestEveryMemberGetsARoomAndTheCommonsExists(t *testing.T) {
 	if _, err := store.GetWorldUserRoom(ctx, "nobody"); !errors.Is(err, service.ErrRoomNotFound) {
 		t.Fatalf("unknown member's room error = %v, want %v", err, service.ErrRoomNotFound)
 	}
-	if _, err := store.db.ExecContext(ctx, "INSERT INTO world_rooms (owner_id) VALUES (NULL)"); err == nil {
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO rooms (owner_id, created_at) VALUES (NULL, '')"); err == nil {
 		t.Fatal("a second room without an owner was accepted")
-	}
-}
-
-func TestMigrationGivesExistingMembersARoom(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "upgrade.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	ctx := context.Background()
-	provider, err := store.migrationProvider()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.UpTo(ctx, 4); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(ctx, "INSERT INTO invites(code, created_at, expires_at) VALUES('invite', ?, '9999-12-31T23:59:59Z')", nowText()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.ExecContext(ctx, "INSERT INTO users(username, pubkey, invite_code, role, status, created_at) VALUES('alice', x'01', 'invite', 'member', 'active', ?)", nowText()); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	if room, err := store.GetWorldUserRoom(ctx, "alice"); err != nil || room.OwnerID != 1 {
-		t.Fatalf("existing member's room = %+v, error = %v", room, err)
 	}
 }

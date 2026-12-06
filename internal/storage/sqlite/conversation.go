@@ -31,8 +31,8 @@ func (s *Store) CreateConversation(ctx context.Context, subject string, startedB
 		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(display_id), 0) + 1 FROM conversation_members WHERE user_id = ?", userID).Scan(&displays[i]); err != nil {
 			return 0, 0, 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO conversation_members (conversation_id, user_id, display_id, joined_at)
-			VALUES (?, ?, ?, ?)`, id, userID, displays[i], now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO conversation_members (conversation_id, user_id, display_id)
+			VALUES (?, ?, ?)`, id, userID, displays[i]); err != nil {
 			return 0, 0, 0, err
 		}
 	}
@@ -43,7 +43,7 @@ func (s *Store) CreateConversation(ctx context.Context, subject string, startedB
 }
 
 const conversationListingSelect = `SELECT m.display_id, c.subject, o.username, c.last_activity_at,
-	(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id AND cm.deleted_at IS NULL)
+	(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id)
 	FROM conversation_members m
 	JOIN conversations c ON c.id = m.conversation_id
 	JOIN conversation_members om ON om.conversation_id = c.id AND om.user_id <> m.user_id
@@ -110,7 +110,7 @@ func (s *Store) CreateConversationMessage(ctx context.Context, conversationID, a
 	}
 	defer tx.Rollback()
 	now := nowText()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO conversation_messages (conversation_id, author_id, body, posted_at) VALUES (?, ?, ?, ?)", conversationID, authorID, body, now); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO conversation_messages (conversation_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", conversationID, authorID, body, now); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE conversations SET last_activity_at = ? WHERE id = ?", now, conversationID); err != nil {
@@ -127,13 +127,13 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID, pa
 		pageSize = 10
 	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ? AND deleted_at IS NULL", conversationID).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?", conversationID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT cm.id, cm.body, cm.posted_at, `+userColumns+`
+	rows, err := s.db.QueryContext(ctx, `SELECT cm.id, cm.body, cm.created_at, `+userColumns+`
 		FROM conversation_messages cm JOIN users u ON u.id = cm.author_id
-		WHERE cm.conversation_id = ? AND cm.deleted_at IS NULL
-		ORDER BY cm.posted_at ASC, cm.id ASC LIMIT ? OFFSET ?`, conversationID, pageSize, (page-1)*pageSize)
+		WHERE cm.conversation_id = ?
+		ORDER BY cm.created_at ASC, cm.id ASC LIMIT ? OFFSET ?`, conversationID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, 0, err
 	}

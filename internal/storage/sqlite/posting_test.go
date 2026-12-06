@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -15,7 +14,7 @@ func TestPostingRules(t *testing.T) {
 	store := openWorldAuthorizationStore(t) // 1 alice, 2 bob, 3 admin
 	defer store.Close()
 	ctx := context.Background()
-	if err := store.CreateBoardWithDetails(ctx, "general", "General", "", 0, 0); err != nil {
+	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
 		t.Fatal(err)
 	}
 	board, err := store.GetBoardBySlug(ctx, "general")
@@ -55,7 +54,7 @@ func TestPostingRules(t *testing.T) {
 	check("default reply", member.CreateComment(ctx, locked, 1, "Reply"), nil)
 
 	// A locked topic is admins-only, and only that topic.
-	setRule("topic", locked, nobody)
+	setRule("thread", locked, nobody)
 	check("member reply to locked topic", member.CreateComment(ctx, locked, 1, "Reply"), service.ErrTopicLocked)
 	check("admin reply to locked topic", admin.CreateComment(ctx, locked, 3, "Reply"), nil)
 	open := newThread()
@@ -81,49 +80,8 @@ func TestPostingRules(t *testing.T) {
 	if err := admin.DeleteThread(ctx, locked); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := store.RulesFor(ctx, "topic", locked)
+	rules, err := store.RulesFor(ctx, "thread", locked)
 	if err != nil || len(rules) != 0 {
 		t.Fatalf("rules after deleting the topic = %+v, %v, want none", rules, err)
-	}
-}
-
-func TestReadOnlyBoardsBecomePostRules(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "legacy.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	ctx := context.Background()
-	provider, err := store.migrationProvider()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := provider.UpTo(ctx, 7); err != nil {
-		t.Fatal(err)
-	}
-	for _, slug := range []string{"open", "frozen"} {
-		if err := store.CreateBoardWithDetails(ctx, slug, slug, "", 0, 0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.SetBoardStatus(ctx, "frozen", service.BoardReadOnly); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-
-	for slug, want := range map[string]bool{"open": true, "frozen": false} {
-		board, err := store.GetBoardBySlug(ctx, slug)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rules, err := store.RulesFor(ctx, "board", board.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := rules["post"].Allows(1); got != want {
-			t.Errorf("%s board: members may post = %t, want %t", slug, got, want)
-		}
 	}
 }

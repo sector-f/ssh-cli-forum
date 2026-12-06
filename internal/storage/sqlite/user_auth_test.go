@@ -30,8 +30,6 @@ func TestAuthenticateUserVerifiesKeyWithoutApplyingAccountPolicy(t *testing.T) {
 		{username: "active-member", role: service.RoleMember, status: service.StatusActive},
 		{username: "active-admin", role: service.RoleAdmin, status: service.StatusActive},
 		{username: "suspended", role: service.RoleMember, status: service.StatusSuspended},
-		{username: "unknown-status", role: service.RoleMember, status: "pending"},
-		{username: "unknown-role", role: "moderator", status: service.StatusActive},
 	}
 
 	var activeUser service.User

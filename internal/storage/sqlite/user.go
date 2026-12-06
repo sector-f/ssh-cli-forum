@@ -35,13 +35,22 @@ func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, 
 		return err
 	}
 
-	_, err = tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
-		VALUES (?, ?, ?, ?, 'active', ?)`,
-		username, pubKey, inviteCode, role, nowText())
+	if err := insertUser(ctx, tx, username, pubKey, inviteCode, role); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insertUser adds a member and their room in the caller's transaction. A room
+// is created together with its member, so every member always has one.
+func insertUser(ctx context.Context, tx *sql.Tx, username string, pubKey []byte, inviteCode, role string) error {
+	now := nowText()
+	res, err := tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
+		VALUES (?, ?, ?, ?, 'active', ?)`, username, pubKey, inviteCode, role, now)
 	if err != nil {
 		if isUniqueConstraint(err) {
 			var exists int
-			if lookupErr := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
+			if lookupErr := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ?)", username).Scan(&exists); lookupErr != nil {
 				return fmt.Errorf("check conflicting username: %w", lookupErr)
 			}
 			if exists != 0 {
@@ -50,7 +59,23 @@ func (s *Store) CreateUser(ctx context.Context, username string, pubKey []byte, 
 		}
 		return err
 	}
-	return tx.Commit()
+	userID, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	res, err = tx.ExecContext(ctx, "INSERT INTO rooms (owner_id, created_at) VALUES (?, ?)", userID, now)
+	if err != nil {
+		return err
+	}
+	roomID, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	// A new room starts closed to other people's items; the owner opens it with
+	// `access place everyone`.
+	_, err = tx.ExecContext(ctx, `INSERT INTO permission_rules (object_type, object_id, permission, base)
+		VALUES ('room', ?, 'place', 'nobody')`, roomID)
+	return err
 }
 
 // BootstrapAdmin creates the first administrator. The "no admin yet" check runs
@@ -82,17 +107,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, username string, pubKey []by
 	if _, err := tx.ExecContext(ctx, "INSERT INTO invites (code, created_at, expires_at) VALUES (?, ?, ?)", code, nowText(), "9999-12-31T23:59:59Z"); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO users (username, pubkey, invite_code, role, status, created_at)
-		VALUES (?, ?, ?, 'admin', 'active', ?)`, username, pubKey, code, nowText()); err != nil {
-		if isUniqueConstraint(err) {
-			var exists int
-			if lookupErr := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username = ? COLLATE NOCASE)", username).Scan(&exists); lookupErr != nil {
-				return fmt.Errorf("check conflicting username: %w", lookupErr)
-			}
-			if exists != 0 {
-				return service.ErrUserExists
-			}
-		}
+	if err := insertUser(ctx, tx, username, pubKey, code, service.RoleAdmin); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -111,7 +126,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (service
 // userScan so the column list and its conversion live in one place: adding a
 // column to service.User means editing userColumns, dest, and finish, and nothing
 // else.
-const userColumns = `u.id, u.username, u.display_name, u.role, u.status, u.created_at, u.last_seen_at`
+const userColumns = `u.id, u.username, u.role, u.status, u.created_at, u.last_seen_at`
 
 const userSelect = `SELECT ` + userColumns + ` FROM users u`
 
@@ -120,7 +135,7 @@ const userSelect = `SELECT ` + userColumns + ` FROM users u`
 type userScan struct{ created, last sql.NullString }
 
 func (s *userScan) dest(u *service.User) []any {
-	return []any{&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &s.created, &s.last}
+	return []any{&u.ID, &u.Username, &u.Role, &u.Status, &s.created, &s.last}
 }
 
 func (s *userScan) finish(u *service.User) {

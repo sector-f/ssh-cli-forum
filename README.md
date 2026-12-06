@@ -190,7 +190,7 @@ access <permission> everyone-except <user>...
 
 If an owner or administrator changes `enter` so that someone already inside can no longer enter, that person is moved out of the room and stops hearing it.
 
-An administrator closes a board to posting, or locks a single topic, with `access post nobody` while standing in it; `access post everyone` reopens it. The `read_only` board status is a legacy setting: posting no longer consults it. Archiving a board still stops all posting.
+An administrator closes a board to posting, or locks a single topic, with `access post nobody` while standing in it; `access post everyone` reopens it. Archiving a board still stops all posting.
 
 ## Administrator commands
 

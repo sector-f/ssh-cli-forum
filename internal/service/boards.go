@@ -15,7 +15,7 @@ func NewBoardManager(boards BoardAdminStore) *BoardManager {
 	return &BoardManager{boards: boards}
 }
 
-func (m *BoardManager) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
+func (m *BoardManager) CreateBoard(ctx context.Context, slug, name, description string) error {
 	slug = Slugify(slug)
 	name = strings.TrimSpace(name)
 	if slug == "" {
@@ -24,11 +24,11 @@ func (m *BoardManager) CreateBoardWithDetails(ctx context.Context, slug, name, d
 	if name == "" {
 		return ErrEmptyBoardName
 	}
-	return m.boards.CreateBoardWithDetails(ctx, slug, name, description, sortOrder, createdBy)
+	return m.boards.CreateBoard(ctx, slug, name, description)
 }
 
 func (m *BoardManager) SetBoardStatus(ctx context.Context, slug, status string) error {
-	if status != BoardActive && status != BoardReadOnly && status != BoardArchived {
+	if status != BoardActive && status != BoardArchived {
 		return ErrInvalidBoardStatus
 	}
 	return m.boards.SetBoardStatus(ctx, slug, status)

@@ -9,7 +9,7 @@ import (
 )
 
 const worldRoomSelect = `SELECT r.id, r.owner_id, u.username, r.description, r.created_at
-	FROM world_rooms r LEFT JOIN users u ON u.id = r.owner_id`
+	FROM rooms r LEFT JOIN users u ON u.id = r.owner_id`
 
 func (s *Store) GetWorldUserRoom(ctx context.Context, username string) (service.WorldRoom, error) {
 	room, err := scanWorldRoom(s.db.QueryRowContext(ctx, worldRoomSelect+" WHERE u.username = ? COLLATE NOCASE", username))
@@ -42,7 +42,7 @@ func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 }
 
 func (s *Store) UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE world_rooms SET description = ?, updated_at = ? WHERE id = ?", description, nowText(), roomID)
+	result, err := s.db.ExecContext(ctx, "UPDATE rooms SET description = ? WHERE id = ?", description, roomID)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (s *Store) UpdateWorldRoomDescription(ctx context.Context, roomID int, desc
 }
 
 func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO world_items (room_id, slug, name, description, created_by, created_at)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO items (room_id, slug, name, description, created_by, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`, roomID, slug, name, description, creatorID, nowText())
 	if isUniqueConstraint(err) {
 		return service.ErrItemExists
@@ -62,7 +62,7 @@ func (s *Store) CreateWorldItem(ctx context.Context, roomID, creatorID int, name
 }
 
 const worldItemSelect = `SELECT i.id, i.room_id, i.slug, i.name, i.description, i.created_by, u.username, i.created_at
-	FROM world_items i JOIN users u ON u.id = i.created_by`
+	FROM items i JOIN users u ON u.id = i.created_by`
 
 func (s *Store) ListWorldItems(ctx context.Context, roomID int) ([]service.WorldItem, error) {
 	rows, err := s.db.QueryContext(ctx, worldItemSelect+" WHERE i.room_id = ? ORDER BY i.name COLLATE NOCASE", roomID)
@@ -101,7 +101,7 @@ func scanWorldItem(row rowScanner) (service.WorldItem, error) {
 }
 
 func (s *Store) DeleteWorldItem(ctx context.Context, roomID int, slug string) error {
-	result, err := s.db.ExecContext(ctx, "DELETE FROM world_items WHERE room_id = ? AND slug = ?", roomID, slug)
+	result, err := s.db.ExecContext(ctx, "DELETE FROM items WHERE room_id = ? AND slug = ?", roomID, slug)
 	if err != nil {
 		return err
 	}

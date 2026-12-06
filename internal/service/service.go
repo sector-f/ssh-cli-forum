@@ -38,7 +38,7 @@ var (
 	ErrInvalidRole        = errors.New("role must be member or admin")
 	ErrInvalidBoardSlug   = errors.New("invalid board slug")
 	ErrEmptyBoardName     = errors.New("board name cannot be empty")
-	ErrInvalidBoardStatus = errors.New("board status must be active, read_only, or archived")
+	ErrInvalidBoardStatus = errors.New("board status must be active or archived")
 	ErrEmptyThreadTitle   = errors.New("topic title cannot be empty")
 	ErrEmptyCommentBody   = errors.New("reply cannot be empty")
 )
@@ -88,7 +88,7 @@ type UserService interface {
 	UserAuthenticator
 }
 type BoardAdminStore interface {
-	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error
+	CreateBoard(ctx context.Context, slug, name, description string) error
 	SetBoardStatus(ctx context.Context, slug, status string) error
 }
 
@@ -140,7 +140,7 @@ type BoardSession interface {
 	CreateComment(ctx context.Context, threadID, authorID int, body string) error
 	DeleteThread(ctx context.Context, id int) error
 	DeleteComment(ctx context.Context, id int) error
-	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error
+	CreateBoard(ctx context.Context, slug, name, description string) error
 	SetBoardStatus(ctx context.Context, slug, status string) error
 	BoardPermissions(ctx context.Context, boardID int) ([]PermissionSetting, error)
 	SetBoardPermission(ctx context.Context, boardID int, key string, base DefaultAudience, except []string) error

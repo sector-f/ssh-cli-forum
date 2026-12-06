@@ -479,8 +479,8 @@ func (s *testUserSession) ListUserProfiles(context.Context) ([]service.UserProfi
 func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 	joinedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	profile := service.UserProfile{
-		Username: "alice", DisplayName: "Alice Example",
-		Role: service.RoleAdmin, JoinedAt: joinedAt,
+		Username: "alice",
+		Role:     service.RoleAdmin, JoinedAt: joinedAt,
 		LastSeenAt: time.Date(2026, time.November, 28, 12, 34, 56, 0, time.UTC),
 	}
 	users := &testUserSession{profiles: []service.UserProfile{profile}}
@@ -513,7 +513,6 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Username: alice",
-		"Display name: Alice Example",
 		"Role: admin",
 		"Joined: 2026-01-02 03:04:05",
 		"Last seen: 2026-11-28 12:34",
