@@ -28,7 +28,6 @@ const (
 )
 
 type sessionModel struct {
-	session       ssh.Session
 	ctx           context.Context
 	users         service.UserSession
 	boards        service.BoardSession
@@ -72,6 +71,14 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
 		return nil, err
 	}
+	m := newSessionModel(sess.Context(), user, userService, boardService, permissionStore, worldService, conversationService)
+	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
+	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
+}
+
+// newSessionModel builds the model for one signed-in member. Tests build it the
+// same way, so they run the real services.
+func newSessionModel(ctx context.Context, user service.User, userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) *sessionModel {
 	input := textinput.New()
 	input.Prompt = user.Username + "@community:/> "
 	input.Focus()
@@ -88,8 +95,8 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 		conversationAccess = conversationService.NewSession(user.ID)
 	}
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
-	m := &sessionModel{
-		session: sess, ctx: sess.Context(), users: appSession, boards: appSession, world: worldAccess, conversations: conversationAccess, user: user,
+	return &sessionModel{
+		ctx: ctx, users: appSession, boards: appSession, world: worldAccess, conversations: conversationAccess, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
@@ -101,8 +108,6 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 			"Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.",
 		},
 	}
-	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
-	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
 func Handler(userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
