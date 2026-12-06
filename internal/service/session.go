@@ -168,12 +168,15 @@ func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, 
 	if err != nil {
 		return 0, err
 	}
-	board, err := s.boards.GetBoardByID(ctx, boardID)
+	board, err := s.GetBoardByID(ctx, boardID)
 	if err != nil {
 		return 0, err
 	}
-	if board.Status != BoardActive {
-		return 0, ErrReadOnly
+	if board.Status == BoardArchived {
+		return 0, ErrReadOnly // archived boards accept nothing
+	}
+	if err := board.CanPost(user); err != nil {
+		return 0, err
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -182,25 +185,27 @@ func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, 
 	return s.boards.CreateThreadWithBody(ctx, title, body, boardID, user.ID)
 }
 
-func (s *Session) GetThreadByID(ctx context.Context, id int) (Thread, error) {
-	return s.boards.GetThreadByID(ctx, id)
-}
-
 func (s *Session) CreateComment(ctx context.Context, threadID, authorID int, body string) error {
 	user, err := s.requireActorID(ctx, authorID)
 	if err != nil {
 		return err
 	}
-	thread, err := s.boards.GetThreadByID(ctx, threadID)
+	thread, err := s.GetThreadByID(ctx, threadID)
 	if err != nil {
 		return err
 	}
-	board, err := s.boards.GetBoardByID(ctx, thread.BoardID)
+	board, err := s.GetBoardByID(ctx, thread.BoardID)
 	if err != nil {
 		return err
 	}
-	if board.Status != BoardActive {
+	if board.Status == BoardArchived {
 		return ErrReadOnly
+	}
+	if err := board.CanPost(user); err != nil {
+		return err
+	}
+	if err := thread.CanPost(user); err != nil {
+		return err
 	}
 	body = strings.TrimSpace(body)
 	if body == "" {
@@ -221,7 +226,10 @@ func (s *Session) DeleteThread(ctx context.Context, id int) error {
 	if err := item.CanDelete(user); err != nil {
 		return err
 	}
-	return s.boards.DeleteThread(ctx, id)
+	if err := s.boards.DeleteThread(ctx, id); err != nil {
+		return err
+	}
+	return s.permissions.DeleteRules(ctx, topicPermissions.ObjectType, id)
 }
 func (s *Session) DeleteComment(ctx context.Context, id int) error {
 	user, err := s.actor(ctx)
@@ -255,8 +263,32 @@ func (s *Session) ListBoards(ctx context.Context) ([]BoardListing, error) {
 	return s.boards.ListBoards(ctx)
 }
 
+// GetBoardByID loads a board together with its permission rules, so the result
+// can answer CanPost.
 func (s *Session) GetBoardByID(ctx context.Context, id int) (Board, error) {
-	return s.boards.GetBoardByID(ctx, id)
+	board, err := s.boards.GetBoardByID(ctx, id)
+	if err != nil {
+		return Board{}, err
+	}
+	board.rules, err = s.permissions.RulesFor(ctx, boardPermissions.ObjectType, id)
+	if err != nil {
+		return Board{}, err
+	}
+	return board, nil
+}
+
+// GetThreadByID loads a topic together with its permission rules, so the result
+// can answer CanPost.
+func (s *Session) GetThreadByID(ctx context.Context, id int) (Thread, error) {
+	thread, err := s.boards.GetThreadByID(ctx, id)
+	if err != nil {
+		return Thread{}, err
+	}
+	thread.rules, err = s.permissions.RulesFor(ctx, topicPermissions.ObjectType, id)
+	if err != nil {
+		return Thread{}, err
+	}
+	return thread, nil
 }
 
 func (s *Session) GetBoardBySlug(ctx context.Context, slug string) (Board, error) {

@@ -74,3 +74,16 @@ func TestPermissionCheckPrecedence(t *testing.T) {
 		t.Fatalf("Check() without a privileged party = %v, want %v", err, denied)
 	}
 }
+
+func TestPermissionSetsHaveDistinctObjectTypes(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, objectType := range []string{
+		Board{}.Permissions().ObjectType,
+		Thread{}.Permissions().ObjectType,
+	} {
+		if seen[objectType] {
+			t.Errorf("two permission sets store their rules as %q", objectType)
+		}
+		seen[objectType] = true
+	}
+}

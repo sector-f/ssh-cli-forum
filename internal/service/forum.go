@@ -89,6 +89,8 @@ type BoardListing struct {
 }
 
 type Board struct {
+	permissionRules // filled by Session.GetBoardByID
+
 	ID          int
 	Slug        string
 	Name        string
@@ -108,6 +110,8 @@ type ThreadListing struct {
 }
 
 type Thread struct {
+	permissionRules // filled by Session.GetThreadByID
+
 	ID             int
 	BoardID        int
 	Title          string
@@ -124,3 +128,39 @@ type Comment struct {
 	Body     string
 	PostedAt time.Time
 }
+
+var boardPost = Permission[Board]{
+	Key:   "post",
+	Label: "Who may post here",
+	Deny:  ErrReadOnly, // no Privileged: a closed board is admins-only
+}
+
+var boardPermissions = PermissionSet[Board]{
+	ObjectType: "board",
+	Perms:      []Permission[Board]{boardPost},
+}
+
+// Permissions returns the permissions every board has.
+func (Board) Permissions() PermissionSet[Board] { return boardPermissions }
+
+// CanPost reports whether the board's rule lets user post in it. It says nothing
+// about whether the board is archived.
+func (b Board) CanPost(user User) error { return boardPost.Check(b, user) }
+
+var topicPost = Permission[Thread]{
+	Key:   "post",
+	Label: "Who may post in this topic",
+	Deny:  ErrReadOnly, // no Privileged: a locked topic is admins-only
+}
+
+var topicPermissions = PermissionSet[Thread]{
+	ObjectType: "topic",
+	Perms:      []Permission[Thread]{topicPost},
+}
+
+// Permissions returns the permissions every topic has.
+func (Thread) Permissions() PermissionSet[Thread] { return topicPermissions }
+
+// CanPost reports whether the topic's own rule lets user reply to it. The board's
+// rule applies as well.
+func (t Thread) CanPost(user User) error { return topicPost.Check(t, user) }

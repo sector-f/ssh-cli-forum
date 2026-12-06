@@ -23,7 +23,7 @@ func TestGooseInitialMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []int{1, 2, 3, 4, 5, 6, 7}; !slices.Equal(versions, want) {
+	if want := []int{1, 2, 3, 4, 5, 6, 7, 8}; !slices.Equal(versions, want) {
 		t.Fatalf("applied migration versions = %v, want %v", versions, want)
 	}
 	if err := store.Migrate(); err != nil {

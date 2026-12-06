@@ -689,8 +689,13 @@ func (m *sessionModel) startNewTopic() {
 		m.fail(err)
 		return
 	}
-	if board.Status != service.BoardActive {
+	// Refuse before the member writes anything; the service checks again on save.
+	if board.Status == service.BoardArchived {
 		m.fail(service.ErrReadOnly)
+		return
+	}
+	if err := board.CanPost(m.user); err != nil {
+		m.fail(err)
 		return
 	}
 	m.compose = composeNewTitle
