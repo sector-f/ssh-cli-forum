@@ -62,7 +62,7 @@ func TestMemberCanReadPublicUserProfiles(t *testing.T) {
 		t.Fatalf("ListUserProfiles() error = %v", err)
 	}
 	want := []UserProfile{
-		{Username: "alice", DisplayName: "Alice Example", Role: RoleAdmin, JoinedAt: joinedAt},
+		{Username: "alice", DisplayName: "Alice Example", Role: RoleAdmin, JoinedAt: joinedAt, LastSeenAt: lastSeenAt},
 		{Username: "bob", Role: RoleMember, JoinedAt: joinedAt},
 	}
 	if len(profiles) != len(want) {

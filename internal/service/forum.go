@@ -77,6 +77,7 @@ type UserProfile struct {
 	DisplayName string
 	Role        string
 	JoinedAt    time.Time
+	LastSeenAt  time.Time
 }
 
 type BoardListing struct {

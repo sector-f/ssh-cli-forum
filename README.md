@@ -117,7 +117,7 @@ The forum is organized as a browsable path tree:
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, and status.
 - `/boards/<slug>` is a board. Use `show` to see its description and topics, or `ls` to list its topic IDs.
 - `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
-- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile.
+- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
 - `/chat` is the commons, a room everyone can talk and build in.
 - `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
 - A room's `items/` directory exposes the things in it.

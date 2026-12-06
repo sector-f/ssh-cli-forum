@@ -481,6 +481,7 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 	profile := service.UserProfile{
 		Username: "alice", DisplayName: "Alice Example",
 		Role: service.RoleAdmin, JoinedAt: joinedAt,
+		LastSeenAt: time.Date(2026, time.November, 28, 12, 34, 56, 0, time.UTC),
 	}
 	users := &testUserSession{profiles: []service.UserProfile{profile}}
 	fs := virtualFilesystem{model: &sessionModel{users: users}}
@@ -515,15 +516,29 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 		"Display name: Alice Example",
 		"Role: admin",
 		"Joined: 2026-01-02 03:04:05",
+		"Last seen: 2026-11-28 12:34",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("profile display is missing %q:\\n%s", want, content)
 		}
 	}
-	for _, private := range []string{"ID:", "Status:", "Last seen:", "Public key:", "Invite"} {
+	for _, private := range []string{"ID:", "Status:", "Public key:", "Invite"} {
 		if strings.Contains(content, private) {
 			t.Errorf("profile display unexpectedly contains private field %q:\\n%s", private, content)
 		}
+	}
+}
+
+func TestUserDisplayShowsNeverWhenNeverSeen(t *testing.T) {
+	users := &testUserSession{profiles: []service.UserProfile{{Username: "bob", Role: service.RoleMember}}}
+	fs := virtualFilesystem{model: &sessionModel{users: users}}
+
+	content, err := (userObject{username: "bob"}).Display(fs)
+	if err != nil {
+		t.Fatalf("Display() error = %v", err)
+	}
+	if !strings.Contains(content, "Last seen: never") {
+		t.Errorf("profile display is missing %q:\n%s", "Last seen: never", content)
 	}
 }
 

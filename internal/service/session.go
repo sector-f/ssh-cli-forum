@@ -123,6 +123,7 @@ func publicUserProfile(user User) UserProfile {
 		DisplayName: user.DisplayName,
 		Role:        user.Role,
 		JoinedAt:    user.CreatedAt,
+		LastSeenAt:  user.LastSeenAt,
 	}
 }
 
