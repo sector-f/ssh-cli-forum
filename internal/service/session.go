@@ -123,6 +123,7 @@ func publicUserProfile(user User) UserProfile {
 		DisplayName: user.DisplayName,
 		Role:        user.Role,
 		JoinedAt:    user.CreatedAt,
+		LastSeenAt:  user.LastSeenAt,
 	}
 }
 
@@ -131,13 +132,6 @@ func (s *Session) SetUserStatus(ctx context.Context, username, status string) er
 		return err
 	}
 	return s.accounts.SetUserStatus(ctx, username, status)
-}
-
-func (s *Session) CreateBoard(ctx context.Context, name string) error {
-	if _, err := s.requireAdmin(ctx); err != nil {
-		return err
-	}
-	return NewBoardManager(s.boards).CreateBoard(ctx, name)
 }
 
 func (s *Session) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
@@ -158,11 +152,6 @@ func (s *Session) SetBoardStatus(ctx context.Context, slug, status string) error
 	return NewBoardManager(s.boards).SetBoardStatus(ctx, slug, status)
 }
 
-func (s *Session) CreateThread(ctx context.Context, title string, boardID, authorID int) error {
-	_, err := s.CreateThreadWithBody(ctx, title, "", boardID, authorID)
-	return err
-}
-
 func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error) {
 	user, err := s.requireActorID(ctx, authorID)
 	if err != nil {
@@ -173,7 +162,7 @@ func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, 
 		return 0, err
 	}
 	if board.Status == BoardArchived {
-		return 0, ErrReadOnly // archived boards accept nothing
+		return 0, ErrBoardArchived // archived boards accept nothing
 	}
 	if err := board.CanPost(user); err != nil {
 		return 0, err
@@ -199,7 +188,7 @@ func (s *Session) CreateComment(ctx context.Context, threadID, authorID int, bod
 		return err
 	}
 	if board.Status == BoardArchived {
-		return ErrReadOnly
+		return ErrBoardArchived
 	}
 	if err := board.CanPost(user); err != nil {
 		return err

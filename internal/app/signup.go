@@ -44,8 +44,6 @@ func handleSignup(logger *zap.Logger, s ssh.Session, accounts *service.AccountSe
 		}
 	}
 
-	logger = logger.With(zap.String("invite_code", inviteCode))
-
 	rl.SetPrompt("Enter desired username: ")
 	for {
 		line, err := rl.Readline()

@@ -234,7 +234,12 @@ func (u userObject) Display(fs virtualFilesystem) (string, error) {
 		fmt.Fprintf(&content, "Display name: %s\n", profile.DisplayName)
 	}
 	fmt.Fprintf(&content, "Role: %s\n", profile.Role)
-	fmt.Fprintf(&content, "Joined: %s", profile.JoinedAt.Format(time.DateTime))
+	fmt.Fprintf(&content, "Joined: %s\n", profile.JoinedAt.Format(time.DateTime))
+	if profile.LastSeenAt.IsZero() {
+		content.WriteString("Last seen: never")
+	} else {
+		fmt.Fprintf(&content, "Last seen: %s", profile.LastSeenAt.Format("2006-01-02 15:04"))
+	}
 	return content.String(), nil
 }
 
@@ -669,12 +674,8 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 
 	content.WriteString("ID    TOPIC                                            REPLIES  LAST ACTIVITY\n")
 	for _, thread := range threads {
-		title := thread.Title
-		if len(title) > 46 {
-			title = title[:43] + "..."
-		}
 		fmt.Fprintf(&content, "%-4d  %-46s %7d  %s\n",
-			thread.ID, title, thread.ReplyCount, relativeTime(thread.LastActivityAt))
+			thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt))
 	}
 	return strings.TrimRight(content.String(), "\n"), nil
 }

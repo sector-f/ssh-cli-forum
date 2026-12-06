@@ -35,7 +35,7 @@ func Run(cfg Config) error {
 		return fmt.Errorf("host key path cannot be empty")
 	}
 
-	logger, err := zap.NewDevelopment()
+	logger, err := zap.NewProduction()
 	if err != nil {
 		return fmt.Errorf("create logger: %w", err)
 	}
@@ -106,8 +106,8 @@ func authHandler(logger *zap.Logger, users service.UserAuthenticator) ssh.Public
 			return false
 		}
 		if err := users.UpdateLastSeen(ctx, user.ID); err != nil {
+			// Recording the login is best effort; it must never lock a member out.
 			logger.Error("Failed to update last-seen timestamp", zap.Error(err))
-			return false
 		}
 		return true
 	}

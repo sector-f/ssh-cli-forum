@@ -29,7 +29,8 @@ var (
 	ErrThreadNotFound     = errors.New("topic not found")
 	ErrCommentNotFound    = errors.New("reply not found")
 	ErrPermissionDenied   = errors.New("permission denied")
-	ErrReadOnly           = errors.New("this board is read-only")
+	ErrBoardArchived      = errors.New("this board is archived")
+	ErrBoardClosed        = errors.New("posting is closed in this board")
 	ErrTopicLocked        = errors.New("this topic is locked")
 	ErrAdminExists        = errors.New("an administrator account already exists")
 	ErrLastAdmin          = errors.New("cannot remove the last administrator")
@@ -40,8 +41,6 @@ var (
 	ErrInvalidBoardStatus = errors.New("board status must be active, read_only, or archived")
 	ErrEmptyThreadTitle   = errors.New("topic title cannot be empty")
 	ErrEmptyCommentBody   = errors.New("reply cannot be empty")
-
-	ErrUnknown = errors.New("unknown error")
 )
 
 // AccountStore persists accounts and invitations. AccountService validates input

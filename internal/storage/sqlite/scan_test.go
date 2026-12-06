@@ -105,6 +105,9 @@ func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 	if !reflect.DeepEqual(recent[0].Author, want) {
 		t.Errorf("recent thread author = %+v, want %+v", recent[0].Author, want)
 	}
+	if recent[0].BoardSlug != "general" {
+		t.Errorf("recent thread board slug = %q, want %q", recent[0].BoardSlug, "general")
+	}
 
 	comments, _, err := store.ListCommentsPage(ctx, threadID, 1, 10)
 	if err != nil || len(comments) != 1 {

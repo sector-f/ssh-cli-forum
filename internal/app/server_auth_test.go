@@ -112,6 +112,7 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 			status:            service.StatusActive,
 			authenticated:     true,
 			updateLastSeenErr: errors.New("database unavailable"),
+			wantAuthenticated: true, // a failed last-seen update must not reject the login
 			wantLastSeenCalls: 1,
 		},
 	}

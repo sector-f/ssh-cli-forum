@@ -3,13 +3,10 @@ package main
 import (
 	"fmt"
 	"os"
-	"strings"
-	"time"
 
 	"github.com/charmbracelet/ssh"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
-	"github.com/sector-f/ssh-cli-forum/internal/token"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
@@ -33,35 +30,30 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&dbPath, "db", "./forum.db", "Path to the SQLite database")
 
-	root.AddCommand(dbCommand(), adminCommand(), boardCommand(), inviteCommand(), userCommand())
+	root.AddCommand(dbCommand(), adminCommand())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
 
-func open() (*sqlite.Store, error) { return sqlite.Open(dbPath) }
-
+// withDB opens the database without migrating it. Only "db migrate" and
+// "admin bootstrap" call Migrate, so that "db status" and "db backup" never
+// change the database they were asked to inspect or copy.
 func withDB(fn func(*sqlite.Store) error) error {
-	return withDBMode(true, fn)
-}
-
-func withDBNoMigrate(fn func(*sqlite.Store) error) error {
-	return withDBMode(false, fn)
-}
-
-func withDBMode(migrate bool, fn func(*sqlite.Store) error) error {
-	s, err := open()
+	s, err := sqlite.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if migrate {
-		if err := s.Migrate(); err != nil {
-			return fmt.Errorf("migrate database: %w", err)
-		}
-	}
 	return fn(s)
+}
+
+func migrate(s *sqlite.Store) error {
+	if err := s.Migrate(); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	return nil
 }
 
 func dbCommand() *cobra.Command {
@@ -70,6 +62,9 @@ func dbCommand() *cobra.Command {
 		Use: "migrate", Short: "Apply pending database migrations",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withDB(func(s *sqlite.Store) error {
+				if err := migrate(s); err != nil {
+					return err
+				}
 				versions, err := s.MigrationVersions()
 				if err != nil {
 					return err
@@ -82,7 +77,7 @@ func dbCommand() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use: "status", Short: "Show database migration status",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDBNoMigrate(func(s *sqlite.Store) error {
+			return withDB(func(s *sqlite.Store) error {
 				versions, err := s.MigrationVersions()
 				if err != nil {
 					return err
@@ -126,6 +121,9 @@ func adminCommand() *cobra.Command {
 				return fmt.Errorf("parse public key: %w", err)
 			}
 			return withDB(func(s *sqlite.Store) error {
+				if err := migrate(s); err != nil {
+					return err
+				}
 				if err := service.NewAccountService(s).BootstrapAdmin(cmd.Context(), username, key.Marshal()); err != nil {
 					return err
 				}
@@ -138,155 +136,4 @@ func adminCommand() *cobra.Command {
 	bootstrap.Flags().StringVar(&keyFile, "public-key-file", "", "Path to an authorized_keys-format public key")
 	cmd.AddCommand(bootstrap)
 	return cmd
-}
-
-func boardCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "board", Short: "Manage forum boards"}
-	create := &cobra.Command{
-		Use: "create <slug> <name> [description]", Short: "Create a board",
-		Args: cobra.RangeArgs(2, 3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			description := ""
-			if len(args) == 3 {
-				description = args[2]
-			}
-			sortOrder, _ := cmd.Flags().GetInt("sort-order")
-			return withDB(func(s *sqlite.Store) error {
-				if err := service.NewBoardManager(s).CreateBoardWithDetails(cmd.Context(), args[0], args[1], description, sortOrder, 0); err != nil {
-					return err
-				}
-				fmt.Printf("Created board: %s (%s)\n", args[1], args[0])
-				return nil
-			})
-		},
-	}
-	create.Flags().Int("sort-order", 0, "Board display order")
-	list := &cobra.Command{
-		Use: "list", Short: "List boards",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDB(func(s *sqlite.Store) error {
-				boards, err := s.ListBoards(cmd.Context())
-				if err != nil {
-					return err
-				}
-				fmt.Printf("%-20s %-30s %-12s %s\n", "SLUG", "NAME", "STATUS", "DESCRIPTION")
-				for _, b := range boards {
-					fmt.Printf("%-20s %-30s %-12s %s\n", b.Slug, b.Name, b.Status, b.Description)
-				}
-				return nil
-			})
-		},
-	}
-	cmd.AddCommand(create, list, boardStatusCommand("archive", service.BoardArchived))
-	return cmd
-}
-
-func boardStatusCommand(name, status string) *cobra.Command {
-	return &cobra.Command{
-		Use: name + " <slug>", Short: strings.Title(name) + " a board",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDB(func(s *sqlite.Store) error {
-				if err := service.NewBoardManager(s).SetBoardStatus(cmd.Context(), args[0], status); err != nil {
-					return err
-				}
-				fmt.Printf("Board %s status set to %s.\n", args[0], status)
-				return nil
-			})
-		},
-	}
-}
-
-func inviteCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "invite", Short: "Manage invitation codes"}
-	var duration time.Duration
-	create := &cobra.Command{
-		Use: "create", Short: "Generate a new invitation code",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if duration <= 0 {
-				return fmt.Errorf("--expires-in must be positive")
-			}
-			code, err := token.New(12)
-			if err != nil {
-				return err
-			}
-			expires := time.Now().Add(duration)
-			return withDB(func(s *sqlite.Store) error {
-				if err := service.NewAccountService(s).CreateInvite(cmd.Context(), code, expires); err != nil {
-					return err
-				}
-				fmt.Printf("Invitation created\nCode:    %s\nExpires: %s\n", code, expires.UTC().Format(time.RFC3339))
-				return nil
-			})
-		},
-	}
-	create.Flags().DurationVar(&duration, "expires-in", 7*24*time.Hour, "Invitation lifetime (e.g. 168h)")
-	list := &cobra.Command{
-		Use: "list", Short: "List invitations",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDB(func(s *sqlite.Store) error {
-				invites, err := s.ListInvites(cmd.Context())
-				if err != nil {
-					return err
-				}
-				for _, i := range invites {
-					fmt.Printf("%s | %s | expires %s\n", i.Code, i.StatusAt(time.Now()), i.ExpiresAt.UTC().Format(time.RFC3339))
-				}
-				return nil
-			})
-		},
-	}
-	revoke := &cobra.Command{
-		Use: "revoke <code>", Short: "Revoke an invitation code",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDB(func(s *sqlite.Store) error {
-				if err := s.RevokeInvite(cmd.Context(), args[0]); err != nil {
-					return err
-				}
-				fmt.Println("Invitation revoked.")
-				return nil
-			})
-		},
-	}
-	cmd.AddCommand(create, list, revoke)
-	return cmd
-}
-
-func userCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "user", Short: "Manage users"}
-	cmd.AddCommand(&cobra.Command{
-		Use: "list", Short: "List registered users",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDB(func(s *sqlite.Store) error {
-				users, err := s.ListUsers(cmd.Context())
-				if err != nil {
-					return err
-				}
-				fmt.Printf("%-22s %-12s %-12s %s\n", "USERNAME", "ROLE", "STATUS", "JOINED")
-				for _, u := range users {
-					fmt.Printf("%-22s %-12s %-12s %s\n", u.Username, u.Role, u.Status, u.CreatedAt.Format("2006-01-02"))
-				}
-				return nil
-			})
-		},
-	})
-	cmd.AddCommand(userStatusCommand("suspend", service.StatusSuspended), userStatusCommand("activate", service.StatusActive))
-	return cmd
-}
-
-func userStatusCommand(name, status string) *cobra.Command {
-	return &cobra.Command{
-		Use: name + " <username>", Short: strings.Title(name) + " a user account",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDB(func(s *sqlite.Store) error {
-				if err := service.NewAccountService(s).SetUserStatus(cmd.Context(), args[0], status); err != nil {
-					return err
-				}
-				fmt.Printf("Updated %s status to %s.\n", args[0], status)
-				return nil
-			})
-		},
-	}
 }

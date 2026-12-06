@@ -26,15 +26,6 @@ go run ./cmd/forumctl --db ./forum.db admin bootstrap \
 
 The public-key file should be an OpenSSH public key, normally the `.pub` file corresponding to the private key you will use to connect.
 
-Create at least one board and an invitation for the first member:
-
-```sh
-go run ./cmd/forumctl --db ./forum.db board create general "General Discussion" "Topics for the community"
-go run ./cmd/forumctl --db ./forum.db invite create --expires-in 168h
-```
-
-The invitation command prints a code. Share it with the person you are inviting. Each invitation can be redeemed once and expires after the selected lifetime; the default is seven days.
-
 Start the SSH server:
 
 ```sh
@@ -78,7 +69,16 @@ The administrator account uses the username and public key supplied to `admin bo
 ssh -i ~/.ssh/id_ed25519 -p 2222 admin@127.0.0.1
 ```
 
-From the SSH interface, administrators can create invitations and manage boards and accounts. The same operations are also available through `forumctl`.
+From the SSH interface, administrators can create invitations and manage boards and accounts.
+
+Once connected, create at least one board and an invitation for the first member, inside the SSH session:
+
+```
+board create general "General Discussion" "Topics for the community"
+invite create
+```
+
+The invitation command prints a code. Share it with the person you are inviting. Each invitation can be redeemed once and expires after the selected lifetime; the default is seven days.
 
 ## Create a member account
 
@@ -117,7 +117,7 @@ The forum is organized as a browsable path tree:
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, and status.
 - `/boards/<slug>` is a board. Use `show` to see its description and topics, or `ls` to list its topic IDs.
 - `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
-- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile.
+- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
 - `/chat` is the commons, a room everyone can talk and build in.
 - `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
 - A room's `items/` directory exposes the things in it.
@@ -210,7 +210,7 @@ Administrator accounts have additional commands in the SSH interface:
 
 ## Manage the database with forumctl
 
-`forumctl` manages the SQLite database directly. Use `--db` to select the database file; it defaults to `./forum.db`.
+`forumctl` works directly on the SQLite database. Boards, invitations and accounts are managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
 
 ```sh
 # Apply pending schema migrations
@@ -222,23 +222,13 @@ go run ./cmd/forumctl --db ./forum.db db status
 # Back up the database
 go run ./cmd/forumctl --db ./forum.db db backup ./forum-backup.db
 
-# Manage boards
-go run ./cmd/forumctl --db ./forum.db board list
-go run ./cmd/forumctl --db ./forum.db board create programming "Programming" "Software and systems"
-go run ./cmd/forumctl --db ./forum.db board archive programming
-
-# Manage invitations
-go run ./cmd/forumctl --db ./forum.db invite create --expires-in 168h
-go run ./cmd/forumctl --db ./forum.db invite list
-go run ./cmd/forumctl --db ./forum.db invite revoke INVITATION_CODE
-
-# Manage accounts
-go run ./cmd/forumctl --db ./forum.db user list
-go run ./cmd/forumctl --db ./forum.db user suspend alice
-go run ./cmd/forumctl --db ./forum.db user activate alice
+# Create the first administrator account
+go run ./cmd/forumctl --db ./forum.db admin bootstrap \
+  --username admin \
+  --public-key-file ~/.ssh/id_ed25519.pub
 ```
 
-The server and database-management commands apply pending migrations automatically, except for `db status`, which only reports the current migration state. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
+The server applies pending migrations when it starts. In `forumctl`, only `db migrate` and `admin bootstrap` change the schema; `db status` and `db backup` never do. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
 
 ## Development
 

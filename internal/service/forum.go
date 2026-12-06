@@ -22,7 +22,6 @@ type Invite struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RedeemedBy string
-	RedeemedAt time.Time
 	RevokedAt  time.Time
 }
 
@@ -77,6 +76,7 @@ type UserProfile struct {
 	DisplayName string
 	Role        string
 	JoinedAt    time.Time
+	LastSeenAt  time.Time
 }
 
 type BoardListing struct {
@@ -101,6 +101,7 @@ type Board struct {
 type ThreadListing struct {
 	ID             int
 	BoardID        int
+	BoardSlug      string
 	Title          string
 	Author         User
 	Body           string
@@ -132,7 +133,7 @@ type Comment struct {
 var boardPost = Permission[Board]{
 	Key:   "post",
 	Label: "Who may post here",
-	Deny:  ErrReadOnly, // no Privileged: a closed board is admins-only
+	Deny:  ErrBoardClosed, // no Privileged: a closed board is admins-only
 }
 
 var boardPermissions = PermissionSet[Board]{

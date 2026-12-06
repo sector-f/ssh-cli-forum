@@ -109,7 +109,7 @@ func TestAccessClosesABoard(t *testing.T) {
 	// Anyone can see the rule.
 	expectOutput(t, "member's access", run(bob, "access"), "Who may post here: closed.")
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post here: closed.")
-	expectOutput(t, "member's new", run(bob, "new"), service.ErrReadOnly.Error())
+	expectOutput(t, "member's new", run(bob, "new"), service.ErrBoardClosed.Error())
 	if bob.compose != composeNone {
 		t.Error("a refused 'new' still started composing")
 	}
@@ -162,18 +162,18 @@ func TestAccessRefusals(t *testing.T) {
 func TestAccessCompletion(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin := f.login("admin")
-	if got := admin.completionCandidates([]string{"access"}, ""); len(got) != 0 {
+	if got := displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")); len(got) != 0 {
 		t.Errorf("permission keys at the root = %v, want none", got)
 	}
 	run(admin, "cd /boards/general")
-	if got := strings.Join(admin.completionCandidates([]string{"access"}, ""), " "); got != "post" {
+	if got := strings.Join(displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")), " "); got != "post" {
 		t.Errorf("permission keys = %q, want %q", got, "post")
 	}
-	if got := strings.Join(admin.completionCandidates([]string{"access", "post"}, "e"), " "); got != "everyone everyone-except" {
+	if got := strings.Join(displayCompletionCandidates(admin.completionOptions([]string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
 		t.Errorf("audience words = %q, want %q", got, "everyone everyone-except")
 	}
 	run(admin, "cd /chat")
-	if got := strings.Join(admin.completionCandidates([]string{"access"}, ""), " "); got != "enter place" {
+	if got := strings.Join(displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")), " "); got != "enter place" {
 		t.Errorf("room permission keys = %q, want %q", got, "enter place")
 	}
 }
@@ -301,7 +301,7 @@ func TestAccessOnly(t *testing.T) {
 
 	expectOutput(t, "listed member", run(alice, "new"), "Creating a topic")
 	expectOutput(t, "administrator", run(admin, "new"), "Creating a topic")
-	expectOutput(t, "other member", run(bob, "new"), service.ErrReadOnly.Error())
+	expectOutput(t, "other member", run(bob, "new"), service.ErrBoardClosed.Error())
 }
 
 func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
@@ -313,12 +313,12 @@ func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
 		{"access", "post", "only"},
 		{"access", "post", "everyone-except", "alice"},
 	} {
-		if got := strings.Join(admin.completionCandidates(before, "b"), " "); got != "bob" {
+		if got := strings.Join(displayCompletionCandidates(admin.completionOptions(before, "b")), " "); got != "bob" {
 			t.Errorf("completion after %v = %q, want %q", before, got, "bob")
 		}
 	}
 	for _, word := range []string{"everyone", "nobody"} {
-		if got := admin.completionCandidates([]string{"access", "post", word}, ""); len(got) != 0 {
+		if got := displayCompletionCandidates(admin.completionOptions([]string{"access", "post", word}, "")); len(got) != 0 {
 			t.Errorf("completion after %q = %v, want none", word, got)
 		}
 	}
