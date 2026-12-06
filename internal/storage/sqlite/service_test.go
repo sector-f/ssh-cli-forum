@@ -23,7 +23,7 @@ func TestGooseInitialMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []int{1, 2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(versions, want) {
+	if want := []int{1}; !slices.Equal(versions, want) {
 		t.Fatalf("applied migration versions = %v, want %v", versions, want)
 	}
 	if err := store.Migrate(); err != nil {
@@ -67,14 +67,14 @@ func TestForumWriteOperations(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	if err := store.CreateBoardWithDetails(ctx, "general", "General", "General discussion", 0, 0); err != nil {
+	if err := store.CreateBoard(ctx, "general", "General", "General discussion"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES('test-invite', ?, ?)", nowText(), "9999-12-31T23:59:59Z"); err != nil {
+	if _, err := store.db.Exec("INSERT INTO invites(code, created_at, expires_at) VALUES('test-invite', ?, ?)", now(), farFuture.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO users(username, pubkey, invite_code, role, status, created_at)
-		VALUES('alice', x'01', 'test-invite', 'member', 'active', ?)`, nowText()); err != nil {
+		VALUES('alice', x'01', 'test-invite', 'member', 'active', ?)`, now()); err != nil {
 		t.Fatal(err)
 	}
 

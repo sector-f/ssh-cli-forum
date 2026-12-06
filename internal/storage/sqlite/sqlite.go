@@ -102,4 +102,4 @@ func (s *Store) Backup(destination string) error {
 	return nil
 }
 
-func nowText() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+func now() int64 { return time.Now().Unix() }

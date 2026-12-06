@@ -13,7 +13,6 @@ const (
 	StatusSuspended = "suspended"
 
 	BoardActive   = "active"
-	BoardReadOnly = "read_only"
 	BoardArchived = "archived"
 )
 
@@ -60,23 +59,21 @@ func (i Invite) StatusAt(now time.Time) string {
 }
 
 type User struct {
-	ID          int
-	Username    string
-	DisplayName string
-	Role        string
-	Status      string
-	CreatedAt   time.Time
-	LastSeenAt  time.Time
+	ID         int
+	Username   string
+	Role       string
+	Status     string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
 }
 
 // UserProfile is the subset of account information visible to other members.
 // It deliberately excludes internal identifiers, credentials, and account state.
 type UserProfile struct {
-	Username    string
-	DisplayName string
-	Role        string
-	JoinedAt    time.Time
-	LastSeenAt  time.Time
+	Username   string
+	Role       string
+	JoinedAt   time.Time
+	LastSeenAt time.Time
 }
 
 type BoardListing struct {
@@ -84,7 +81,6 @@ type BoardListing struct {
 	Slug        string
 	Name        string
 	Description string
-	SortOrder   int
 	Status      string
 }
 
@@ -155,7 +151,7 @@ var topicPost = Permission[Thread]{
 }
 
 var topicPermissions = PermissionSet[Thread]{
-	ObjectType: "topic",
+	ObjectType: "thread",
 	Perms:      []Permission[Thread]{topicPost},
 }
 

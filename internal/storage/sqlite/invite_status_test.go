@@ -15,7 +15,7 @@ import (
 // why, an invite is unusable.
 func TestInviteStatusAgreesWithRegistration(t *testing.T) {
 	ctx := context.Background()
-	past := func() string { return time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano) }
+	past := func() int64 { return time.Now().Add(-time.Hour).Unix() }
 
 	tests := []struct {
 		name       string
@@ -45,7 +45,7 @@ func TestInviteStatusAgreesWithRegistration(t *testing.T) {
 		{"redeemed then revoked", func(t *testing.T, s *Store, code string) {
 			mustNoErr(t, s.CreateInvite(ctx, code, time.Now().Add(time.Hour)))
 			mustNoErr(t, s.CreateUser(ctx, "redeemer", []byte{9}, code, service.RoleMember))
-			if _, err := s.db.Exec("UPDATE invites SET revoked_at = ? WHERE code = ?", nowText(), code); err != nil {
+			if _, err := s.db.Exec("UPDATE invites SET revoked_at = ? WHERE code = ?", now(), code); err != nil {
 				t.Fatal(err)
 			}
 		}, "redeemed by redeemer", service.ErrInviteUsed},

@@ -43,7 +43,7 @@ func newPermissionsFixture(t *testing.T) permissionsFixture {
 		must(store.CreateInvite(ctx, name+"-invite", time.Now().Add(time.Hour)))
 		must(store.CreateUser(ctx, name, []byte(name+"-key"), name+"-invite", service.RoleMember))
 	}
-	must(store.CreateBoardWithDetails(ctx, "general", "General", "", 0, 0))
+	must(store.CreateBoard(ctx, "general", "General", ""))
 
 	f := permissionsFixture{t: t, store: store, world: service.NewWorldService(store, store, store)}
 	alice := f.login("alice")

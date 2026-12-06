@@ -60,24 +60,6 @@ func TestPermissionRulesRoundTrip(t *testing.T) {
 	assertPermissionRows(t, store, 0, 0)
 }
 
-func TestPermissionExceptionsCascadeWithTheUser(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
-	defer store.Close()
-	ctx := context.Background()
-
-	rule := service.AudienceRule{Base: service.AudienceNobody, Exceptions: []int{2}}
-	if err := store.SetRule(ctx, "thing", 1, "use", rule); err != nil {
-		t.Fatal(err)
-	}
-	// A user's room refers to them without a cascade, so remove it first.
-	for _, query := range []string{"DELETE FROM world_rooms WHERE owner_id = 2", "DELETE FROM users WHERE id = 2"} {
-		if _, err := store.db.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertPermissionRows(t, store, 1, 0)
-}
-
 // assertPermissionRows counts only the made-up "thing" objects; real rooms have
 // rules of their own.
 func assertPermissionRows(t *testing.T, store *Store, rules, exceptions int) {

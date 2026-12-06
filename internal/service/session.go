@@ -119,11 +119,10 @@ func (s *Session) ListUserProfiles(ctx context.Context) ([]UserProfile, error) {
 
 func publicUserProfile(user User) UserProfile {
 	return UserProfile{
-		Username:    user.Username,
-		DisplayName: user.DisplayName,
-		Role:        user.Role,
-		JoinedAt:    user.CreatedAt,
-		LastSeenAt:  user.LastSeenAt,
+		Username:   user.Username,
+		Role:       user.Role,
+		JoinedAt:   user.CreatedAt,
+		LastSeenAt: user.LastSeenAt,
 	}
 }
 
@@ -134,15 +133,11 @@ func (s *Session) SetUserStatus(ctx context.Context, username, status string) er
 	return s.accounts.SetUserStatus(ctx, username, status)
 }
 
-func (s *Session) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
-	user, err := s.requireAdmin(ctx)
-	if err != nil {
+func (s *Session) CreateBoard(ctx context.Context, slug, name, description string) error {
+	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	if createdBy != 0 && createdBy != user.ID {
-		return ErrPermissionDenied
-	}
-	return NewBoardManager(s.boards).CreateBoardWithDetails(ctx, slug, name, description, sortOrder, user.ID)
+	return NewBoardManager(s.boards).CreateBoard(ctx, slug, name, description)
 }
 
 func (s *Session) SetBoardStatus(ctx context.Context, slug, status string) error {

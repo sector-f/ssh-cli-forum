@@ -17,7 +17,7 @@ func (m *sessionModel) createAdminBoard(args []string) {
 	if len(args) > 2 {
 		description = strings.Join(args[2:], " ")
 	}
-	if err := m.boards.CreateBoardWithDetails(m.ctx, args[0], args[1], description, 0, m.user.ID); err != nil {
+	if err := m.boards.CreateBoard(m.ctx, args[0], args[1], description); err != nil {
 		m.fail(err)
 		return
 	}

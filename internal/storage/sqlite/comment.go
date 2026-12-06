@@ -14,11 +14,11 @@ func (s *Store) CreateComment(ctx context.Context, threadID, authorID int, body 
 		return err
 	}
 	defer tx.Rollback()
-	now := nowText()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO comments (thread_id, author_id, body, posted_at) VALUES (?, ?, ?, ?)", threadID, authorID, body, now); err != nil {
+	at := now()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO replies (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)", threadID, authorID, body, at); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", now, threadID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", at, threadID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -32,12 +32,12 @@ func (s *Store) ListCommentsPage(ctx context.Context, threadID, page, pageSize i
 		pageSize = 10
 	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM comments WHERE thread_id = ? AND deleted_at IS NULL", threadID).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM replies WHERE thread_id = ? AND deleted_at IS NULL", threadID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, commentSelect+`
 		WHERE c.thread_id = ? AND c.deleted_at IS NULL
-		ORDER BY c.posted_at ASC, c.id ASC LIMIT ? OFFSET ?`, threadID, pageSize, (page-1)*pageSize)
+		ORDER BY c.id ASC LIMIT ? OFFSET ?`, threadID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -60,17 +60,17 @@ func (s *Store) DeleteComment(ctx context.Context, id int) error {
 	}
 	defer tx.Rollback()
 	var threadID int
-	err = tx.QueryRowContext(ctx, "SELECT thread_id FROM comments WHERE id = ? AND deleted_at IS NULL", id).Scan(&threadID)
+	err = tx.QueryRowContext(ctx, "SELECT thread_id FROM replies WHERE id = ? AND deleted_at IS NULL", id).Scan(&threadID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrCommentNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE comments SET deleted_at = ? WHERE id = ?", nowText(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE replies SET deleted_at = ? WHERE id = ?", now(), id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", nowText(), threadID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", now(), threadID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -80,12 +80,12 @@ func (s *Store) GetCommentByID(ctx context.Context, id int) (service.Comment, er
 	return scanComment(s.db.QueryRowContext(ctx, commentSelect+" WHERE c.id = ? AND c.deleted_at IS NULL", id))
 }
 
-const commentSelect = `SELECT c.id, c.thread_id, c.body, c.posted_at, ` + userColumns + `
-	FROM comments c JOIN users u ON u.id = c.author_id`
+const commentSelect = `SELECT c.id, c.thread_id, c.body, c.created_at, ` + userColumns + `
+	FROM replies c JOIN users u ON u.id = c.author_id`
 
 func scanComment(row rowScanner) (service.Comment, error) {
 	var c service.Comment
-	var posted sql.NullString
+	var posted sql.NullInt64
 	var author userScan
 	dest := append([]any{&c.ID, &c.ThreadID, &c.Body, &posted}, author.dest(&c.Author)...)
 	if err := row.Scan(dest...); err != nil {
@@ -94,7 +94,7 @@ func scanComment(row rowScanner) (service.Comment, error) {
 		}
 		return service.Comment{}, err
 	}
-	c.PostedAt = parseTime(posted.String)
+	c.PostedAt = fromUnix(posted)
 	author.finish(&c.Author)
 	return c, nil
 }

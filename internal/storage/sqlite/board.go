@@ -9,14 +9,14 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func (s *Store) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO boards (slug, name, description, sort_order, status, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'active', NULLIF(?, 0), ?, ?)`, slug, name, description, sortOrder, createdBy, nowText(), nowText())
+func (s *Store) CreateBoard(ctx context.Context, slug, name, description string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO boards (slug, name, description, status, created_at)
+		VALUES (?, ?, ?, 'active', ?)`, slug, name, description, now())
 	return err
 }
 
 func (s *Store) ListBoards(ctx context.Context) ([]service.BoardListing, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, slug, name, description, sort_order, status FROM boards ORDER BY sort_order, name COLLATE NOCASE")
+	rows, err := s.db.QueryContext(ctx, "SELECT id, slug, name, description, status FROM boards ORDER BY name COLLATE NOCASE")
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +24,7 @@ func (s *Store) ListBoards(ctx context.Context) ([]service.BoardListing, error) 
 	var boards []service.BoardListing
 	for rows.Next() {
 		var b service.BoardListing
-		if err := rows.Scan(&b.ID, &b.Slug, &b.Name, &b.Description, &b.SortOrder, &b.Status); err != nil {
+		if err := rows.Scan(&b.ID, &b.Slug, &b.Name, &b.Description, &b.Status); err != nil {
 			return nil, err
 		}
 		boards = append(boards, b)
@@ -57,7 +57,7 @@ func (s *Store) getBoard(ctx context.Context, column string, value interface{}) 
 }
 
 func (s *Store) SetBoardStatus(ctx context.Context, slug, status string) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE boards SET status = ?, updated_at = ? WHERE slug = ?", status, nowText(), slug)
+	res, err := s.db.ExecContext(ctx, "UPDATE boards SET status = ? WHERE slug = ?", status, slug)
 	if err != nil {
 		return err
 	}
