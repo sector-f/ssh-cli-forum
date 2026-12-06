@@ -146,10 +146,7 @@ type usersDirectory struct{}
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	users, err := fs.userSession()
-	if err != nil {
-		return nil, err
-	}
+	users := fs.model.users
 	// Confirm the account exists so navigation fails on a bad name; the object
 	// keeps only the username and reloads the profile when displayed.
 	if _, err := users.GetUserProfileByUsername(fs.model.ctx, name); err != nil {
@@ -159,10 +156,7 @@ func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObj
 }
 
 func (d usersDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	users, err := fs.userSession()
-	if err != nil {
-		return nil, err
-	}
+	users := fs.model.users
 	profiles, err := users.ListUserProfiles(fs.model.ctx)
 	if err != nil {
 		return nil, err
@@ -220,10 +214,7 @@ func (u userObject) isViewer(fs virtualFilesystem) bool {
 }
 
 func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return filesystemEntry{}, err
-	}
+	world := fs.model.world
 	room, err := world.UserRoom(fs.model.ctx, u.username)
 	if err != nil {
 		return filesystemEntry{}, err
@@ -232,10 +223,7 @@ func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
 }
 
 func (u userObject) Display(fs virtualFilesystem) (string, error) {
-	users, err := fs.userSession()
-	if err != nil {
-		return "", err
-	}
+	users := fs.model.users
 	profile, err := users.GetUserProfileByUsername(fs.model.ctx, u.username)
 	if err != nil {
 		return "", err
@@ -282,39 +270,6 @@ type filesystemEntry struct {
 type virtualFilesystem struct {
 	model *sessionModel
 	root  *pathNode
-}
-
-// boardSession, worldSession, and userSession return the service backing a
-// filesystem operation, or a clear "unavailable" error when the session is not
-// wired to one. Every Lookup, ReadDir, and Display goes through one of these, so
-// the availability guard lives in a single place and each caller is left with
-// just a reload-and-format body.
-func (fs virtualFilesystem) boardSession() (service.BoardSession, error) {
-	if fs.model == nil || fs.model.boards == nil {
-		return nil, fmt.Errorf("forum service is unavailable")
-	}
-	return fs.model.boards, nil
-}
-
-func (fs virtualFilesystem) worldSession() (service.WorldAccess, error) {
-	if fs.model == nil || fs.model.world == nil {
-		return nil, fmt.Errorf("world service is unavailable")
-	}
-	return fs.model.world, nil
-}
-
-func (fs virtualFilesystem) conversationSession() (service.ConversationAccess, error) {
-	if fs.model == nil || fs.model.conversations == nil {
-		return nil, fmt.Errorf("conversation service is unavailable")
-	}
-	return fs.model.conversations, nil
-}
-
-func (fs virtualFilesystem) userSession() (service.UserSession, error) {
-	if fs.model == nil || fs.model.users == nil {
-		return nil, fmt.Errorf("account service is unavailable")
-	}
-	return fs.model.users, nil
 }
 
 // lookupChild resolves one child of a navigable object by name, bridging the two
@@ -376,26 +331,17 @@ func (roomObject) Commands() []command { return roomCommands() }
 func (roomObject) InheritedCommands() []command { return roomCommands() }
 
 func (r roomObject) CanEnter(fs virtualFilesystem) error {
-	world, err := fs.worldSession()
-	if err != nil {
-		return err
-	}
+	world := fs.model.world
 	return world.CanEnterRoom(fs.model.ctx, r.id)
 }
 
 func (r roomObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
+	world := fs.model.world
 	return world.RoomPermissions(fs.model.ctx, r.id)
 }
 
 func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
-	world, err := fs.worldSession()
-	if err != nil {
-		return err
-	}
+	world := fs.model.world
 	return world.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
 }
 
@@ -406,10 +352,7 @@ func (r roomObject) Children() []filesystemEntry {
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return "", err
-	}
+	world := fs.model.world
 	room, err := world.Room(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
@@ -461,10 +404,7 @@ type itemsDirectory struct {
 func (itemsDirectory) Commands() []command { return nil }
 
 func (d itemsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
+	world := fs.model.world
 	item, err := world.GetItemBySlug(fs.model.ctx, d.roomID, name)
 	if err != nil {
 		return nil, err
@@ -473,10 +413,7 @@ func (d itemsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObj
 }
 
 func (d itemsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return nil, err
-	}
+	world := fs.model.world
 	items, err := world.ListItems(fs.model.ctx, d.roomID)
 	if err != nil {
 		return nil, err
@@ -496,10 +433,7 @@ type itemObject struct {
 func (itemObject) Commands() []command { return nil }
 
 func (i itemObject) Display(fs virtualFilesystem) (string, error) {
-	world, err := fs.worldSession()
-	if err != nil {
-		return "", err
-	}
+	world := fs.model.world
 	item, err := world.GetItemBySlug(fs.model.ctx, i.roomID, i.slug)
 	if err != nil {
 		return "", err
@@ -514,10 +448,7 @@ func (boardsDirectory) Commands() []command { return nil }
 // Display returns the board listing in the same tabular format used by the
 // former board-list command.
 func (boardsDirectory) Display(fs virtualFilesystem) (string, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return "", err
-	}
+	forum := fs.model.boards
 	boards, err := forum.ListBoards(fs.model.ctx)
 	if err != nil {
 		return "", err
@@ -538,10 +469,7 @@ func (boardsDirectory) Display(fs virtualFilesystem) (string, error) {
 }
 
 func (boardsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return nil, err
-	}
+	forum := fs.model.boards
 	board, err := forum.GetBoardBySlug(fs.model.ctx, name)
 	if err != nil {
 		return nil, err
@@ -550,10 +478,7 @@ func (boardsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObje
 }
 
 func (boardsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return nil, err
-	}
+	forum := fs.model.boards
 	boards, err := forum.ListBoards(fs.model.ctx)
 	if err != nil {
 		return nil, err
@@ -575,26 +500,17 @@ type boardObject struct {
 func (boardObject) Commands() []command { return boardCommands() }
 
 func (l boardObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return nil, err
-	}
+	forum := fs.model.boards
 	return forum.BoardPermissions(fs.model.ctx, l.id)
 }
 
 func (l boardObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return err
-	}
+	forum := fs.model.boards
 	return forum.SetBoardPermission(fs.model.ctx, l.id, key, base, except)
 }
 
 func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return nil, err
-	}
+	forum := fs.model.boards
 	id, err := strconv.Atoi(name)
 	if err != nil {
 		return nil, errNoEnt
@@ -610,10 +526,7 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 }
 
 func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return nil, err
-	}
+	forum := fs.model.boards
 	const pageSize = 100
 	var entries []filesystemEntry
 	for page := 1; ; page++ {
@@ -637,10 +550,7 @@ func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 // Display returns the board metadata followed by its topics. The directory
 // entries remain independently available through ls and path navigation.
 func (l boardObject) Display(fs virtualFilesystem) (string, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return "", err
-	}
+	forum := fs.model.boards
 	board, err := forum.GetBoardByID(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
@@ -696,28 +606,19 @@ type topicObject struct {
 func (topicObject) Commands() []command { return threadCommands() }
 
 func (l topicObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return nil, err
-	}
+	forum := fs.model.boards
 	return forum.TopicPermissions(fs.model.ctx, l.id)
 }
 
 func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return err
-	}
+	forum := fs.model.boards
 	return forum.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
 }
 
 // Display returns the topic's opening post and all replies. Replies are read in
 // bounded pages so a topic's displayed content is not silently truncated.
 func (l topicObject) Display(fs virtualFilesystem) (string, error) {
-	forum, err := fs.boardSession()
-	if err != nil {
-		return "", err
-	}
+	forum := fs.model.boards
 	thread, err := forum.GetThreadByID(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
@@ -773,10 +674,7 @@ func (messagesDirectory) Commands() []command { return messagesDirectoryCommands
 
 // Display lists the conversations as a table, most recently active first.
 func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
-	conversations, err := fs.conversationSession()
-	if err != nil {
-		return "", err
-	}
+	conversations := fs.model.conversations
 	listings, err := conversations.ListConversations(fs.model.ctx)
 	if err != nil {
 		return "", err
@@ -795,10 +693,7 @@ func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
 }
 
 func (d messagesDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	conversations, err := fs.conversationSession()
-	if err != nil {
-		return nil, err
-	}
+	conversations := fs.model.conversations
 	listings, err := conversations.ListConversations(fs.model.ctx)
 	if err != nil {
 		return nil, err
@@ -818,10 +713,7 @@ func (d messagesDirectory) Lookup(fs virtualFilesystem, name string) (filesystem
 	if err != nil || id < 1 {
 		return nil, errNoEnt
 	}
-	conversations, err := fs.conversationSession()
-	if err != nil {
-		return nil, err
-	}
+	conversations := fs.model.conversations
 	if _, err := conversations.GetConversation(fs.model.ctx, id); err != nil {
 		return nil, err
 	}
@@ -838,10 +730,7 @@ func (conversationObject) Commands() []command { return conversationCommands() }
 // Display returns the subject and every message. Messages are read in bounded
 // pages so the displayed content is not silently truncated.
 func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
-	conversations, err := fs.conversationSession()
-	if err != nil {
-		return "", err
-	}
+	conversations := fs.model.conversations
 	conversation, err := conversations.GetConversation(fs.model.ctx, c.id)
 	if err != nil {
 		return "", err
@@ -884,9 +773,6 @@ func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
 // paths are anchored at the supplied path node; absolute paths start at root.
 
 func (m *sessionModel) currentLocation() *pathNode {
-	if m.location == nil {
-		return m.filesystem().Root()
-	}
 	return m.location
 }
 
@@ -907,24 +793,10 @@ func (m *sessionModel) currentTopic() (topicObject, bool) {
 }
 
 func (m *sessionModel) filesystem() virtualFilesystem {
-	if m.filesystemRoot == nil {
-		m.filesystemRoot = &pathNode{object: rootDirectory{currentUsername: m.user.Username}}
-	}
 	return virtualFilesystem{model: m, root: m.filesystemRoot}
 }
 
-func (fs virtualFilesystem) Root() *pathNode {
-	if fs.root != nil {
-		return fs.root
-	}
-
-	var username string
-	if fs.model != nil {
-		username = fs.model.user.Username
-	}
-
-	return &pathNode{object: rootDirectory{currentUsername: username}}
-}
+func (fs virtualFilesystem) Root() *pathNode { return fs.root }
 
 func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, error) {
 	if target == "" {

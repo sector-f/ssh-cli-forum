@@ -49,8 +49,8 @@ func TestFilesystemResolveBuildsPathsOutsideObjects(t *testing.T) {
 }
 
 func TestFilesystemResolveDoesNotTraverseThroughTopic(t *testing.T) {
-	fs := virtualFilesystem{}
-	root := fs.Root()
+	root := &pathNode{object: rootDirectory{}}
+	fs := virtualFilesystem{root: root}
 	boards := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
 	board := &pathNode{
 		name: "general", object: boardObject{id: 7},
@@ -64,8 +64,8 @@ func TestFilesystemResolveDoesNotTraverseThroughTopic(t *testing.T) {
 }
 
 func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.T) {
-	fs := virtualFilesystem{}
-	root := fs.Root()
+	root := &pathNode{object: rootDirectory{}}
+	fs := virtualFilesystem{root: root}
 
 	got, err := fs.Resolve(root, "boards/..")
 	if err != nil {
@@ -100,8 +100,8 @@ func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.
 }
 
 func TestFilesystemTraversalUsesDirectoryInterface(t *testing.T) {
-	fs := virtualFilesystem{}
-	root := fs.Root()
+	root := &pathNode{object: rootDirectory{}}
+	fs := virtualFilesystem{root: root}
 
 	customObject := testDirectoryObject{}
 	nestedObject := testDirectoryObject{}
@@ -136,7 +136,7 @@ func TestFilesystemTraversalUsesDirectoryInterface(t *testing.T) {
 }
 
 func TestFilesystemDoesNotExposeRecentAsAnAlternateTopicPath(t *testing.T) {
-	if _, err := (virtualFilesystem{}).Resolve(nil, "/recent/42"); err == nil {
+	if _, err := (virtualFilesystem{root: &pathNode{object: rootDirectory{}}}).Resolve(nil, "/recent/42"); err == nil {
 		t.Fatal("expected /recent to be absent from the filesystem tree")
 	}
 }
@@ -177,9 +177,8 @@ func TestPathNodeUsesStandardPathJoining(t *testing.T) {
 }
 
 func TestCdToMissingPathReportsENOENT(t *testing.T) {
-	m := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	m.execute("cd /nope")
-	if got := strings.Join(m.output, "\n"); !strings.Contains(got, "/nope: no such file or directory") {
+	m := newTestForum(t, "alice").model("alice")
+	if got := run(m, "cd /nope"); !strings.Contains(got, "/nope: no such file or directory") {
 		t.Fatalf("cd /nope output = %q, want an ENOENT message", got)
 	}
 }

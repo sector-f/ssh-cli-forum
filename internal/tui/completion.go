@@ -242,9 +242,6 @@ func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
 }
 
 func completeFilesystemPaths(m *sessionModel, _ []string, prefix string) ([]completionCandidate, error) {
-	if m == nil {
-		return nil, nil
-	}
 	fs := m.filesystem()
 	parent := m.currentLocation()
 	directoryPart := ""
@@ -284,9 +281,6 @@ func completeFilesystemPaths(m *sessionModel, _ []string, prefix string) ([]comp
 // completeCommandNames offers the commands available in the current context
 // and to the current account — the same set the command prompt completes.
 func completeCommandNames(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	if m == nil {
-		return nil, nil
-	}
 	names := commandNamesForContext(m)
 	options := make([]completionCandidate, 0, len(names))
 	for _, name := range names {
@@ -298,7 +292,7 @@ func completeCommandNames(m *sessionModel, _ []string, _ string) ([]completionCa
 // completeHelpSubcommands offers the subcommands of the command named by the
 // help argument before it, limited to those the account may run.
 func completeHelpSubcommands(m *sessionModel, preceding []string, _ string) ([]completionCandidate, error) {
-	if m == nil || len(preceding) == 0 {
+	if len(preceding) == 0 {
 		return nil, nil
 	}
 	cmd, ok := m.lookupAvailableCommand(preceding[0])
@@ -316,9 +310,6 @@ func completeHelpSubcommands(m *sessionModel, preceding []string, _ string) ([]c
 
 func completeDirectory(directoryPath string) completionProvider {
 	return func(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-		if m == nil {
-			return nil, nil
-		}
 		fs := m.filesystem()
 		parent, err := fs.Resolve(fs.Root(), directoryPath)
 		if err != nil {
@@ -339,9 +330,6 @@ func completeDirectory(directoryPath string) completionProvider {
 
 func completeCurrentRoomDirectory(directoryName string) completionProvider {
 	return func(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error) {
-		if m == nil {
-			return nil, nil
-		}
 		node, ok := m.currentWorldRoomNode()
 		if !ok {
 			return nil, nil
@@ -351,9 +339,6 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 }
 
 func completeRecentTopicIDs(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	if m == nil || m.boards == nil {
-		return nil, nil
-	}
 	topics, err := m.boards.RecentThreads(m.ctx, recentTopicLimit)
 	if err != nil {
 		return nil, err
@@ -366,9 +351,6 @@ func completeRecentTopicIDs(m *sessionModel, _ []string, _ string) ([]completion
 }
 
 func completeActiveInviteCodes(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	if m == nil || m.users == nil {
-		return nil, nil
-	}
 	invites, err := m.users.ListInvites(m.ctx)
 	if err != nil {
 		return nil, err
@@ -491,9 +473,6 @@ func longestCommonPrefix(values []string) string {
 // completePermissionKeys offers the permissions of the current location, if it
 // has any.
 func completePermissionKeys(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	if m == nil {
-		return nil, nil
-	}
 	object, ok := m.currentLocation().object.(permissioned)
 	if !ok {
 		return nil, nil

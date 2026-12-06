@@ -199,7 +199,8 @@ func helpHasCommand(help, name string) bool {
 }
 
 func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: boardsListNode()}
+	member := newTestForum(t, "alice").model("alice")
+	run(member, "cd /boards")
 	quit, _ := member.execute("pwd")
 	if quit || len(member.output) != 1 || member.output[0] != "/boards" {
 		t.Fatalf("pwd dispatch failed: quit=%t output=%v", quit, member.output)
@@ -217,7 +218,7 @@ func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 }
 
 func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	member := newTestForum(t, "alice").model("alice")
 
 	// A valid subcommand and a bogus one must be indistinguishable to someone who
 	// cannot use the parent command: both report permission denied, so the set of

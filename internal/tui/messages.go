@@ -29,9 +29,6 @@ func messagesDirectoryCommands() []command {
 }
 
 func completeCurrentDirectory(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error) {
-	if m == nil {
-		return nil, nil
-	}
 	return completeDirectory(m.currentLocation().Path())(m, preceding, prefix)
 }
 

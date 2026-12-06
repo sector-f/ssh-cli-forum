@@ -76,10 +76,6 @@ func (m *sessionModel) requireWorldRoom() (roomObject, bool) {
 		m.addOutput("You are not in a room.")
 		return roomObject{}, false
 	}
-	if m.world == nil {
-		m.addOutput("The world is unavailable.")
-		return roomObject{}, false
-	}
 	return room, true
 }
 
@@ -175,7 +171,7 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	m.worldGeneration++
 	m.worldEvents = nil
 	m.worldRoomID = roomID
-	if roomID == 0 || m.world == nil {
+	if roomID == 0 {
 		return nil
 	}
 	subscription, err := m.world.JoinRoom(m.ctx, roomID)

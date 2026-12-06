@@ -86,17 +86,9 @@ func newSessionModel(ctx context.Context, user service.User, userService service
 	input.Width = 100
 
 	appSession := service.NewSession(user.ID, userService, boardService, permissionStore)
-	var worldAccess service.WorldAccess
-	if worldService != nil {
-		worldAccess = worldService.NewSession(user.ID)
-	}
-	var conversationAccess service.ConversationAccess
-	if conversationService != nil {
-		conversationAccess = conversationService.NewSession(user.ID)
-	}
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &sessionModel{
-		ctx: ctx, users: appSession, boards: appSession, world: worldAccess, conversations: conversationAccess, user: user,
+		ctx: ctx, users: appSession, boards: appSession, world: worldService.NewSession(user.ID), conversations: conversationService.NewSession(user.ID), user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
