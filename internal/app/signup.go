@@ -5,21 +5,13 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/ssh"
-	"github.com/chzyer/readline"
+	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"go.uber.org/zap"
 )
 
 func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error {
-	rlConfig := &readline.Config{
-		HistoryFile:  "",
-		HistoryLimit: 0,
-		Stdin:        s,
-		Stdout:       s,
-		Stderr:       s.Stderr(),
-	}
-
-	rl, err := readline.NewEx(rlConfig)
+	rl, err := newReadline(s, &readline.Config{HistoryLimit: -1})
 	if err != nil {
 		return fmt.Errorf("failed to create readline: %w", err)
 	}

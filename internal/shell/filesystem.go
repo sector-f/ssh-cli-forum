@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"errors"
@@ -268,7 +268,7 @@ type filesystemEntry struct {
 }
 
 type virtualFilesystem struct {
-	model *sessionModel
+	model *shell
 	root  *pathNode
 }
 
@@ -723,28 +723,28 @@ func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
 // Resolve interprets paths by traversing directory-provided lookups. Relative
 // paths are anchored at the supplied path node; absolute paths start at root.
 
-func (m *sessionModel) currentLocation() *pathNode {
-	return m.location
+func (sh *shell) currentLocation() *pathNode {
+	return sh.location
 }
 
-func (m *sessionModel) currentBoard() (boardObject, bool) {
-	if m.currentLocation().object == nil {
+func (sh *shell) currentBoard() (boardObject, bool) {
+	if sh.currentLocation().object == nil {
 		return boardObject{}, false
 	}
-	loc, ok := m.currentLocation().object.(boardObject)
+	loc, ok := sh.currentLocation().object.(boardObject)
 	return loc, ok
 }
 
-func (m *sessionModel) currentThread() (threadObject, bool) {
-	if m.currentLocation().object == nil {
+func (sh *shell) currentThread() (threadObject, bool) {
+	if sh.currentLocation().object == nil {
 		return threadObject{}, false
 	}
-	loc, ok := m.currentLocation().object.(threadObject)
+	loc, ok := sh.currentLocation().object.(threadObject)
 	return loc, ok
 }
 
-func (m *sessionModel) filesystem() virtualFilesystem {
-	return virtualFilesystem{model: m, root: m.filesystemRoot}
+func (sh *shell) filesystem() virtualFilesystem {
+	return virtualFilesystem{model: sh, root: sh.filesystemRoot}
 }
 
 func (fs virtualFilesystem) Root() *pathNode { return fs.root }

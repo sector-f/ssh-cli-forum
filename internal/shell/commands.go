@@ -1,11 +1,10 @@
-package tui
+package shell
 
 import (
 	"errors"
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
@@ -30,7 +29,8 @@ func (a commandArgument) completedOnlyIf(condition func(preceding []string) bool
 	return a
 }
 
-type commandHandler func(*sessionModel, []string) (bool, tea.Cmd)
+// A commandHandler runs a command and reports whether the member asked to leave.
+type commandHandler func(*shell, []string) bool
 
 type command struct {
 	Name        string
@@ -73,17 +73,17 @@ func (a commandArgument) completedBy(provider completionProvider) commandArgumen
 	return a
 }
 
-func commandCall(fn func(*sessionModel, []string)) commandHandler {
-	return func(m *sessionModel, args []string) (bool, tea.Cmd) {
-		fn(m, args)
-		return false, nil
+func commandCall(fn func(*shell, []string)) commandHandler {
+	return func(sh *shell, args []string) bool {
+		fn(sh, args)
+		return false
 	}
 }
 
-func commandCallNoArgs(fn func(*sessionModel)) commandHandler {
-	return func(m *sessionModel, _ []string) (bool, tea.Cmd) {
-		fn(m)
-		return false, nil
+func commandCallNoArgs(fn func(*shell)) commandHandler {
+	return func(sh *shell, _ []string) bool {
+		fn(sh)
+		return false
 	}
 }
 
@@ -96,46 +96,46 @@ func commandRegistry() []command {
 				optionalArgument("command", "Command to describe.").completedBy(completeCommandNames),
 				optionalArgument("subcommand", "Subcommand to describe.").completedBy(completeHelpSubcommands),
 			},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.help(args) }),
+			Handler: commandCall(func(sh *shell, args []string) { sh.help(args) }),
 		},
 		{
 			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.addOutput(m.currentLocation().Path()) }),
+			Handler: commandCallNoArgs(func(sh *shell) { sh.addOutput(sh.currentLocation().Path()) }),
 		},
 		{
 			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
 			Arguments: []commandArgument{optionalArgument("path", "Location to list.").completedBy(completeFilesystemPaths)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.listLocation(args) }),
+			Handler:   commandCall(func(sh *shell, args []string) { sh.listLocation(args) }),
 		},
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
 			Arguments: []commandArgument{optionalArgument("path", "Destination; use .. for the parent location. Defaults to /.").completedBy(completeFilesystemPaths)},
-			Handler:   func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
+			Handler:   commandCall(func(sh *shell, args []string) { sh.changeDirectory(args) }),
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
 			Arguments: []commandArgument{optionalArgument("path", "Location to display; defaults to the current location.").completedBy(completeFilesystemPaths)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.showLocation(args) }),
+			Handler:   commandCall(func(sh *shell, args []string) { sh.showLocation(args) }),
 		},
 		{
 			Name: "recent", Group: "Navigation", Description: "List recently active threads.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.listRecentThreads() }),
+			Handler: commandCallNoArgs(func(sh *shell) { sh.listRecentThreads() }),
 		},
 		{
 			Name: "whoami", Group: "General", Description: "Show your account name, role, and status.",
-			Handler: commandCallNoArgs(func(m *sessionModel) {
-				m.addOutput(fmt.Sprintf("%s (role: %s, status: %s)", m.user.Username, m.user.Role, m.user.Status))
+			Handler: commandCallNoArgs(func(sh *shell) {
+				sh.addOutput(fmt.Sprintf("%s (role: %s, status: %s)", sh.user.Username, sh.user.Role, sh.user.Status))
 			}),
 		},
 		{
 			Name: "msg", Group: "Messages", Description: "Start a private conversation with a member.",
 			Arguments: []commandArgument{argument("username", "Member to message.").completedBy(completeDirectory("/users"))},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.startConversation(args) }),
+			Handler:   commandCall(func(sh *shell, args []string) { sh.startConversation(args) }),
 		},
 		{
 			Name: "delete-thread", Group: "Posting", Description: "Delete a thread by ID: your own, or any thread as an administrator.",
 			Arguments: []commandArgument{argument("thread-id", "Thread to delete.").completedBy(completeRecentThreadIDs)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnThread(args) }),
+			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnThread(args) }),
 		},
 		{
 			Name: "access", Group: "Permissions",
@@ -145,45 +145,45 @@ func commandRegistry() []command {
 				optionalArgument("audience", "everyone | nobody | only | everyone-except").completedBy(completeAudienceWords),
 				optionalVariadicArgument("users", "Members, for only / everyone-except.").completedBy(completeDirectory("/users")).completedOnlyIf(followsListAudience),
 			},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.access(args) }),
+			Handler: commandCall(func(sh *shell, args []string) { sh.access(args) }),
 		},
 		{
 			Name: "board", Group: "Administration", AdminOnly: true,
 			Description: "Manage forum boards.",
 			Subcommands: []command{
-				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
-				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
-				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.archiveAdminBoard(args) })},
+				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(sh *shell) { sh.listAdminBoards() })},
+				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(sh *shell, args []string) { sh.createAdminBoard(args) })},
+				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(sh *shell, args []string) { sh.archiveAdminBoard(args) })},
 			},
 		},
 		{
 			Name: "invite", Group: "Administration", AdminOnly: true,
 			Description: "Manage member invitations.",
 			Subcommands: []command{
-				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
-				{Name: "list", Description: "List invitation codes and their status.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminInvites() })},
-				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{argument("code", "Invitation code.").completedBy(completeActiveInviteCodes)}, Handler: commandCall(func(m *sessionModel, args []string) { m.revokeAdminInvite(args) })},
+				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Handler: commandCall(func(sh *shell, args []string) { sh.createAdminInvite(args) })},
+				{Name: "list", Description: "List invitation codes and their status.", Handler: commandCallNoArgs(func(sh *shell) { sh.listAdminInvites() })},
+				{Name: "revoke", Description: "Revoke an unused invitation code.", Arguments: []commandArgument{argument("code", "Invitation code.").completedBy(completeActiveInviteCodes)}, Handler: commandCall(func(sh *shell, args []string) { sh.revokeAdminInvite(args) })},
 			},
 		},
 		{
 			Name: "users", Group: "Administration", AdminOnly: true,
 			Description: "List registered members.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
+			Handler:     commandCallNoArgs(func(sh *shell) { sh.listUsers() }),
 		},
 		{
 			Name: "user", Group: "Administration", AdminOnly: true,
 			Description: "Manage member account status.",
 			Subcommands: []command{
-				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{argument("username", "Member to suspend.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
-				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{argument("username", "Member to activate.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusActive) })},
+				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{argument("username", "Member to suspend.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(sh *shell, args []string) { sh.setAdminUserStatus(args, service.StatusSuspended) })},
+				{Name: "activate", Description: "Activate a suspended member account.", Arguments: []commandArgument{argument("username", "Member to activate.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(sh *shell, args []string) { sh.setAdminUserStatus(args, service.StatusActive) })},
 			},
 		},
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
 			Description: "Disconnect from the SSH session.",
-			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) {
-				m.addOutput("Disconnecting.")
-				return true, nil
+			Handler: func(sh *shell, _ []string) bool {
+				sh.addOutput("Disconnecting.")
+				return true
 			},
 		},
 	}
@@ -193,7 +193,7 @@ func boardCommands() []command {
 	return []command{
 		{
 			Name: "new", Group: "Board", Description: "Create a thread in the current board.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.startNewThread() }),
+			Handler: commandCallNoArgs(func(sh *shell) { sh.startNewThread() }),
 		},
 	}
 }
@@ -202,17 +202,17 @@ func threadCommands() []command {
 	return []command{
 		{
 			Name: "reply", Group: "Thread", Description: "Reply to the current thread.",
-			Handler: commandCallNoArgs(func(m *sessionModel) { m.startReply() }),
+			Handler: commandCallNoArgs(func(sh *shell) { sh.startReply() }),
 		},
 		{
 			Name: "delete-thread", Group: "Thread", Description: "Delete the current thread or another by ID: your own, or any as an administrator.",
 			Arguments: []commandArgument{optionalArgument("thread-id", "Thread to delete; defaults to the current thread.").completedBy(completeRecentThreadIDs)},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnThread(args) }),
+			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnThread(args) }),
 		},
 		{
 			Name: "delete-reply", Group: "Thread", Description: "Delete a reply: your own, or any reply as an administrator.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnReply(args) }),
+			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnReply(args) }),
 		},
 	}
 }
@@ -233,28 +233,28 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 // the admin checks that follow to a single database read per command run or
 // completion request, rather than one per command inspected. An error means the
 // session can no longer act (for example, the account was suspended).
-func (m *sessionModel) refreshActor() error {
-	user, err := m.session.Me(m.ctx)
+func (sh *shell) refreshActor() error {
+	user, err := sh.session.Me(sh.ctx)
 	if err != nil {
 		return err
 	}
-	m.user = user
+	sh.user = user
 	return nil
 }
 
 // commandAllowed reports whether the acting user may use the command. It is a
 // pure check over the already-refreshed account: it performs no I/O, so it is
 // safe to call repeatedly while listing or completing commands.
-func (m *sessionModel) commandAllowed(cmd command) bool {
-	return !cmd.AdminOnly || m.user.IsAdmin()
+func (sh *shell) commandAllowed(cmd command) bool {
+	return !cmd.AdminOnly || sh.user.IsAdmin()
 }
 
 // contextSpecificCommands returns commands supplied by the current location
 // and any ancestors that explicitly propagate commands to their children.
-func (m *sessionModel) contextSpecificCommands() []command {
+func (sh *shell) contextSpecificCommands() []command {
 	var commands []command
 	var ancestors []*pathNode
-	for node := m.currentLocation().Parent(); node != nil; node = node.Parent() {
+	for node := sh.currentLocation().Parent(); node != nil; node = node.Parent() {
 		ancestors = append(ancestors, node)
 	}
 	for i := len(ancestors) - 1; i >= 0; i-- {
@@ -262,11 +262,11 @@ func (m *sessionModel) contextSpecificCommands() []command {
 			commands = mergeScopedCommands(commands, provider.InheritedCommands())
 		}
 	}
-	return mergeScopedCommands(commands, m.currentLocation().object.Commands())
+	return mergeScopedCommands(commands, sh.currentLocation().object.Commands())
 }
 
-func (m *sessionModel) contextCommands() []command {
-	return mergeScopedCommands(commandRegistry(), m.contextSpecificCommands())
+func (sh *shell) contextCommands() []command {
+	return mergeScopedCommands(commandRegistry(), sh.contextSpecificCommands())
 }
 
 func mergeScopedCommands(commands, scopedCommands []command) []command {
@@ -286,11 +286,11 @@ func mergeScopedCommands(commands, scopedCommands []command) []command {
 	return commands
 }
 
-func (m *sessionModel) availableCommands() []command {
-	commands := m.contextCommands()
+func (sh *shell) availableCommands() []command {
+	commands := sh.contextCommands()
 	visible := make([]command, 0, len(commands))
 	for _, candidate := range commands {
-		if m.commandAllowed(candidate) {
+		if sh.commandAllowed(candidate) {
 			visible = append(visible, candidate)
 		}
 	}
@@ -316,19 +316,19 @@ func lookupCommand(commands []command, name string) (command, bool) {
 // lookupContextCommand resolves over every command in scope, so a command the
 // user may not run still resolves (execute then reports permission
 // denied) rather than looking like a typo.
-func (m *sessionModel) lookupContextCommand(name string) (command, bool) {
-	return lookupCommand(m.contextCommands(), name)
+func (sh *shell) lookupContextCommand(name string) (command, bool) {
+	return lookupCommand(sh.contextCommands(), name)
 }
 
 // lookupAvailableCommand resolves only over commands the user may run, so one
 // they may not run is simply absent.
-func (m *sessionModel) lookupAvailableCommand(name string) (command, bool) {
-	return lookupCommand(m.availableCommands(), name)
+func (sh *shell) lookupAvailableCommand(name string) (command, bool) {
+	return lookupCommand(sh.availableCommands(), name)
 }
 
-func commandNamesForContext(m *sessionModel) []string {
+func commandNamesForContext(sh *shell) []string {
 	var names []string
-	for _, candidate := range m.availableCommands() {
+	for _, candidate := range sh.availableCommands() {
 		names = append(names, candidate.Name)
 		names = append(names, candidate.Aliases...)
 	}

@@ -1,0 +1,648 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode"
+
+	"github.com/ergochat/readline"
+	"github.com/sector-f/ssh-cli-forum/internal/service"
+)
+
+type shell struct {
+	ctx     context.Context
+	session *service.Session
+	user    service.User
+
+	// out receives command output; events receives what other members do in the
+	// room. Both are the readline instance in production, which redraws the
+	// prompt under anything written while the member is typing. They are
+	// separate so a test can read a command's output without a room event
+	// landing in the middle of it.
+	out    io.Writer
+	events io.Writer
+	// readLine shows the prompt and returns what the member types. It returns an
+	// error when the member presses Ctrl-C or Ctrl-D, or the connection ends.
+	readLine func(prompt string) (string, error)
+
+	location       *pathNode
+	filesystemRoot *pathNode
+
+	roomID   int
+	presence *service.Presence
+	// watching is closed when the goroutine reading presence's events has
+	// finished.
+	watching chan struct{}
+	// evicted holds the presence the room dropped. The goroutine reading events
+	// sets it; the main loop acts on it, so only one goroutine moves location.
+	evicted atomic.Pointer[service.Presence]
+}
+
+// Run serves one connection until the member exits or disconnects.
+func Run(ctx context.Context, rl *readline.Instance, session *service.Session, user service.User) error {
+	sh := newShell(ctx, session, user)
+	sh.out, sh.events = rl, rl
+	sh.readLine = func(prompt string) (string, error) {
+		rl.SetPrompt(prompt)
+		return rl.Readline()
+	}
+
+	// The completer needs the model, and the model needs the readline instance,
+	// so the completer is installed once both exist.
+	cfg := rl.GetConfig()
+	cfg.AutoComplete = completer{sh}
+	if err := rl.SetConfig(cfg); err != nil {
+		return err
+	}
+
+	defer sh.leaveRoom()
+	sh.serve(func(line string) { _ = rl.SaveToHistory(line) })
+	return nil
+}
+
+// newShell builds the model for one signed-in member. Tests build it the
+// same way, so they run the real services.
+func newShell(ctx context.Context, session *service.Session, user service.User) *shell {
+	root := &pathNode{object: rootDirectory{currentUsername: user.Username}}
+	return &shell{
+		ctx: ctx, session: session, user: user,
+		out: io.Discard, events: io.Discard,
+		location: root, filesystemRoot: root,
+	}
+}
+
+// serve reads and runs commands until the member leaves. It saves each command
+// to history, but never the text of a post being written.
+func (sh *shell) serve(saveHistory func(string)) {
+	sh.addOutput("SSH Community")
+	sh.addOutput("-------------")
+	sh.addOutput("Welcome, " + sh.user.Username + ".")
+	sh.addOutput("Type 'help' for available commands.")
+	sh.addOutput("")
+	sh.addOutput("Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.")
+
+	for {
+		sh.moveOutOfEvictedRoom()
+		line, err := sh.readLine(sh.prompt())
+		if err != nil { // Ctrl-C, Ctrl-D, or the connection ended
+			return
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		saveHistory(line)
+		if sh.execute(line) {
+			return
+		}
+	}
+}
+
+// moveOutOfEvictedRoom moves the member out of a room that dropped them. The
+// goroutine that noticed already told them why.
+func (sh *shell) moveOutOfEvictedRoom() {
+	evicted := sh.evicted.Swap(nil)
+	if evicted == nil || evicted != sh.presence {
+		return
+	}
+	if node, ok := sh.currentRoomNode(); ok && node.Parent() != nil {
+		sh.location = node.Parent()
+	}
+	sh.roomID = 0
+	sh.presence = nil
+}
+
+func cleanTerminalText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
+}
+
+func (sh *shell) prompt() string {
+	return sh.user.Username + "@community:" + sh.currentLocation().Path() + "> "
+}
+
+// addOutput prints text, one line at a time.
+func (sh *shell) addOutput(value string) {
+	writeLines(sh.out, value)
+}
+
+// writeLines prints each line of value to w.
+func writeLines(w io.Writer, value string) {
+	for _, line := range strings.Split(strings.TrimRight(value, "\n"), "\n") {
+		// Forum content is untrusted terminal output. Strip control characters
+		// so posts cannot inject ANSI escape sequences into SSH clients.
+		fmt.Fprintln(w, cleanTerminalText(line))
+	}
+}
+
+func (sh *shell) fail(err error) {
+	if err != nil {
+		sh.addOutput("Error: " + err.Error())
+	}
+}
+
+// execute runs one command line and reports whether the member asked to leave.
+func (sh *shell) execute(line string) bool {
+	args, err := splitCommand(line)
+	if err != nil {
+		sh.fail(err)
+		return false
+	}
+	if len(args) == 0 {
+		return false
+	}
+
+	// Refresh the acting user once for this command so the admin check below
+	// reads a current account without hitting the database again. A member who
+	// can no longer act is disconnected.
+	if err := sh.refreshActor(); err != nil {
+		if errors.Is(err, service.ErrUserSuspended) {
+			sh.addOutput("Your account is suspended.")
+		} else {
+			sh.fail(err)
+		}
+		return true
+	}
+
+	cmd, ok := sh.lookupContextCommand(args[0])
+	if !ok {
+		sh.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
+		return false
+	}
+
+	if !sh.commandAllowed(cmd) {
+		sh.fail(service.ErrPermissionDenied)
+		return false
+	}
+
+	cmdArgs := args[1:]
+	prefix := ""
+	if len(cmd.Subcommands) > 0 {
+		if len(cmdArgs) == 0 {
+			sh.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
+			return false
+		}
+
+		subcommand, found := lookupSubcommand(cmd, cmdArgs[0])
+		if !found {
+			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
+			return false
+		}
+		prefix = cmd.Name
+		cmd = subcommand
+		cmdArgs = cmdArgs[1:]
+	}
+
+	if err := cmd.validateArgs(cmdArgs); err != nil {
+		sh.addOutput("Error: " + err.Error())
+		sh.addOutput("Usage: " + commandUsage(cmd, prefix))
+		return false
+	}
+	if cmd.Handler == nil {
+		sh.addOutput("Command is not available.")
+		return false
+	}
+	return cmd.Handler(sh, cmdArgs)
+}
+
+func (sh *shell) help(args []string) {
+	if len(args) == 0 {
+		contextCommands := sh.contextSpecificCommands()
+		globalCommands := withoutShadowedCommands(commandRegistry(), contextCommands)
+		sh.writeCommandGroups(contextCommands)
+		sh.writeCommandGroups(globalCommands)
+		sh.addOutput("Use 'help <command>' for command details.")
+		return
+	}
+
+	cmd, ok := sh.lookupAvailableCommand(args[0])
+	if !ok {
+		sh.addOutput("No help available for '" + args[0] + "'.")
+		return
+	}
+
+	if len(args) == 2 {
+		subcommand, found := lookupSubcommand(cmd, args[1])
+		if !found {
+			sh.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
+			return
+		}
+		subcommand.AdminOnly = cmd.AdminOnly
+		sh.writeCommandHelp(subcommand, cmd.Name)
+		return
+	}
+
+	if len(cmd.Subcommands) > 0 {
+		sh.addOutput(cmd.Name + " — " + cmd.Description)
+		sh.addOutput("Usage: " + cmd.Name + " <subcommand>")
+		if cmd.AdminOnly {
+			sh.addOutput("Administrators only.")
+		}
+		sh.addOutput("Subcommands:")
+		for _, subcommand := range cmd.Subcommands {
+			sh.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
+		}
+		return
+	}
+
+	sh.writeCommandHelp(cmd, "")
+}
+
+type commandGroup struct {
+	name     string
+	commands []command
+}
+
+// groupCommands preserves the order in which groups first appear in the
+// command definitions. This keeps help ordering data-driven.
+func groupCommands(commands []command) []commandGroup {
+	groups := make([]commandGroup, 0)
+	indices := make(map[string]int)
+	for _, cmd := range commands {
+		index, ok := indices[cmd.Group]
+		if !ok {
+			index = len(groups)
+			indices[cmd.Group] = index
+			groups = append(groups, commandGroup{name: cmd.Group})
+		}
+		groups[index].commands = append(groups[index].commands, cmd)
+	}
+	return groups
+}
+
+func withoutShadowedCommands(commands, scopedCommands []command) []command {
+	shadowed := make(map[string]struct{}, len(scopedCommands))
+	for _, cmd := range scopedCommands {
+		shadowed[strings.ToLower(cmd.Name)] = struct{}{}
+	}
+	result := make([]command, 0, len(commands))
+	for _, cmd := range commands {
+		if _, ok := shadowed[strings.ToLower(cmd.Name)]; ok {
+			continue
+		}
+		result = append(result, cmd)
+	}
+	return result
+}
+
+func (sh *shell) writeCommandGroups(commands []command) {
+	for _, group := range groupCommands(commands) {
+		var entries []string
+		for _, cmd := range group.commands {
+			if !sh.commandAllowed(cmd) {
+				continue
+			}
+			if len(cmd.Subcommands) > 0 {
+				for _, subcommand := range cmd.Subcommands {
+					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
+				}
+				continue
+			}
+			entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(cmd, ""), cmd.Description))
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		sh.addOutput(group.name + ":")
+		for _, entry := range entries {
+			sh.addOutput(entry)
+		}
+		sh.addOutput("")
+	}
+}
+
+func (sh *shell) writeCommandHelp(cmd command, prefix string) {
+	sh.addOutput("Usage: " + commandUsage(cmd, prefix))
+	sh.addOutput(cmd.Description)
+	if len(cmd.Aliases) > 0 {
+		sh.addOutput("Aliases: " + strings.Join(cmd.Aliases, ", "))
+	}
+	if cmd.AdminOnly {
+		sh.addOutput("Administrators only.")
+	}
+	for _, arg := range cmd.Arguments {
+		sh.addOutput(fmt.Sprintf("  %s: %s", arg.Name, arg.Description))
+	}
+}
+
+func (sh *shell) listLocation(args []string) {
+	target := sh.currentLocation()
+	if len(args) == 1 {
+		resolved, err := sh.filesystem().Resolve(sh.currentLocation(), args[0])
+		if err != nil {
+			sh.fail(err)
+			return
+		}
+		target = resolved
+	}
+
+	children, err := sh.filesystem().Children(target)
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	if len(children) == 0 {
+		sh.addOutput("No entries.")
+		return
+	}
+	for _, child := range children {
+		name := child.name
+		if isDirectory(child.object) {
+			name += "/"
+		}
+		sh.addOutput(name)
+	}
+}
+
+const recentThreadLimit = 100
+
+func (sh *shell) listRecentThreads() {
+	threads, err := sh.session.RecentThreads(sh.ctx, recentThreadLimit)
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	if len(threads) == 0 {
+		sh.addOutput("No recent threads.")
+		return
+	}
+	sh.addOutput("RECENT ACTIVITY")
+	sh.addOutput("ID    THREAD                                         REPLIES  LAST ACTIVITY")
+	for _, thread := range threads {
+		sh.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
+		sh.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
+	}
+	sh.addOutput("Use 'cd <path>' to open a thread.")
+}
+
+func (sh *shell) showCurrent() {
+	sh.showLocation(nil)
+}
+
+func (sh *shell) showLocation(args []string) {
+	target := sh.currentLocation()
+	if len(args) == 1 {
+		resolved, err := sh.filesystem().Resolve(sh.currentLocation(), args[0])
+		if err != nil {
+			sh.fail(err)
+			return
+		}
+		target = resolved
+	}
+
+	object, ok := target.object.(displayable)
+	if !ok {
+		sh.addOutput(fmt.Sprintf("Nothing to show at %s.", target.Path()))
+		return
+	}
+	content, err := object.Display(sh.filesystem())
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	if strings.TrimSpace(content) == "" {
+		sh.addOutput(fmt.Sprintf("No content to show at %s.", target.Path()))
+		return
+	}
+	sh.addOutput(content)
+}
+
+func (sh *shell) changeDirectory(args []string) {
+	target := "/"
+	if len(args) > 0 {
+		target = args[0]
+	}
+	node, err := sh.filesystem().Resolve(sh.currentLocation(), target)
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.location = node
+	sh.syncPresence()
+}
+
+// ask prompts until the member enters something. ok is false if they cancel
+// with /cancel or Ctrl-C.
+func (sh *shell) ask(prompt, required string) (answer string, ok bool) {
+	for {
+		line, err := sh.readLine(prompt)
+		line = strings.TrimSpace(line)
+		if err != nil || line == "/cancel" {
+			return "", false
+		}
+		if line != "" {
+			return line, true
+		}
+		sh.addOutput(required)
+	}
+}
+
+// readBody reads lines until "." alone. ".." stands for a literal ".". ok is
+// false if the member entered /cancel or pressed Ctrl-C.
+func (sh *shell) readBody() (body string, ok bool) {
+	var lines []string
+	for {
+		line, err := sh.readLine("| ")
+		if err != nil || strings.TrimSpace(line) == "/cancel" {
+			return "", false
+		}
+		switch line {
+		case ".":
+			return strings.Join(lines, "\n"), true
+		case "..":
+			line = "."
+		}
+		lines = append(lines, line)
+	}
+}
+
+func (sh *shell) startNewThread() {
+	currentBoard, ok := sh.currentBoard()
+	if !ok {
+		sh.addOutput("'new' is only available inside a board.")
+		return
+	}
+	// Refuse before the member writes anything; the service checks again on save.
+	if err := sh.session.CanCreateThread(sh.ctx, currentBoard.id); err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
+	title, ok := sh.ask("Thread title: ", "A thread title is required.")
+	if !ok {
+		sh.addOutput("Cancelled.")
+		return
+	}
+	sh.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
+	body, ok := sh.readBody()
+	if !ok {
+		sh.addOutput("Cancelled.")
+		return
+	}
+	threadID, err := sh.session.CreateThread(sh.ctx, currentBoard.id, title, body)
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
+	target, err := sh.filesystem().Resolve(sh.currentLocation(), strconv.Itoa(threadID))
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.location = target
+	sh.showCurrent()
+}
+
+func (sh *shell) startReply() {
+	thread, ok := sh.currentThread()
+	if !ok {
+		sh.addOutput("'reply' is only available inside a thread.")
+		return
+	}
+	// Refuse before the member writes anything; the service checks again on save.
+	if err := sh.session.CanReply(sh.ctx, thread.id); err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.addOutput("Reply body. Enter a single '.' on a line to post; use /cancel to abort.")
+	body, ok := sh.readBody()
+	if !ok {
+		sh.addOutput("Cancelled.")
+		return
+	}
+	if err := sh.session.CreateReply(sh.ctx, thread.id, body); err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.addOutput("Reply posted.")
+	sh.showCurrent()
+}
+
+func (sh *shell) deleteOwnThread(args []string) {
+	id, err := sh.targetID(args)
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	if err := sh.session.DeleteThread(sh.ctx, id); err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.addOutput("Thread deleted.")
+	if current, ok := sh.currentThread(); ok && current.id == id {
+		sh.location = sh.currentLocation().Parent()
+	}
+}
+
+func (sh *shell) deleteOwnReply(args []string) {
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		sh.addOutput("Invalid reply ID.")
+		return
+	}
+	if err := sh.session.DeleteReply(sh.ctx, id); err != nil {
+		sh.fail(err)
+		return
+	}
+	sh.addOutput("Reply deleted.")
+}
+
+func (sh *shell) targetID(args []string) (int, error) {
+	if len(args) == 0 {
+		if current, ok := sh.currentThread(); ok {
+			return current.id, nil
+		}
+		return 0, fmt.Errorf("delete-thread requires a thread ID outside a thread location")
+	}
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		return 0, fmt.Errorf("invalid thread ID %q", args[0])
+	}
+	return id, nil
+}
+
+// truncate shortens s to at most max characters, ending in "..." if it was cut.
+// It counts runes, so it never splits a multi-byte character.
+func truncate(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max-3]) + "..."
+}
+
+func relativeTime(t time.Time) string {
+	if t.IsZero() {
+		return "unknown"
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	case d < 30*24*time.Hour:
+		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+	default:
+		return t.Format("2006-01-02")
+	}
+}
+
+// splitCommand splits a command line into arguments. Single or double quotes
+// group words, and inside quotes a backslash escapes the next character.
+func splitCommand(line string) ([]string, error) {
+	var args []string
+	var current strings.Builder
+	var quote rune
+	started, escaped := false, false // started: an argument is open, even if empty
+	for _, r := range line {
+		switch {
+		case escaped:
+			current.WriteRune(r)
+			escaped = false
+		case quote != 0:
+			switch r {
+			case '\\':
+				escaped = true
+			case quote:
+				quote = 0
+			default:
+				current.WriteRune(r)
+			}
+		case unicode.IsSpace(r):
+			if started {
+				args = append(args, current.String())
+				current.Reset()
+				started = false
+			}
+		case r == '\'' || r == '"':
+			started, quote = true, r
+		default:
+			started = true
+			current.WriteRune(r)
+		}
+	}
+	if escaped {
+		current.WriteRune('\\')
+	}
+	if quote != 0 {
+		return nil, errors.New("unterminated quoted argument")
+	}
+	if started {
+		args = append(args, current.String())
+	}
+	return args, nil
+}

@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"context"
@@ -58,12 +58,9 @@ func TestAccessClosesABoard(t *testing.T) {
 	// Anyone can see the rule.
 	expectOutput(t, "member's access", run(bob, "access"), "Who may post here: closed.")
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post here: closed.")
-	expectOutput(t, "member's new", run(bob, "new"), service.ErrBoardClosed.Error())
-	if bob.compose != composeNone {
-		t.Error("a refused 'new' still started composing")
-	}
-	expectOutput(t, "admin's new", run(admin, "new"), "Creating a thread")
-	expectOutput(t, "admin's post", compose(admin, "Notice", "Body", "."), "Thread created")
+	// The refusal comes before the member is asked for anything.
+	expectOutput(t, "member's new", runTyping(bob, "new", "Notice", "Body", "."), service.ErrBoardClosed.Error())
+	expectOutput(t, "admin's new", runTyping(admin, "new", "Notice", "Body", "."), "Thread created")
 
 	run(admin, "cd /boards/general")
 	run(admin, "access post everyone")
@@ -82,11 +79,10 @@ func TestAccessLocksAThread(t *testing.T) {
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this thread: closed.")
 	// The refusal comes before the member types anything.
 	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrThreadLocked.Error())
-	if bob.compose != composeNone {
-		t.Error("a refused 'reply' still started composing")
+	if got := runTyping(bob, "reply", "Hello", "."); strings.Contains(got, "Reply posted.") {
+		t.Errorf("a locked thread took a reply: %q", got)
 	}
-	run(admin, "reply")
-	expectOutput(t, "admin's reply", compose(admin, "Hello", "."), "Reply posted.")
+	expectOutput(t, "admin's reply", runTyping(admin, "reply", "Hello", "."), "Reply posted.")
 }
 
 func TestAccessRefusals(t *testing.T) {
@@ -114,18 +110,18 @@ func TestAccessRefusals(t *testing.T) {
 func TestAccessCompletion(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin := f.model("admin")
-	if got := displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions([]string{"access"}, "")); len(got) != 0 {
 		t.Errorf("permission keys at the root = %v, want none", got)
 	}
 	run(admin, "cd /boards/general")
-	if got := strings.Join(displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")), " "); got != "post" {
+	if got := strings.Join(candidateNames(admin.completionOptions([]string{"access"}, "")), " "); got != "post" {
 		t.Errorf("permission keys = %q, want %q", got, "post")
 	}
-	if got := strings.Join(displayCompletionCandidates(admin.completionOptions([]string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
+	if got := strings.Join(candidateNames(admin.completionOptions([]string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
 		t.Errorf("audience words = %q, want %q", got, "everyone everyone-except")
 	}
 	run(admin, "cd /chat")
-	if got := strings.Join(displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")), " "); got != "enter place" {
+	if got := strings.Join(candidateNames(admin.completionOptions([]string{"access"}, "")), " "); got != "enter place" {
 		t.Errorf("room permission keys = %q, want %q", got, "enter place")
 	}
 }
@@ -153,7 +149,7 @@ func TestAccessClosesARoom(t *testing.T) {
 	if _, err := bob.session.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
 		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
 	}
-	for name, model := range map[string]*sessionModel{"owner": alice, "administrator": admin} {
+	for name, model := range map[string]*shell{"owner": alice, "administrator": admin} {
 		expectOutput(t, name+"'s show", run(model, "show "+room), "Who may enter this room: closed.")
 	}
 
@@ -181,9 +177,9 @@ func TestChatRoomEntry(t *testing.T) {
 	}
 }
 
-func (m *sessionModel) roomIDAt(t *testing.T, path string) int {
+func (sh *shell) roomIDAt(t *testing.T, path string) int {
 	t.Helper()
-	node, err := m.filesystem().Resolve(m.currentLocation(), path)
+	node, err := sh.filesystem().Resolve(sh.currentLocation(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +224,7 @@ func TestAccessEveryoneExcept(t *testing.T) {
 	for _, line := range []string{"cd " + room, "show " + room} {
 		expectOutput(t, "bob's "+line, run(bob, line), service.ErrRoomEntryDenied.Error())
 	}
-	for name, model := range map[string]*sessionModel{"owner": alice, "another member": carol, "administrator": admin} {
+	for name, model := range map[string]*shell{"owner": alice, "another member": carol, "administrator": admin} {
 		expectOutput(t, name+"'s show", run(model, "show "+room), want)
 	}
 }
@@ -236,7 +232,7 @@ func TestAccessEveryoneExcept(t *testing.T) {
 func TestAccessOnly(t *testing.T) {
 	f := newPermissionsFixture(t)
 	alice, bob, admin := f.model("alice"), f.model("bob"), f.model("admin")
-	for _, model := range []*sessionModel{alice, bob, admin} {
+	for _, model := range []*shell{alice, bob, admin} {
 		run(model, "cd /boards/general")
 	}
 
@@ -265,12 +261,12 @@ func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
 		{"access", "post", "only"},
 		{"access", "post", "everyone-except", "alice"},
 	} {
-		if got := strings.Join(displayCompletionCandidates(admin.completionOptions(before, "b")), " "); got != "bob" {
+		if got := strings.Join(candidateNames(admin.completionOptions(before, "b")), " "); got != "bob" {
 			t.Errorf("completion after %v = %q, want %q", before, got, "bob")
 		}
 	}
 	for _, word := range []string{"everyone", "nobody"} {
-		if got := displayCompletionCandidates(admin.completionOptions([]string{"access", "post", word}, "")); len(got) != 0 {
+		if got := candidateNames(admin.completionOptions([]string{"access", "post", word}, "")); len(got) != 0 {
 			t.Errorf("completion after %q = %v, want none", word, got)
 		}
 	}

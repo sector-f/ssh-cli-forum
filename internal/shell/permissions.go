@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"fmt"
@@ -9,18 +9,18 @@ import (
 
 // access shows or changes the permissions of the current location. It knows
 // nothing about any particular type: the object says which permissions it has.
-func (m *sessionModel) access(args []string) {
-	object, ok := m.currentLocation().object.(permissioned)
+func (sh *shell) access(args []string) {
+	object, ok := sh.currentLocation().object.(permissioned)
 	if !ok {
-		m.addOutput("This location has no configurable permissions.")
+		sh.addOutput("This location has no configurable permissions.")
 		return
 	}
 	switch len(args) {
 	case 0:
-		m.showPermissions(object, "")
+		sh.showPermissions(object, "")
 		return
 	case 1:
-		m.addOutput("Usage: access <permission> everyone|nobody|only <user>...|everyone-except <user>...")
+		sh.addOutput("Usage: access <permission> everyone|nobody|only <user>...|everyone-except <user>...")
 		return
 	}
 
@@ -32,22 +32,22 @@ func (m *sessionModel) access(args []string) {
 	case "nobody", "only":
 		base = service.AudienceNobody
 	default:
-		m.addOutput("Unknown audience " + word + "; use everyone, nobody, only, or everyone-except.")
+		sh.addOutput("Unknown audience " + word + "; use everyone, nobody, only, or everyone-except.")
 		return
 	}
 	switch {
 	case isListAudience(word) && len(users) == 0:
-		m.addOutput("'" + word + "' needs at least one user name.")
+		sh.addOutput("'" + word + "' needs at least one user name.")
 		return
 	case !isListAudience(word) && len(users) > 0:
-		m.addOutput("'" + word + "' does not take user names.")
+		sh.addOutput("'" + word + "' does not take user names.")
 		return
 	}
-	if err := object.SetPermission(m.filesystem(), key, base, users); err != nil {
-		m.fail(err)
+	if err := object.SetPermission(sh.filesystem(), key, base, users); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.showPermissions(object, key)
+	sh.showPermissions(object, key)
 }
 
 // isListAudience reports whether an audience word is followed by user names.
@@ -63,15 +63,15 @@ func followsListAudience(preceding []string) bool {
 
 // showPermissions prints the object's permission with the given key, or all of
 // them when key is empty.
-func (m *sessionModel) showPermissions(object permissioned, key string) {
-	settings, err := object.Permissions(m.filesystem())
+func (sh *shell) showPermissions(object permissioned, key string) {
+	settings, err := object.Permissions(sh.filesystem())
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
 	for _, setting := range settings {
 		if key == "" || setting.Key == key {
-			m.addOutput(permissionSentence(setting))
+			sh.addOutput(permissionSentence(setting))
 		}
 	}
 }

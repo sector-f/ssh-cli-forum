@@ -134,9 +134,13 @@ show
 
 You can also pass a path directly to `show` or `ls` without changing your current location. Absolute paths begin with `/`; relative paths begin at your current location. Use `cd ..` to move to the parent directory.
 
+### The command line
+
+The prompt supports line editing. Press Tab to complete a command, a path, a username or an ID (completion is case-sensitive, and offers nothing on a line that contains a quote or a backslash), and use the up and down arrows to bring back earlier commands. Ctrl-D on an empty line, or Ctrl-C at the prompt, disconnects. Your commands are remembered only for the length of the session; the text of a post or message is never added to that history.
+
 ### Create threads and replies
 
-From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
+From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
 
 From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage.
 
