@@ -56,38 +56,22 @@ func (s *Store) GetThreadByID(ctx context.Context, id int) (service.Thread, erro
 	}, nil
 }
 
-func (s *Store) ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]service.ThreadListing, int, error) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
-	where := " WHERE t.deleted_at IS NULL"
-	args := []interface{}{}
-	if boardID > 0 {
-		where += " AND t.board_id = ?"
-		args = append(args, boardID)
-	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM threads t"+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	args = append(args, pageSize, (page-1)*pageSize)
-	rows, err := s.db.QueryContext(ctx, threadSelect+where+" ORDER BY t.last_activity_at DESC, t.id DESC LIMIT ? OFFSET ?", args...)
+func (s *Store) ListThreads(ctx context.Context, boardID int) ([]service.ThreadListing, error) {
+	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE t.deleted_at IS NULL AND t.board_id = ?
+		ORDER BY t.last_activity_at DESC, t.id DESC`, boardID)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer rows.Close()
 	var threads []service.ThreadListing
 	for rows.Next() {
 		t, err := scanThreadListing(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		threads = append(threads, t)
 	}
-	return threads, total, rows.Err()
+	return threads, rows.Err()
 }
 
 func (s *Store) RecentThreads(ctx context.Context, limit int) ([]service.ThreadListing, error) {

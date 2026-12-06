@@ -1,163 +1,91 @@
 package service
 
 import (
-	"errors"
-	"time"
+	"context"
+	"fmt"
+	"sync"
 )
 
-const (
-	RoleMember = "member"
-	RoleAdmin  = "admin"
-
-	StatusActive    = "active"
-	StatusSuspended = "suspended"
-
-	BoardActive   = "active"
-	BoardArchived = "archived"
-)
-
-type Invite struct {
-	Code       string
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	RedeemedBy string
-	RevokedAt  time.Time
+// Forum is the application: the store plus process-wide live state.
+type Forum struct {
+	store Store
+	hub   *WorldHub
+	// admission makes "check a room's enter rule, then change who is inside"
+	// atomic. JoinRoom holds it from reading the rule through joining the hub;
+	// SetRoomPermission holds it from writing the rule through evicting. Without
+	// it a join that read the old rule could land just after an eviction and
+	// leave someone inside a room they may not enter. It is held across SQLite
+	// calls on purpose: the forum is small and one lock is easy to reason about.
+	// Take it before the hub's lock, never while holding it.
+	admission sync.Mutex
 }
 
-// RedeemableAt reports whether the invite can be used to register at time now,
-// and if not, why. This is the single definition of invite precedence, highest
-// first: redeemed (ErrInviteUsed), revoked (ErrInviteRevoked), expired
-// (ErrInviteExpired). A redeemed invite stays "redeemed" even if it later
-// expires, so the record of who used it is never hidden. Both StatusAt (display)
-// and the store's CreateUser (enforcement) use it.
-func (i Invite) RedeemableAt(now time.Time) error {
-	switch {
-	case i.RedeemedBy != "":
-		return ErrInviteUsed
-	case !i.RevokedAt.IsZero():
-		return ErrInviteRevoked
-	case now.After(i.ExpiresAt):
-		return ErrInviteExpired
-	default:
-		return nil
+func NewForum(store Store) *Forum {
+	return &Forum{store: store, hub: NewWorldHub()}
+}
+
+// Authenticate checks a login's key. An unknown user or a wrong key is
+// ErrPermissionDenied, so the caller cannot tell which; a suspended account is
+// ErrUserSuspended.
+func (f *Forum) Authenticate(ctx context.Context, username string, key []byte) (User, error) {
+	user, ok, err := f.store.AuthenticateUser(ctx, username, key)
+	if err != nil {
+		return User{}, err
 	}
-}
-
-// StatusAt reports an invite's human-readable status at time now, derived from
-// RedeemableAt.
-func (i Invite) StatusAt(now time.Time) string {
-	switch err := i.RedeemableAt(now); {
-	case errors.Is(err, ErrInviteUsed):
-		return "redeemed by " + i.RedeemedBy
-	case errors.Is(err, ErrInviteRevoked):
-		return "revoked"
-	case errors.Is(err, ErrInviteExpired):
-		return "expired"
-	default:
-		return "available"
+	if !ok {
+		return User{}, ErrPermissionDenied
 	}
+	if err := ValidateAccountAccess(user.Status); err != nil {
+		return User{}, err
+	}
+	return user, nil
 }
 
-type User struct {
-	ID         int
-	Username   string
-	Role       string
-	Status     string
-	CreatedAt  time.Time
-	LastSeenAt time.Time
+// RecordLogin stores the member's last-seen time. The caller logs a failure
+// and carries on: it must never lock a member out.
+func (f *Forum) RecordLogin(ctx context.Context, userID int) error {
+	return f.store.UpdateLastSeen(ctx, userID)
 }
 
-// UserProfile is the subset of account information visible to other members.
-// It deliberately excludes internal identifiers, credentials, and account state.
-type UserProfile struct {
-	Username   string
-	Role       string
-	JoinedAt   time.Time
-	LastSeenAt time.Time
+// Register creates a member account against an invitation.
+func (f *Forum) Register(ctx context.Context, username string, key []byte, inviteCode string) error {
+	if err := ValidateUsername(username); err != nil {
+		return err
+	}
+	if len(key) == 0 {
+		return ErrUsernameInvalid
+	}
+	// Invite validity is enforced by the store in the same transaction as the
+	// insert.
+	return f.store.CreateUser(ctx, username, key, inviteCode, RoleMember)
 }
 
-type BoardListing struct {
-	ID          int
-	Slug        string
-	Name        string
-	Description string
-	Status      string
+// BootstrapAdmin creates the first administrator. The store rejects the call
+// with ErrAdminExists if any administrator exists.
+func (f *Forum) BootstrapAdmin(ctx context.Context, username string, key []byte) error {
+	if err := ValidateUsername(username); err != nil {
+		return err
+	}
+	if len(key) == 0 {
+		return ErrUsernameInvalid
+	}
+	return f.store.BootstrapAdmin(ctx, username, key)
 }
 
-type Board struct {
-	permissionRules // filled by Session.GetBoardByID
-
-	ID          int
-	Slug        string
-	Name        string
-	Description string
-	Status      string
+// SessionFor returns the session of an already-authenticated member, looked up
+// by username. It refuses a suspended account.
+func (f *Forum) SessionFor(ctx context.Context, username string) (*Session, error) {
+	user, err := f.store.GetUserByUsername(ctx, username)
+	if err != nil {
+		return nil, fmt.Errorf("load account: %w", err)
+	}
+	if err := ValidateAccountAccess(user.Status); err != nil {
+		return nil, err
+	}
+	return f.Session(user.ID), nil
 }
 
-type ThreadListing struct {
-	ID             int
-	BoardID        int
-	BoardSlug      string
-	Title          string
-	Author         User
-	Body           string
-	ReplyCount     int
-	CreatedAt      time.Time
-	LastActivityAt time.Time
+// Session returns one connection's view of the forum, acting as the given user.
+func (f *Forum) Session(actorID int) *Session {
+	return &Session{forum: f, actorID: actorID}
 }
-
-type Thread struct {
-	permissionRules // filled by Session.GetThreadByID
-
-	ID             int
-	BoardID        int
-	Title          string
-	Author         User
-	Body           string
-	CreatedAt      time.Time
-	LastActivityAt time.Time
-}
-
-type Comment struct {
-	ID       int
-	ThreadID int
-	Author   User
-	Body     string
-	PostedAt time.Time
-}
-
-var boardPost = Permission[Board]{
-	Key:   "post",
-	Label: "Who may post here",
-	Deny:  ErrBoardClosed, // no Privileged: a closed board is admins-only
-}
-
-var boardPermissions = PermissionSet[Board]{
-	ObjectType: "board",
-	Perms:      []Permission[Board]{boardPost},
-}
-
-// Permissions returns the permissions every board has.
-func (Board) Permissions() PermissionSet[Board] { return boardPermissions }
-
-// CanPost reports whether the board's rule lets user post in it. It says nothing
-// about whether the board is archived.
-func (b Board) CanPost(user User) error { return boardPost.Check(b, user) }
-
-var topicPost = Permission[Thread]{
-	Key:   "post",
-	Label: "Who may post in this topic",
-	Deny:  ErrTopicLocked, // no Privileged: a locked topic is admins-only
-}
-
-var topicPermissions = PermissionSet[Thread]{
-	ObjectType: "thread",
-	Perms:      []Permission[Thread]{topicPost},
-}
-
-// Permissions returns the permissions every topic has.
-func (Thread) Permissions() PermissionSet[Thread] { return topicPermissions }
-
-// CanPost reports whether the topic's own rule lets user reply to it. The board's
-// rule applies as well.
-func (t Thread) CanPost(user User) error { return topicPost.Check(t, user) }

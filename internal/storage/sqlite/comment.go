@@ -24,33 +24,23 @@ func (s *Store) CreateComment(ctx context.Context, threadID, authorID int, body 
 	return tx.Commit()
 }
 
-func (s *Store) ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]service.Comment, int, error) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 10
-	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM replies WHERE thread_id = ? AND deleted_at IS NULL", threadID).Scan(&total); err != nil {
-		return nil, 0, err
-	}
+func (s *Store) ListComments(ctx context.Context, threadID int) ([]service.Comment, error) {
 	rows, err := s.db.QueryContext(ctx, commentSelect+`
 		WHERE c.thread_id = ? AND c.deleted_at IS NULL
-		ORDER BY c.id ASC LIMIT ? OFFSET ?`, threadID, pageSize, (page-1)*pageSize)
+		ORDER BY c.id ASC`, threadID)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer rows.Close()
 	var comments []service.Comment
 	for rows.Next() {
 		c, err := scanComment(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		comments = append(comments, c)
 	}
-	return comments, total, rows.Err()
+	return comments, rows.Err()
 }
 
 func (s *Store) DeleteComment(ctx context.Context, id int) error {

@@ -110,5 +110,3 @@ func (s *Store) DeleteWorldItem(ctx context.Context, roomID int, slug string) er
 	}
 	return err
 }
-
-var _ service.WorldStore = (*Store)(nil)

@@ -194,14 +194,14 @@ func addBoard(t *testing.T, f testForum, topics, replies int) (boardID, topicID 
 	check(t, err)
 	alice, bob := f.model("alice"), f.model("bob")
 	for i := 1; i <= topics; i++ {
-		id, err := alice.boards.CreateThreadWithBody(ctx, fmt.Sprintf("Topic %03d", i), "Opening post", board.ID, alice.user.ID)
+		id, err := alice.session.CreateThread(ctx, board.ID, fmt.Sprintf("Topic %03d", i), "Opening post")
 		check(t, err)
 		if i == 1 {
 			topicID = id
 		}
 	}
 	for i := 1; i <= replies; i++ {
-		check(t, bob.boards.CreateComment(ctx, topicID, bob.user.ID, fmt.Sprintf("Reply %03d", i)))
+		check(t, bob.session.CreateComment(ctx, topicID, fmt.Sprintf("Reply %03d", i)))
 	}
 	return board.ID, topicID
 }
@@ -231,7 +231,7 @@ func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 	f := newTestForum(t, "alice")
 	alice := f.model("alice")
 	fs := alice.filesystem()
-	room, err := alice.world.UserRoom(alice.ctx, "alice")
+	room, err := alice.session.UserRoom(alice.ctx, "alice")
 	check(t, err)
 
 	// The object holds only identity, so Display has nothing to render but the
@@ -307,7 +307,7 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 	alice, err := f.store.GetUserByUsername(admin.ctx, "alice")
 	check(t, err)
 	check(t, f.store.UpdateLastSeen(admin.ctx, alice.ID))
-	profile, err := admin.users.GetUserProfileByUsername(admin.ctx, "alice")
+	profile, err := admin.session.UserProfile(admin.ctx, "alice")
 	check(t, err)
 
 	entries, err := (usersDirectory{}).ReadDir(fs)

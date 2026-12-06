@@ -37,7 +37,7 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 	f := newTestForum(t, "alice")
 	admin := f.model("admin")
 	fs := admin.filesystem()
-	aliceRoom, err := admin.world.UserRoom(admin.ctx, "alice")
+	aliceRoom, err := admin.session.UserRoom(admin.ctx, "alice")
 	check(t, err)
 
 	chat, err := fs.Resolve(fs.root, "/chat")
@@ -66,7 +66,7 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
 	f := newTestForum(t, "alice")
 	alice := f.model("alice")
-	room, err := alice.world.UserRoom(alice.ctx, "alice")
+	room, err := alice.session.UserRoom(alice.ctx, "alice")
 	check(t, err)
 	check(t, f.store.UpdateWorldRoomDescription(alice.ctx, room.ID, "A cosy room."))
 

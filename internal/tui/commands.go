@@ -33,14 +33,14 @@ func (a commandArgument) completedOnlyIf(condition func(preceding []string) bool
 type commandHandler func(*sessionModel, []string) (bool, tea.Cmd)
 
 type command struct {
-	Name         string
-	Aliases      []string
-	Description  string
-	Group        string
-	Capabilities []service.Capability
-	Arguments    []commandArgument
-	Subcommands  []command
-	Handler      commandHandler
+	Name        string
+	Aliases     []string
+	Description string
+	Group       string
+	AdminOnly   bool
+	Arguments   []commandArgument
+	Subcommands []command
+	Handler     commandHandler
 }
 
 // argument declares a required single-value argument.
@@ -148,16 +148,16 @@ func commandRegistry() []command {
 			Handler: commandCall(func(m *sessionModel, args []string) { m.access(args) }),
 		},
 		{
-			Name: "board", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
+			Name: "board", Group: "Administration", AdminOnly: true,
 			Description: "Manage forum boards.",
 			Subcommands: []command{
 				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
-				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
+				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.archiveAdminBoard(args) })},
 			},
 		},
 		{
-			Name: "invite", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
+			Name: "invite", Group: "Administration", AdminOnly: true,
 			Description: "Manage member invitations.",
 			Subcommands: []command{
 				{Name: "create", Description: "Create an invitation code.", Arguments: []commandArgument{optionalArgument("duration", "Validity period, such as 168h.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminInvite(args) })},
@@ -166,12 +166,12 @@ func commandRegistry() []command {
 			},
 		},
 		{
-			Name: "users", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
+			Name: "users", Group: "Administration", AdminOnly: true,
 			Description: "List registered members.",
 			Handler:     commandCallNoArgs(func(m *sessionModel) { m.listUsers() }),
 		},
 		{
-			Name: "user", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
+			Name: "user", Group: "Administration", AdminOnly: true,
 			Description: "Manage member account status.",
 			Subcommands: []command{
 				{Name: "suspend", Description: "Suspend a member account.", Arguments: []commandArgument{argument("username", "Member to suspend.").completedBy(completeDirectory("/users"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminUserStatus(args, service.StatusSuspended) })},
@@ -229,67 +229,24 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 
 // refreshActor reloads the acting user's account so that role changes and
 // account suspensions take effect within an existing session. It is called once
-// at each command-handling entry point (execute, completeInput) before
-// consulting commandAllowed, which keeps the capability checks that follow to a
-// single database read per command run or completion request, rather than one
-// per command inspected. A failed refresh clears the cached role and status so
-// every subsequent capability check fails closed; the actor's ID is preserved.
-func (m *sessionModel) refreshActor() {
-	current, err := service.ResolveActor(m.ctx, m.users, m.user.ID)
+// at each command-handling entry point (execute, completeInput), which keeps
+// the admin checks that follow to a single database read per command run or
+// completion request, rather than one per command inspected. An error means the
+// session can no longer act (for example, the account was suspended).
+func (m *sessionModel) refreshActor() error {
+	user, err := m.session.Me(m.ctx)
 	if err != nil {
-		m.user.Role = ""
-		m.user.Status = ""
-		return
+		return err
 	}
-	m.user = current
+	m.user = user
+	return nil
 }
 
-// commandAllowed reports whether the acting user may use every given command. It
-// is a pure check over the already-refreshed account: it performs no I/O and
-// does not mutate the session, so it is safe to call repeatedly while listing or
-// completing commands. Any recognized account may run a command that requires no
-// capability; an unknown or cleared role (such as the one left by a failed
-// refresh) is denied outright.
-func (m *sessionModel) commandAllowed(commands ...command) bool {
-	if service.ValidateUserRole(m.user.Role) != nil {
-		return false
-	}
-	for _, cmd := range commands {
-		for _, capability := range cmd.Capabilities {
-			if !m.user.HasCapability(capability) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func combineCommandCapabilities(commands ...command) []service.Capability {
-	var capabilities []service.Capability
-	seen := make(map[service.Capability]struct{})
-	for _, cmd := range commands {
-		for _, capability := range cmd.Capabilities {
-			if _, ok := seen[capability]; ok {
-				continue
-			}
-			seen[capability] = struct{}{}
-			capabilities = append(capabilities, capability)
-		}
-	}
-	return capabilities
-}
-
-func commandCapabilityNames(capabilities []service.Capability) []string {
-	names := make([]string, 0, len(capabilities))
-	for _, capability := range capabilities {
-		switch capability {
-		case service.CapabilityAdmin:
-			names = append(names, "administrator")
-		default:
-			names = append(names, string(capability))
-		}
-	}
-	return names
+// commandAllowed reports whether the acting user may use the command. It is a
+// pure check over the already-refreshed account: it performs no I/O, so it is
+// safe to call repeatedly while listing or completing commands.
+func (m *sessionModel) commandAllowed(cmd command) bool {
+	return !cmd.AdminOnly || m.user.IsAdmin()
 }
 
 // contextSpecificCommands returns commands supplied by the current location
@@ -357,14 +314,14 @@ func lookupCommand(commands []command, name string) (command, bool) {
 }
 
 // lookupContextCommand resolves over every command in scope, so a command the
-// user lacks capabilities for still resolves (execute then reports permission
+// user may not run still resolves (execute then reports permission
 // denied) rather than looking like a typo.
 func (m *sessionModel) lookupContextCommand(name string) (command, bool) {
 	return lookupCommand(m.contextCommands(), name)
 }
 
 // lookupAvailableCommand resolves only over commands the user may run, so one
-// they lack capabilities for is simply absent.
+// they may not run is simply absent.
 func (m *sessionModel) lookupAvailableCommand(name string) (command, bool) {
 	return lookupCommand(m.availableCommands(), name)
 }

@@ -13,8 +13,8 @@ func TestConversationsUseTheirRealIDAndAlwaysStartNew(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	conversations := service.NewConversationService(store, store)
-	alice, bob := conversations.NewSession(1), conversations.NewSession(2)
+	forum := service.NewForum(store)
+	alice, bob := forum.Session(1), forum.Session(2)
 
 	other, err := bob.StartConversation(ctx, "admin", "Unrelated", "hi admin")
 	if err != nil || other != 1 {
@@ -33,7 +33,7 @@ func TestConversationsUseTheirRealIDAndAlwaysStartNew(t *testing.T) {
 	}
 
 	// Both members see the same ID, newest first.
-	for name, session := range map[string]*service.ConversationSession{"alice": alice, "bob": bob} {
+	for name, session := range map[string]*service.Session{"alice": alice, "bob": bob} {
 		list, err := session.ListConversations(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -55,8 +55,8 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	conversations := service.NewConversationService(store, store)
-	alice, bob, admin := conversations.NewSession(1), conversations.NewSession(2), conversations.NewSession(3)
+	forum := service.NewForum(store)
+	alice, bob, admin := forum.Session(1), forum.Session(2), forum.Session(3)
 
 	id, err := alice.StartConversation(ctx, "bob", "Secret", "first")
 	if err != nil {
@@ -70,24 +70,24 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 	}
 
 	// Admin is not a member, so conversation 1 is not theirs: it does not exist for them.
-	if _, err := admin.GetConversation(ctx, id); !errors.Is(err, service.ErrConversationNotFound) {
-		t.Errorf("admin GetConversation error = %v, want %v", err, service.ErrConversationNotFound)
+	if _, err := admin.Conversation(ctx, id); !errors.Is(err, service.ErrConversationNotFound) {
+		t.Errorf("admin Conversation error = %v, want %v", err, service.ErrConversationNotFound)
 	}
 	if err := admin.SendMessage(ctx, id, "intruding"); !errors.Is(err, service.ErrConversationNotFound) {
 		t.Errorf("admin SendMessage error = %v, want %v", err, service.ErrConversationNotFound)
 	}
-	if _, _, err := admin.ListMessages(ctx, id, 1, 10); !errors.Is(err, service.ErrConversationNotFound) {
+	if _, err := admin.ListMessages(ctx, id); !errors.Is(err, service.ErrConversationNotFound) {
 		t.Errorf("admin ListMessages error = %v, want %v", err, service.ErrConversationNotFound)
 	}
 
-	messages, total, err := alice.ListMessages(ctx, id, 1, 10)
+	messages, err := alice.ListMessages(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 3 || len(messages) != 3 || messages[0].Body != "first" || messages[1].Author.Username != "alice" || messages[2].Body != "hello alice" {
-		t.Fatalf("messages = %+v (total %d)", messages, total)
+	if len(messages) != 3 || messages[0].Body != "first" || messages[1].Author.Username != "alice" || messages[2].Body != "hello alice" {
+		t.Fatalf("messages = %+v", messages)
 	}
-	conversation, err := bob.GetConversation(ctx, id)
+	conversation, err := bob.Conversation(ctx, id)
 	if err != nil || conversation.Subject != "Secret" || conversation.StartedBy.Username != "alice" {
 		t.Fatalf("bob's conversation = %+v, %v", conversation, err)
 	}
@@ -105,7 +105,7 @@ func TestConversationInputValidation(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	alice := service.NewConversationService(store, store).NewSession(1)
+	alice := service.NewForum(store).Session(1)
 
 	if _, err := alice.StartConversation(ctx, "alice", "Notes", "hi"); !errors.Is(err, service.ErrConversationWithSelf) {
 		t.Errorf("self conversation error = %v", err)

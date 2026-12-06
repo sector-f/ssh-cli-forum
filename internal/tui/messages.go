@@ -43,7 +43,7 @@ func (m *sessionModel) currentConversation() (conversationObject, bool) {
 // startDM begins composing a new conversation with the named member. It does not
 // move the user: the conversation's path is printed once the message is sent.
 func (m *sessionModel) startDM(args []string) {
-	profile, err := m.users.GetUserProfileByUsername(m.ctx, args[0])
+	profile, err := m.session.UserProfile(m.ctx, args[0])
 	if err != nil {
 		m.fail(err)
 		return
@@ -102,14 +102,14 @@ func (m *sessionModel) finishDMComposition(body string) {
 	}
 	switch m.compose {
 	case composeDMBody:
-		conversationID, err := m.conversations.StartConversation(m.ctx, m.draftDMRecipient, m.draftTitle, body)
+		conversationID, err := m.session.StartConversation(m.ctx, m.draftDMRecipient, m.draftTitle, body)
 		if err != nil {
 			m.fail(err)
 			return
 		}
 		m.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
 	case composeDMReplyBody:
-		if err := m.conversations.SendMessage(m.ctx, m.draftConversationID, body); err != nil {
+		if err := m.session.SendMessage(m.ctx, m.draftConversationID, body); err != nil {
 			m.fail(err)
 			return
 		}

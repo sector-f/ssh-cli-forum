@@ -19,9 +19,9 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alice := service.NewSession(1, store, store, store)
-	bob := service.NewSession(2, store, store, store)
-	admin := service.NewSession(3, store, store, store)
+	alice := service.NewForum(store).Session(1)
+	bob := service.NewForum(store).Session(2)
+	admin := service.NewForum(store).Session(3)
 
 	for _, test := range []struct {
 		name    string
@@ -33,16 +33,16 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 		{name: "other member", session: bob, want: service.ErrPermissionDenied},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			threadID, err := alice.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, 1)
+			threadID, err := alice.CreateThread(ctx, board.ID, "Topic", "Body")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := alice.CreateComment(ctx, threadID, 1, "A reply"); err != nil {
+			if err := alice.CreateComment(ctx, threadID, "A reply"); err != nil {
 				t.Fatal(err)
 			}
-			comments, _, err := store.ListCommentsPage(ctx, threadID, 1, 20)
+			comments, err := store.ListComments(ctx, threadID)
 			if err != nil || len(comments) != 1 {
-				t.Fatalf("ListCommentsPage() = %+v, %v", comments, err)
+				t.Fatalf("ListComments() = %+v, %v", comments, err)
 			}
 			if err := test.session.DeleteComment(ctx, comments[0].ID); !errors.Is(err, test.want) {
 				t.Errorf("DeleteComment() error = %v, want %v", err, test.want)

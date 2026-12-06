@@ -16,7 +16,7 @@ func newConversationForum(t *testing.T) testForum {
 	t.Helper()
 	f := newTestForum(t, "alice", "bob", "carol", "alicia")
 	ctx := context.Background()
-	alice, bob := f.conversations.NewSession(f.model("alice").user.ID), f.conversations.NewSession(f.model("bob").user.ID)
+	alice, bob := f.model("alice").session, f.model("bob").session
 	id, err := alice.StartConversation(ctx, "bob", "Lunch", "Fancy lunch?")
 	check(t, err)
 	check(t, bob.SendMessage(ctx, id, "Sure."))
@@ -30,7 +30,7 @@ func newConversationForum(t *testing.T) testForum {
 // conversationMessages returns the message bodies of one of alice's conversations.
 func conversationMessages(t *testing.T, m *sessionModel, id int) []string {
 	t.Helper()
-	messages, _, err := m.conversations.ListMessages(m.ctx, id, 1, 100)
+	messages, err := m.session.ListMessages(m.ctx, id)
 	check(t, err)
 	var bodies []string
 	for _, message := range messages {
@@ -113,7 +113,7 @@ func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 	if got, want := conversationMessages(t, m, 4), []string{"Fancy dinner?\nsecond line"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation 4 holds %q, want %q", got, want)
 	}
-	conversation, err := m.conversations.GetConversation(m.ctx, 4)
+	conversation, err := m.session.Conversation(m.ctx, 4)
 	check(t, err)
 	if conversation.Subject != "Dinner" {
 		t.Errorf("subject = %q, want Dinner", conversation.Subject)
@@ -141,7 +141,7 @@ func TestMsgWithEmptyBodyCreatesNothing(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "msg bob")
 	output := compose(m, "Dinner", ".")
-	if list, err := m.conversations.ListConversations(m.ctx); err != nil || len(list) != 3 {
+	if list, err := m.session.ListConversations(m.ctx); err != nil || len(list) != 3 {
 		t.Fatalf("empty message created a conversation: %+v (error %v)", list, err)
 	}
 	if !strings.Contains(output, service.ErrEmptyConversationMessage.Error()) {
@@ -153,7 +153,7 @@ func TestMsgCanBeCancelled(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "msg bob")
 	compose(m, "Dinner", "text", "/cancel")
-	list, err := m.conversations.ListConversations(m.ctx)
+	list, err := m.session.ListConversations(m.ctx)
 	check(t, err)
 	if m.compose != composeNone || m.draftDMRecipient != "" || len(list) != 3 {
 		t.Fatalf("cancel left state behind: compose=%v recipient=%q conversations=%d", m.compose, m.draftDMRecipient, len(list))

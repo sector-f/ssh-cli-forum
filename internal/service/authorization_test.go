@@ -6,49 +6,11 @@ import (
 )
 
 func TestValidateAccountAccess(t *testing.T) {
-	tests := []struct {
-		name   string
-		role   string
-		status string
-		want   error
-	}{
-		{name: "active member", role: RoleMember, status: StatusActive},
-		{name: "active administrator", role: RoleAdmin, status: StatusActive},
-		{name: "suspended member", role: RoleMember, status: StatusSuspended, want: ErrUserSuspended},
-		{name: "unknown status", role: RoleMember, status: "pending", want: ErrInvalidStatus},
-		{name: "unknown role", role: "moderator", status: StatusActive, want: ErrInvalidRole},
-		{name: "suspended status takes precedence", role: "moderator", status: StatusSuspended, want: ErrUserSuspended},
+	if err := ValidateAccountAccess(StatusActive); err != nil {
+		t.Errorf("active account: %v", err)
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			err := ValidateAccountAccess(test.role, test.status)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("ValidateAccountAccess(%q, %q) error = %v, want %v", test.role, test.status, err, test.want)
-			}
-		})
-	}
-}
-
-func TestUserHasExplicitCapabilities(t *testing.T) {
-	tests := []struct {
-		name       string
-		user       User
-		capability Capability
-		want       bool
-	}{
-		{name: "admin capability for admin", user: User{Role: RoleAdmin}, capability: CapabilityAdmin, want: true},
-		{name: "member cannot administer", user: User{Role: RoleMember}, capability: CapabilityAdmin},
-		{name: "unknown role cannot administer", user: User{Role: "moderator"}, capability: CapabilityAdmin},
-		{name: "unknown capability is denied", user: User{Role: RoleAdmin}, capability: Capability("root")},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := test.user.HasCapability(test.capability); got != test.want {
-				t.Fatalf("HasCapability(%q) = %t, want %t", test.capability, got, test.want)
-			}
-		})
+	if err := ValidateAccountAccess(StatusSuspended); !errors.Is(err, ErrUserSuspended) {
+		t.Errorf("suspended account error = %v, want %v", err, ErrUserSuspended)
 	}
 }
 
@@ -57,20 +19,17 @@ func TestRoomCanManage(t *testing.T) {
 	tests := []struct {
 		name string
 		user User
-		want error
+		want bool
 	}{
-		{name: "owner", user: User{ID: 10, Role: RoleMember}},
-		{name: "administrator", user: User{ID: 20, Role: RoleAdmin}},
-		{name: "other member", user: User{ID: 20, Role: RoleMember}, want: ErrPermissionDenied},
-		{name: "unknown role", user: User{ID: 20, Role: "moderator"}, want: ErrPermissionDenied},
-		{name: "unknown owner role", user: User{ID: 10, Role: "moderator"}, want: ErrPermissionDenied},
+		{name: "owner", user: User{ID: 10, Role: RoleMember}, want: true},
+		{name: "administrator", user: User{ID: 20, Role: RoleAdmin}, want: true},
+		{name: "other member", user: User{ID: 20, Role: RoleMember}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := room.CanManage(test.user)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("CanManage() error = %v, want %v", err, test.want)
+			if got := room.CanManage(test.user); got != test.want {
+				t.Fatalf("CanManage() = %t, want %t", got, test.want)
 			}
 		})
 	}

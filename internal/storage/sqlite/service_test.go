@@ -82,27 +82,27 @@ func TestForumWriteOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appSession := service.NewSession(1, store, store, store)
-	threadID, err := appSession.CreateThreadWithBody(ctx, "Test topic", "Initial post", board.ID, 1)
+	appSession := service.NewForum(store).Session(1)
+	threadID, err := appSession.CreateThread(ctx, board.ID, "Test topic", "Initial post")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := appSession.CreateComment(ctx, threadID, 1, "A reply"); err != nil {
+	if err := appSession.CreateComment(ctx, threadID, "A reply"); err != nil {
 		t.Fatal(err)
 	}
 
-	topics, total, err := store.ListThreadsPage(ctx, board.ID, 1, 20)
+	topics, err := store.ListThreads(ctx, board.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 1 || len(topics) != 1 || topics[0].ReplyCount != 1 {
-		t.Fatalf("unexpected topic listing: total=%d topics=%+v", total, topics)
+	if len(topics) != 1 || topics[0].ReplyCount != 1 {
+		t.Fatalf("unexpected topic listing: %+v", topics)
 	}
 
 	if err := appSession.DeleteThread(ctx, threadID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := appSession.GetThreadByID(ctx, threadID); err != service.ErrThreadNotFound {
+	if _, err := appSession.Thread(ctx, threadID); err != service.ErrThreadNotFound {
 		t.Fatalf("deleted topic lookup error = %v, want ErrThreadNotFound", err)
 	}
 }

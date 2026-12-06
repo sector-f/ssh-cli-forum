@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/pressly/goose/v3"
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 type Store struct {
@@ -103,3 +104,5 @@ func (s *Store) Backup(destination string) error {
 }
 
 func now() int64 { return time.Now().Unix() }
+
+var _ service.Store = (*Store)(nil)

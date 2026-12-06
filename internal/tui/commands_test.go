@@ -138,7 +138,7 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
 	admin.help([]string{"board", "archive"})
 	adminHelp := strings.Join(admin.output, "\n")
-	if !strings.Contains(adminHelp, "Usage: board archive <slug>") || !strings.Contains(adminHelp, "Permission: administrator") {
+	if !strings.Contains(adminHelp, "Usage: board archive <slug>") || !strings.Contains(adminHelp, "Administrators only.") {
 		t.Fatalf("subcommand help is missing registry metadata:\n%s", adminHelp)
 	}
 }

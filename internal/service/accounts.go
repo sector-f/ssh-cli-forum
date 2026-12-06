@@ -5,6 +5,8 @@ import (
 	"errors"
 	"regexp"
 	"time"
+
+	"github.com/sector-f/ssh-cli-forum/internal/token"
 )
 
 const (
@@ -13,19 +15,6 @@ const (
 )
 
 var validUsername = regexp.MustCompile("^[A-Za-z0-9_-]+$")
-
-// AccountService implements account and invitation use cases: it validates input
-// and delegates to its AccountStore. Invariants that must hold under concurrent
-// callers (invite redemption, first-admin bootstrap, keeping one active
-// administrator) are enforced by the store inside a transaction; see
-// AccountStore.
-type AccountService struct {
-	users AccountStore
-}
-
-func NewAccountService(users AccountStore) *AccountService {
-	return &AccountService{users: users}
-}
 
 func ValidateUsername(username string) error {
 	if username == SignupUsername || !validUsername.MatchString(username) {
@@ -40,43 +29,91 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
-func (s *AccountService) RegisterUser(ctx context.Context, username string, pubKey []byte, inviteCode string) error {
-	if err := ValidateUsername(username); err != nil {
+// UserProfile returns only information intended for other members to see.
+func (s *Session) UserProfile(ctx context.Context, username string) (UserProfile, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return UserProfile{}, err
+	}
+	user, err := s.forum.store.GetUserByUsername(ctx, username)
+	if err != nil {
+		return UserProfile{}, err
+	}
+	return publicUserProfile(user), nil
+}
+
+// ListUserProfiles is available to every active member. The administrative
+// account listing is ListUsers.
+func (s *Session) ListUserProfiles(ctx context.Context) ([]UserProfile, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	users, err := s.forum.store.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	profiles := make([]UserProfile, 0, len(users))
+	for _, user := range users {
+		profiles = append(profiles, publicUserProfile(user))
+	}
+	return profiles, nil
+}
+
+func publicUserProfile(user User) UserProfile {
+	return UserProfile{
+		Username:   user.Username,
+		Role:       user.Role,
+		JoinedAt:   user.CreatedAt,
+		LastSeenAt: user.LastSeenAt,
+	}
+}
+
+func (s *Session) ListUsers(ctx context.Context) ([]User, error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return s.forum.store.ListUsers(ctx)
+}
+
+func (s *Session) SetUserStatus(ctx context.Context, username, status string) error {
+	if _, err := s.requireAdmin(ctx); err != nil {
 		return err
 	}
-	if len(pubKey) == 0 {
-		return ErrUsernameInvalid
-	}
-	// Invite validity is enforced by the store in the same transaction as the
-	// insert.
-	return s.users.CreateUser(ctx, username, pubKey, inviteCode, RoleMember)
-}
-
-func (s *AccountService) BootstrapAdmin(ctx context.Context, username string, pubKey []byte) error {
-	if err := ValidateUsername(username); err != nil {
-		return err
-	}
-	if len(pubKey) == 0 {
-		return ErrUsernameInvalid
-	}
-	// The store rejects the call with ErrAdminExists if any admin exists.
-	return s.users.BootstrapAdmin(ctx, username, pubKey)
-}
-
-func (s *AccountService) CreateInvite(ctx context.Context, code string, expiresAt time.Time) error {
-	if code == "" {
-		return errors.New("invite code cannot be empty")
-	}
-	if !expiresAt.After(time.Now()) {
-		return errors.New("invite expiration must be in the future")
-	}
-	return s.users.CreateInvite(ctx, code, expiresAt)
-}
-
-func (s *AccountService) SetUserStatus(ctx context.Context, username, status string) error {
 	if err := ValidateUserStatus(status); err != nil {
 		return err
 	}
 	// The store enforces the last-active-admin rule atomically.
-	return s.users.SetUserStatus(ctx, username, status)
+	return s.forum.store.SetUserStatus(ctx, username, status)
+}
+
+// CreateInvite makes an invitation that is valid for ttl.
+func (s *Session) CreateInvite(ctx context.Context, ttl time.Duration) (Invite, error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return Invite{}, err
+	}
+	if ttl <= 0 {
+		return Invite{}, errors.New("invite duration must be positive")
+	}
+	code, err := token.New(12)
+	if err != nil {
+		return Invite{}, err
+	}
+	now := time.Now()
+	if err := s.forum.store.CreateInvite(ctx, code, now.Add(ttl)); err != nil {
+		return Invite{}, err
+	}
+	return Invite{Code: code, CreatedAt: now, ExpiresAt: now.Add(ttl)}, nil
+}
+
+func (s *Session) ListInvites(ctx context.Context) ([]Invite, error) {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return s.forum.store.ListInvites(ctx)
+}
+
+func (s *Session) RevokeInvite(ctx context.Context, code string) error {
+	if _, err := s.requireAdmin(ctx); err != nil {
+		return err
+	}
+	return s.forum.store.RevokeInvite(ctx, code)
 }

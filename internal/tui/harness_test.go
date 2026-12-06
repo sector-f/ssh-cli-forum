@@ -14,10 +14,9 @@ import (
 // testForum is a real SQLite store (a temp file) with an administrator named
 // admin and the given members. Tests run shell commands against it.
 type testForum struct {
-	t             *testing.T
-	store         *sqlite.Store
-	world         *service.WorldService
-	conversations *service.ConversationService
+	t     *testing.T
+	store *sqlite.Store
+	forum *service.Forum
 }
 
 func newTestForum(t *testing.T, members ...string) testForum {
@@ -42,8 +41,7 @@ func newTestForum(t *testing.T, members ...string) testForum {
 	}
 	return testForum{
 		t: t, store: store,
-		world:         service.NewWorldService(store, store, store),
-		conversations: service.NewConversationService(store, store),
+		forum: service.NewForum(store),
 	}
 }
 
@@ -51,11 +49,15 @@ func newTestForum(t *testing.T, members ...string) testForum {
 func (f testForum) model(username string) *sessionModel {
 	f.t.Helper()
 	ctx := context.Background()
-	user, err := f.store.GetUserByUsername(ctx, username)
+	session, err := f.forum.SessionFor(ctx, username)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return newSessionModel(ctx, user, f.store, f.store, f.store, f.world, f.conversations)
+	m, err := newSessionModel(ctx, session)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return m
 }
 
 // run executes one command line and returns what it printed.

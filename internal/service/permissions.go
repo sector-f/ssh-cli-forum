@@ -10,133 +10,135 @@ import (
 
 var ErrUnknownPermission = errors.New("unknown permission")
 
-// DefaultAudience is a rule's stance before its exceptions apply.
-type DefaultAudience int
+// Audience is a rule's stance before its exceptions apply.
+type Audience int
 
 const (
-	AudienceEveryone DefaultAudience = iota // any active member
-	AudienceNobody                          // closed: only privileged users pass
+	AudienceEveryone Audience = iota // any active member
+	AudienceNobody                   // closed: only admins and a type's privileged party pass
 )
 
-// AudienceRule names who — besides the admins and any privileged party a type
-// recognises — an action is open to. The zero value is {AudienceEveryone, nil},
-// so an object with no stored rule is open by default and no migration has to
-// backfill existing rows.
+// Rule says who an action is open to, besides admins and a type's privileged
+// party. The zero value is {AudienceEveryone, nil}, which is what a missing row
+// means: an object with no stored rule is open.
 //
 //	everyone                -> {AudienceEveryone, nil}
 //	nobody                  -> {AudienceNobody,   nil}
 //	only alice,bob          -> {AudienceNobody,   [alice,bob]}   // nobody-except
 //	everyone-except spammer -> {AudienceEveryone, [spammer]}
-type AudienceRule struct {
-	Base       DefaultAudience
+type Rule struct {
+	Base       Audience
 	Exceptions []int // user IDs that flip the base
 }
 
-// Allows reports whether userID satisfies the rule on its own — the base case the
-// decision falls back to after admin and any privileged party.
-func (r AudienceRule) Allows(userID int) bool {
-	excepted := false
-	for _, id := range r.Exceptions {
-		if id == userID {
-			excepted = true
-			break
-		}
-	}
+// Allows reports whether userID satisfies the rule on its own.
+func (r Rule) Allows(userID int) bool {
+	excepted := slices.Contains(r.Exceptions, userID)
 	if r.Base == AudienceEveryone {
 		return !excepted
 	}
 	return excepted // nobody, except these
 }
 
-// permissionRules holds an object's stored rules, keyed by permission key. A key
-// with no stored row reads as the zero AudienceRule (everyone), so absence is the
-// default and a lookup never fails.
-type permissionRules struct {
-	rules map[string]AudienceRule
-}
-
-func (p permissionRules) ruleFor(key string) AudienceRule { return p.rules[key] }
-
-// permHolder is any object that carries its own rules — the generic constraint for
-// a Permission's object. Embedding permissionRules satisfies it.
-type permHolder interface {
-	ruleFor(key string) AudienceRule
-}
-
-// Permission is one configurable permission of type T: a stable key (its storage
-// name and the word the user types), a human label, an optional privileged party
-// the type recognises, and the error used when the rule denies. The decision shape
-// — admin, or a privileged party, or the rule allows it — is written once, in
-// Check; a Permission supplies only what differs.
-type Permission[T permHolder] struct {
+// Permission names one configurable permission. ObjectType and Key are what is
+// stored in permission_rules (the object type is a stable string, deliberately
+// decoupled from the Go type name so a rename never orphans stored rows); Key is
+// also the word typed after `access`.
+type Permission struct {
+	ObjectType string
 	Key        string
 	Label      string
-	Privileged func(obj T, user User) bool // nil: only admins override the rule
-	Deny       error
 }
 
-// Check returns nil if user may do what this permission guards on obj, and Deny
-// otherwise.
-func (p Permission[T]) Check(obj T, user User) error {
-	switch {
-	case user.HasCapability(CapabilityAdmin):
-		return nil
-	case p.Privileged != nil && p.Privileged(obj, user):
-		return nil
-	case obj.ruleFor(p.Key).Allows(user.ID):
-		return nil
-	default:
-		return p.Deny
-	}
-}
+var (
+	RoomEnter = Permission{"room", "enter", "Who may enter this room"}
+	RoomPlace = Permission{"room", "place", "Who may place items here"}
+	BoardPost = Permission{"board", "post", "Who may post here"}
+	TopicPost = Permission{"thread", "post", "Who may post in this topic"}
+)
 
-// PermissionSet is every permission a type has, plus the object_type token its
-// rules are stored under. That token is the one place a type's persistence name is
-// written — a stable string, deliberately decoupled from the Go type name so a
-// rename never orphans stored rows. A type exposes its set from a Permissions
-// method, so the set is discoverable from the object.
-type PermissionSet[T permHolder] struct {
-	ObjectType string
-	Perms      []Permission[T]
-}
+// What `access` lists for each type.
+func (WorldRoom) Permissions() []Permission { return []Permission{RoomEnter, RoomPlace} }
+func (Board) Permissions() []Permission     { return []Permission{BoardPost} }
+func (Thread) Permissions() []Permission    { return []Permission{TopicPost} }
 
 // PermissionSetting is the resolved form of one rule that the terminal sees:
 // usernames, never user IDs.
 type PermissionSetting struct {
-	// Key identifies which permission this is; it matches the descriptor's Key.
+	// Key identifies which permission this is; it matches the Permission's Key.
 	Key string
 	// Label is the human-readable description shown when listing permissions.
 	Label string
 	// Base is the rule's default stance before exceptions are applied.
-	Base DefaultAudience
+	Base Audience
 	// Except names the members who flip the base stance, by username.
 	Except []string
 }
 
-// PermissionStore persists the rules of every permissioned object.
-type PermissionStore interface {
-	// RulesFor returns every stored rule for one object, keyed by permission. A
-	// permission with no row is simply absent from the map; the loader defaults it
-	// to the zero AudienceRule (everyone). This is the read path the object loaders
-	// use to fill their holders — enforcement never calls the store.
-	RulesFor(ctx context.Context, objectType string, objectID int) (map[string]AudienceRule, error)
-	// SetRule replaces the rule for one (objectType, objectID, permission). It is
-	// the only write path.
-	SetRule(ctx context.Context, objectType string, objectID int, permission string, rule AudienceRule) error
-	// DeleteRules removes every rule for an object (call when the object is
-	// deleted, so rows do not orphan — there are no cross-table foreign keys).
-	DeleteRules(ctx context.Context, objectType string, objectID int) error
+// check is the one decision: admins pass, a privileged party passes, otherwise
+// the stored rule decides, and deny is returned if it refuses. It loads the rule
+// itself, so it can't be skipped.
+func (s *Session) check(ctx context.Context, p Permission, objectID int, user User, privileged bool, deny error) error {
+	if user.IsAdmin() || privileged {
+		return nil
+	}
+	rule, err := s.forum.store.Rule(ctx, p.ObjectType, objectID, p.Key)
+	if err != nil {
+		return err
+	}
+	if rule.Allows(user.ID) {
+		return nil
+	}
+	return deny
 }
 
-// permissionSettings resolves each of obj's permissions and its current rule into
-// the form the terminal shows.
-func permissionSettings[T permHolder](ctx context.Context, users UserService, set PermissionSet[T], obj T) ([]PermissionSetting, error) {
-	settings := make([]PermissionSetting, 0, len(set.Perms))
-	for _, p := range set.Perms {
-		rule := obj.ruleFor(p.Key)
+// The only callers of check: one wrapper per permission.
+
+// canEnter reports whether user may step into the room. The commons has no owner
+// (OwnerID 0), which no real user has.
+func (s *Session) canEnter(ctx context.Context, user User, room WorldRoom) error {
+	return s.check(ctx, RoomEnter, room.ID, user, user.ID == room.OwnerID, ErrRoomEntryDenied)
+}
+
+// canPlace reports whether user may place an item in the room.
+func (s *Session) canPlace(ctx context.Context, user User, room WorldRoom) error {
+	return s.check(ctx, RoomPlace, room.ID, user, user.ID == room.OwnerID, ErrRoomClosed)
+}
+
+// canPost reports whether user may post in the board. An archived board accepts
+// nothing, from administrators too; a closed board is administrators-only.
+func (s *Session) canPost(ctx context.Context, user User, board Board) error {
+	if board.Status == BoardArchived {
+		return ErrBoardArchived
+	}
+	return s.check(ctx, BoardPost, board.ID, user, false, ErrBoardClosed)
+}
+
+// canReply reports whether user may reply in the thread: the board's rule
+// applies as well as the thread's own.
+func (s *Session) canReply(ctx context.Context, user User, thread Thread) error {
+	board, err := s.forum.store.GetBoardByID(ctx, thread.BoardID)
+	if err != nil {
+		return err
+	}
+	if err := s.canPost(ctx, user, board); err != nil {
+		return err
+	}
+	return s.check(ctx, TopicPost, thread.ID, user, false, ErrTopicLocked)
+}
+
+// settings resolves each permission's current rule into the form the terminal
+// shows.
+func (s *Session) settings(ctx context.Context, perms []Permission, objectID int) ([]PermissionSetting, error) {
+	settings := make([]PermissionSetting, 0, len(perms))
+	for _, p := range perms {
+		rule, err := s.forum.store.Rule(ctx, p.ObjectType, objectID, p.Key)
+		if err != nil {
+			return nil, err
+		}
 		setting := PermissionSetting{Key: p.Key, Label: p.Label, Base: rule.Base}
 		for _, id := range rule.Exceptions {
-			user, err := users.GetUserByID(ctx, id)
+			user, err := s.forum.store.GetUserByID(ctx, id)
 			if err != nil {
 				return nil, err
 			}
@@ -148,24 +150,134 @@ func permissionSettings[T permHolder](ctx context.Context, users UserService, se
 	return settings, nil
 }
 
-// setPermission stores a new rule for one permission of an object, after checking
-// that the type has that permission and that every named user exists. The caller
-// must already have checked the actor's manage right.
-func setPermission[T permHolder](ctx context.Context, store PermissionStore, users UserService, set PermissionSet[T], objectID int, key string, base DefaultAudience, except []string) error {
-	keys := make([]string, len(set.Perms))
-	for i, p := range set.Perms {
-		keys[i] = p.Key
-	}
-	if !slices.Contains(keys, key) {
+// setRule stores a new rule for one permission of an object, after checking that
+// the type has that permission and that every named user exists. The caller must
+// already have checked the actor's manage right.
+func (s *Session) setRule(ctx context.Context, perms []Permission, objectID int, key string, base Audience, except []string) error {
+	i := slices.IndexFunc(perms, func(p Permission) bool { return p.Key == key })
+	if i < 0 {
+		keys := make([]string, len(perms))
+		for j, p := range perms {
+			keys[j] = p.Key
+		}
 		return fmt.Errorf("%w %q (expected: %s)", ErrUnknownPermission, key, strings.Join(keys, ", "))
 	}
-	rule := AudienceRule{Base: base}
+	rule := Rule{Base: base}
 	for _, name := range except {
-		user, err := users.GetUserByUsername(ctx, name)
+		user, err := s.forum.store.GetUserByUsername(ctx, name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		rule.Exceptions = append(rule.Exceptions, user.ID)
 	}
-	return store.SetRule(ctx, set.ObjectType, objectID, key, rule)
+	return s.forum.store.SetRule(ctx, perms[i].ObjectType, objectID, key, rule)
+}
+
+// RoomPermissions lists a room's permissions and their current rules. Any
+// active member may read them; changing them needs the manage right.
+func (s *Session) RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	return s.settings(ctx, room.Permissions(), roomID)
+}
+
+// SetRoomPermission changes one of a room's rules.
+func (s *Session) SetRoomPermission(ctx context.Context, roomID int, key string, base Audience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if !room.CanManage(user) {
+		return ErrPermissionDenied
+	}
+	s.forum.admission.Lock()
+	defer s.forum.admission.Unlock()
+	if err := s.setRule(ctx, room.Permissions(), roomID, key, base, except); err != nil {
+		return err
+	}
+	// Presence must stay honest: anyone inside who the new rule keeps out is
+	// removed, which ends their subscription so they stop hearing the room and
+	// can no longer say anything in it. Owners and administrators always pass
+	// canEnter, so they are never evicted. Only the enter rule can evict (place
+	// leaves canEnter unchanged), so this runs after every rule change. It all
+	// runs under admission, which keeps a concurrent JoinRoom from slipping in
+	// after the occupant snapshot.
+	var evict []int
+	for _, occupant := range s.forum.hub.Occupants(roomID) {
+		occupantUser, err := s.forum.store.GetUserByID(ctx, occupant.UserID)
+		if err != nil {
+			return err
+		}
+		if s.canEnter(ctx, occupantUser, room) != nil {
+			evict = append(evict, occupant.UserID)
+		}
+	}
+	s.forum.hub.EvictUsers(roomID, evict)
+	return nil
+}
+
+// BoardPermissions lists a board's permissions and their current rules. Any
+// active member may read them; changing them needs the manage right.
+func (s *Session) BoardPermissions(ctx context.Context, boardID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	board, err := s.forum.store.GetBoardByID(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	return s.settings(ctx, board.Permissions(), boardID)
+}
+
+// SetBoardPermission changes one of a board's rules.
+func (s *Session) SetBoardPermission(ctx context.Context, boardID int, key string, base Audience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	board, err := s.forum.store.GetBoardByID(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if !board.CanManage(user) {
+		return ErrPermissionDenied
+	}
+	return s.setRule(ctx, board.Permissions(), boardID, key, base, except)
+}
+
+// TopicPermissions lists a topic's permissions and their current rules.
+func (s *Session) TopicPermissions(ctx context.Context, topicID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	thread, err := s.forum.store.GetThreadByID(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	return s.settings(ctx, thread.Permissions(), topicID)
+}
+
+// SetTopicPermission changes one of a topic's rules.
+func (s *Session) SetTopicPermission(ctx context.Context, topicID int, key string, base Audience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	thread, err := s.forum.store.GetThreadByID(ctx, topicID)
+	if err != nil {
+		return err
+	}
+	if !thread.CanManage(user) {
+		return ErrPermissionDenied
+	}
+	return s.setRule(ctx, thread.Permissions(), topicID, key, base, except)
 }

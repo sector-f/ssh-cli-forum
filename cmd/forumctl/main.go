@@ -124,7 +124,7 @@ func adminCommand() *cobra.Command {
 				if err := migrate(s); err != nil {
 					return err
 				}
-				if err := service.NewAccountService(s).BootstrapAdmin(cmd.Context(), username, key.Marshal()); err != nil {
+				if err := service.NewForum(s).BootstrapAdmin(cmd.Context(), username, key.Marshal()); err != nil {
 					return err
 				}
 				fmt.Printf("Created initial administrator account: %s\n", username)

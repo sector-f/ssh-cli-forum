@@ -25,11 +25,11 @@ func newPermissionsFixture(t *testing.T) permissionsFixture {
 		t.Fatal(err)
 	}
 	alice := f.model("alice")
-	board, err := alice.boards.GetBoardBySlug(ctx, "general")
+	board, err := alice.session.BoardBySlug(ctx, "general")
 	if err != nil {
 		t.Fatal(err)
 	}
-	topicID, err := alice.boards.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, alice.user.ID)
+	topicID, err := alice.session.CreateThread(ctx, board.ID, "Topic", "Body")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +80,11 @@ func TestAccessLocksATopic(t *testing.T) {
 		t.Errorf("access post nobody = %q, want %q", got, want)
 	}
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this topic: closed.")
-	run(bob, "reply")
-	expectOutput(t, "member's reply", compose(bob, "Hello", "."), service.ErrTopicLocked.Error())
+	// The refusal comes before the member types anything.
+	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrTopicLocked.Error())
+	if bob.compose != composeNone {
+		t.Error("a refused 'reply' still started composing")
+	}
 	run(admin, "reply")
 	expectOutput(t, "admin's reply", compose(admin, "Hello", "."), "Reply posted.")
 }
@@ -147,7 +150,7 @@ func TestAccessClosesARoom(t *testing.T) {
 	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room/")
 
 	roomID := alice.worldRoomIDAt(t, room)
-	if _, err := bob.world.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
+	if _, err := bob.session.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
 		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
 	}
 	for name, model := range map[string]*sessionModel{"owner": alice, "administrator": admin} {
@@ -167,13 +170,13 @@ func TestCommonsEntry(t *testing.T) {
 	f := newPermissionsFixture(t)
 	bob, admin := f.model("bob"), f.model("admin")
 
-	if err := bob.world.CanEnterRoom(bob.ctx, service.WorldCommonsID); err != nil {
+	if err := bob.session.CanEnterRoom(bob.ctx, service.WorldCommonsID); err != nil {
 		t.Fatalf("commons is closed by default: %v", err)
 	}
 	run(admin, "cd /chat")
 	run(admin, "access enter nobody")
 	expectOutput(t, "member's cd", run(bob, "cd /chat"), service.ErrRoomEntryDenied.Error())
-	if err := admin.world.CanEnterRoom(admin.ctx, service.WorldCommonsID); err != nil {
+	if err := admin.session.CanEnterRoom(admin.ctx, service.WorldCommonsID); err != nil {
 		t.Errorf("administrator was refused: %v", err)
 	}
 }

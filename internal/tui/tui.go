@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,12 +29,9 @@ const (
 )
 
 type sessionModel struct {
-	ctx           context.Context
-	users         service.UserSession
-	boards        service.BoardSession
-	world         service.WorldAccess
-	conversations service.ConversationAccess
-	user          service.User
+	ctx     context.Context
+	session *service.Session
+	user    service.User
 
 	location       *pathNode
 	filesystemRoot *pathNode
@@ -53,42 +51,43 @@ type sessionModel struct {
 
 	draftConversationID int
 
-	worldRoomID     int
-	worldEvents     <-chan service.WorldMessage
-	worldCancel     func()
-	worldGeneration uint64
-	windowWidth     int
-	windowHeight    int
+	worldRoomID  int
+	presence     *service.Presence
+	windowWidth  int
+	windowHeight int
 }
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
-	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
+func NewProgram(sess ssh.Session, forum *service.Forum) (*tea.Program, error) {
+	session, err := forum.SessionFor(sess.Context(), sess.User())
 	if err != nil {
-		return nil, fmt.Errorf("load account: %w", err)
-	}
-	if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
 		return nil, err
 	}
-	m := newSessionModel(sess.Context(), user, userService, boardService, permissionStore, worldService, conversationService)
+	m, err := newSessionModel(sess.Context(), session)
+	if err != nil {
+		return nil, err
+	}
 	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
 // newSessionModel builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newSessionModel(ctx context.Context, user service.User, userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) *sessionModel {
+func newSessionModel(ctx context.Context, session *service.Session) (*sessionModel, error) {
+	user, err := session.Me(ctx)
+	if err != nil {
+		return nil, err
+	}
 	input := textinput.New()
 	input.Prompt = user.Username + "@community:/> "
 	input.Focus()
 	input.CharLimit = 4096
 	input.Width = 100
 
-	appSession := service.NewSession(user.ID, userService, boardService, permissionStore)
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &sessionModel{
-		ctx: ctx, users: appSession, boards: appSession, world: worldService.NewSession(user.ID), conversations: conversationService.NewSession(user.ID), user: user,
+		ctx: ctx, session: session, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
@@ -99,12 +98,12 @@ func newSessionModel(ctx context.Context, user service.User, userService service
 			"",
 			"Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.",
 		},
-	}
+	}, nil
 }
 
-func Handler(userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
+func Handler(forum *service.Forum) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, userService, boardService, permissionStore, worldService, conversationService)
+		program, err := NewProgram(sess, forum)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil
@@ -116,19 +115,19 @@ func Handler(userService service.UserService, boardService service.BoardService,
 func (m *sessionModel) Init() tea.Cmd { return tea.Batch(textinput.Blink, m.drainOutput()) }
 
 type worldEventMsg struct {
-	generation uint64
-	message    service.WorldMessage
-	ok         bool
+	presence *service.Presence
+	message  service.WorldMessage
+	ok       bool
 }
 
 // outputFlushedMsg reports that the in-flight tea.Println batch has finished, so
 // the next batch of buffered output may be printed. See drainOutput.
 type outputFlushedMsg struct{}
 
-func waitForWorldMessage(generation uint64, events <-chan service.WorldMessage) tea.Cmd {
+func waitForWorldMessage(presence *service.Presence) tea.Cmd {
 	return func() tea.Msg {
-		message, ok := <-events
-		return worldEventMsg{generation: generation, message: message, ok: ok}
+		message, ok := <-presence.Events
+		return worldEventMsg{presence: presence, message: message, ok: ok}
 	}
 }
 
@@ -157,9 +156,9 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cancelComposition()
 				return m.withOutput(nil)
 			}
-			if m.worldCancel != nil {
-				m.worldCancel()
-				m.worldCancel = nil
+			if m.presence != nil {
+				m.presence.Leave()
+				m.presence = nil
 			}
 			return m, tea.Quit
 		case tea.KeyUp:
@@ -212,16 +211,15 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // ended. It is separate from Update so its formatting and sanitisation can be
 // tested directly.
 func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
-	if msg.generation != m.worldGeneration {
-		return nil
+	if msg.presence != m.presence {
+		return nil // a presence this terminal already replaced or left
 	}
 	if !msg.ok {
-		// A subscription this terminal ended itself (syncWorldPresence) arrives
-		// with a stale generation and was dropped above. One that closes at the
-		// current generation while we are in a room means the room dropped us:
-		// we may no longer enter it. Session shutdown also lands here; moving a
-		// terminal that is going away is harmless.
-		if m.worldRoomID != 0 {
+		// A presence that closes while it is still the current one and was not
+		// left on purpose means the room dropped us: we may no longer enter it.
+		// Session shutdown also lands here; moving a terminal that is going
+		// away is harmless.
+		if m.presence.Evicted() {
 			if node, ok := m.currentWorldRoomNode(); ok && node.Parent() != nil {
 				m.location = node.Parent()
 			}
@@ -229,8 +227,7 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 			m.input.Prompt = m.currentPrompt()
 		}
 		m.worldRoomID = 0
-		m.worldEvents = nil
-		m.worldCancel = nil
+		m.presence = nil
 		return nil
 	}
 	// Strip control characters from the event text BEFORE it reaches addOutput.
@@ -251,7 +248,7 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 	default: // WorldEventSay
 		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
 	}
-	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
+	return waitForWorldMessage(m.presence)
 }
 
 // maxCommandHistory bounds the retained command history. It is the one
@@ -397,9 +394,17 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
-	// Refresh the acting user once for this command so the capability checks
-	// below read a current account without each hitting the database.
-	m.refreshActor()
+	// Refresh the acting user once for this command so the admin check below
+	// reads a current account without hitting the database again. A member who
+	// can no longer act is disconnected.
+	if err := m.refreshActor(); err != nil {
+		if errors.Is(err, service.ErrUserSuspended) {
+			m.addOutput("Your account is suspended.")
+		} else {
+			m.fail(err)
+		}
+		return true, nil
+	}
 
 	cmd, ok := m.lookupContextCommand(args[0])
 	if !ok {
@@ -407,10 +412,6 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
-	// Authorize the command before inspecting its subcommands or arguments. This
-	// keeps an unauthorized user from distinguishing a real subcommand from a
-	// typo: "board list" and "board frobnicate" both report permission denied
-	// rather than one of them leaking the set of valid subcommands.
 	if !m.commandAllowed(cmd) {
 		m.fail(service.ErrPermissionDenied)
 		return false, nil
@@ -432,13 +433,6 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		prefix = cmd.Name
 		cmd = subcommand
 		cmdArgs = cmdArgs[1:]
-
-		// A subcommand may require capabilities beyond its parent's; the parent
-		// check above does not cover those.
-		if !m.commandAllowed(cmd) {
-			m.fail(service.ErrPermissionDenied)
-			return false, nil
-		}
 	}
 
 	if err := cmd.validateArgs(cmdArgs); err != nil {
@@ -475,11 +469,7 @@ func (m *sessionModel) help(args []string) {
 			m.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
 			return
 		}
-		if !m.commandAllowed(cmd, subcommand) {
-			m.fail(service.ErrPermissionDenied)
-			return
-		}
-		subcommand.Capabilities = combineCommandCapabilities(cmd, subcommand)
+		subcommand.AdminOnly = cmd.AdminOnly
 		m.writeCommandHelp(subcommand, cmd.Name)
 		return
 	}
@@ -487,14 +477,11 @@ func (m *sessionModel) help(args []string) {
 	if len(cmd.Subcommands) > 0 {
 		m.addOutput(cmd.Name + " — " + cmd.Description)
 		m.addOutput("Usage: " + cmd.Name + " <subcommand>")
-		if len(cmd.Capabilities) > 0 {
-			m.addOutput("Permission: " + strings.Join(commandCapabilityNames(cmd.Capabilities), ", "))
+		if cmd.AdminOnly {
+			m.addOutput("Administrators only.")
 		}
 		m.addOutput("Subcommands:")
 		for _, subcommand := range cmd.Subcommands {
-			if !m.commandAllowed(cmd, subcommand) {
-				continue
-			}
 			m.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
 		}
 		return
@@ -549,9 +536,6 @@ func (m *sessionModel) writeCommandGroups(commands []command) {
 			}
 			if len(cmd.Subcommands) > 0 {
 				for _, subcommand := range cmd.Subcommands {
-					if !m.commandAllowed(cmd, subcommand) {
-						continue
-					}
 					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
 				}
 				continue
@@ -575,8 +559,8 @@ func (m *sessionModel) writeCommandHelp(cmd command, prefix string) {
 	if len(cmd.Aliases) > 0 {
 		m.addOutput("Aliases: " + strings.Join(cmd.Aliases, ", "))
 	}
-	if len(cmd.Capabilities) > 0 {
-		m.addOutput("Permission: " + strings.Join(commandCapabilityNames(cmd.Capabilities), ", "))
+	if cmd.AdminOnly {
+		m.addOutput("Administrators only.")
 	}
 	for _, arg := range cmd.Arguments {
 		m.addOutput(fmt.Sprintf("  %s: %s", arg.Name, arg.Description))
@@ -615,7 +599,7 @@ func (m *sessionModel) listLocation(args []string) {
 const recentTopicLimit = 100
 
 func (m *sessionModel) listRecentTopics() {
-	threads, err := m.boards.RecentThreads(m.ctx, recentTopicLimit)
+	threads, err := m.session.RecentThreads(m.ctx, recentTopicLimit)
 	if err != nil {
 		m.fail(err)
 		return
@@ -685,17 +669,8 @@ func (m *sessionModel) startNewTopic() {
 		m.addOutput("'new' is only available inside a board.")
 		return
 	}
-	board, err := m.boards.GetBoardByID(m.ctx, currentBoard.id)
-	if err != nil {
-		m.fail(err)
-		return
-	}
 	// Refuse before the member writes anything; the service checks again on save.
-	if board.Status == service.BoardArchived {
-		m.fail(service.ErrBoardArchived)
-		return
-	}
-	if err := board.CanPost(m.user); err != nil {
+	if err := m.session.CanCreateThread(m.ctx, currentBoard.id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -711,7 +686,8 @@ func (m *sessionModel) startReply() {
 		m.addOutput("'reply' is only available inside a topic.")
 		return
 	}
-	if _, err := m.boards.GetThreadByID(m.ctx, thread.id); err != nil {
+	// Refuse before the member writes anything; the service checks again on save.
+	if err := m.session.CanReply(m.ctx, thread.id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -769,12 +745,12 @@ func (m *sessionModel) finishComposition() {
 			m.fail(fmt.Errorf("new is only available inside a board"))
 			break
 		}
-		threadID, err := m.boards.CreateThreadWithBody(m.ctx, m.draftTitle, body, board.id, m.user.ID)
+		threadID, err := m.session.CreateThread(m.ctx, board.id, m.draftTitle, body)
 		if err != nil {
 			m.fail(err)
 			break
 		}
-		if _, err := m.boards.GetThreadByID(m.ctx, threadID); err != nil {
+		if _, err := m.session.Thread(m.ctx, threadID); err != nil {
 			m.fail(err)
 			break
 		}
@@ -787,7 +763,7 @@ func (m *sessionModel) finishComposition() {
 		m.location = target
 		m.showCurrent()
 	case composeReplyBody:
-		err := m.boards.CreateComment(m.ctx, m.draftThreadID, m.user.ID, body)
+		err := m.session.CreateComment(m.ctx, m.draftThreadID, body)
 		if err != nil {
 			m.fail(err)
 		} else {
@@ -815,7 +791,7 @@ func (m *sessionModel) deleteOwnTopic(args []string) {
 		m.fail(err)
 		return
 	}
-	if err := m.boards.DeleteThread(m.ctx, id); err != nil {
+	if err := m.session.DeleteThread(m.ctx, id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -831,7 +807,7 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 		m.addOutput("Invalid reply ID.")
 		return
 	}
-	if err := m.boards.DeleteComment(m.ctx, id); err != nil {
+	if err := m.session.DeleteComment(m.ctx, id); err != nil {
 		m.fail(err)
 		return
 	}

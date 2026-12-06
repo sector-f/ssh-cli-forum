@@ -94,11 +94,11 @@ func (m *sessionModel) lookWorldRoom() {
 }
 
 func (m *sessionModel) sayInWorldRoom(args []string) {
-	room, ok := m.requireWorldRoom()
-	if !ok {
+	if m.presence == nil {
+		m.addOutput("You are not in a room.")
 		return
 	}
-	if err := m.world.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := m.presence.Say(m.ctx, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 	}
 }
@@ -108,7 +108,7 @@ func (m *sessionModel) placeWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
+	if err := m.session.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
 		m.fail(err)
 		return
 	}
@@ -120,7 +120,7 @@ func (m *sessionModel) describeWorldRoom(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := m.session.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 		return
 	}
@@ -132,7 +132,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[0])
+	item, err := m.session.Item(m.ctx, room.id, args[0])
 	if err != nil {
 		m.fail(err)
 		return
@@ -148,7 +148,7 @@ func (m *sessionModel) removeWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.DeleteItem(m.ctx, room.id, args[0]); err != nil {
+	if err := m.session.DeleteItem(m.ctx, room.id, args[0]); err != nil {
 		m.fail(err)
 		return
 	}
@@ -164,23 +164,20 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	if roomID == m.worldRoomID {
 		return nil
 	}
-	if m.worldCancel != nil {
-		m.worldCancel()
-		m.worldCancel = nil
+	if m.presence != nil {
+		m.presence.Leave()
+		m.presence = nil
 	}
-	m.worldGeneration++
-	m.worldEvents = nil
 	m.worldRoomID = roomID
 	if roomID == 0 {
 		return nil
 	}
-	subscription, err := m.world.JoinRoom(m.ctx, roomID)
+	presence, err := m.session.JoinRoom(m.ctx, roomID)
 	if err != nil {
 		m.worldRoomID = 0
 		m.fail(err)
 		return nil
 	}
-	m.worldEvents = subscription.Events
-	m.worldCancel = subscription.Cancel
-	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
+	m.presence = presence
+	return waitForWorldMessage(presence)
 }

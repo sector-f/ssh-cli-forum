@@ -30,15 +30,15 @@ func TestNewRoomsAreClosedToItemsAndTheCommonsIsOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules, err := store.RulesFor(ctx, "room", room.ID)
+	rule, err := store.Rule(ctx, "room", room.ID, "place")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rules["place"].Allows(stranger) {
+	if rule.Allows(stranger) {
 		t.Error("a new member's room accepts other people's items, want closed")
 	}
-	commons, err := store.RulesFor(ctx, "room", 1)
-	if err != nil || !commons["place"].Allows(stranger) {
-		t.Errorf("commons rules = %+v, %v, want open to placement", commons, err)
+	commons, err := store.Rule(ctx, "room", 1, "place")
+	if err != nil || !commons.Allows(stranger) {
+		t.Errorf("commons rule = %+v, %v, want open to placement", commons, err)
 	}
 }

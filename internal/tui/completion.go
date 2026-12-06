@@ -40,7 +40,9 @@ func (m *sessionModel) completeInput() {
 	}
 	// Refresh the acting user once for this completion so command visibility
 	// reflects the current account without a database read per candidate.
-	m.refreshActor()
+	if m.refreshActor() != nil {
+		return
+	}
 	candidates := m.completionOptions(context.Before, context.Prefix)
 	if len(candidates) == 0 {
 		return
@@ -196,14 +198,12 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 		if len(precedingArgs) == 0 {
 			var options []completionCandidate
 			for _, subcommand := range cmd.Subcommands {
-				if m.commandAllowed(cmd, subcommand) {
-					options = append(options, completionCandidate{Value: subcommand.Name})
-				}
+				options = append(options, completionCandidate{Value: subcommand.Name})
 			}
 			return matchingCompletionCandidates(options, prefix)
 		}
 		subcommand, found := lookupSubcommand(cmd, precedingArgs[0])
-		if !found || !m.commandAllowed(cmd, subcommand) {
+		if !found {
 			return nil
 		}
 		cmd = subcommand
@@ -301,9 +301,7 @@ func completeHelpSubcommands(m *sessionModel, preceding []string, _ string) ([]c
 	}
 	options := make([]completionCandidate, 0, len(cmd.Subcommands))
 	for _, subcommand := range cmd.Subcommands {
-		if m.commandAllowed(cmd, subcommand) {
-			options = append(options, completionCandidate{Value: subcommand.Name})
-		}
+		options = append(options, completionCandidate{Value: subcommand.Name})
 	}
 	return options, nil
 }
@@ -339,7 +337,7 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 }
 
 func completeRecentTopicIDs(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	topics, err := m.boards.RecentThreads(m.ctx, recentTopicLimit)
+	topics, err := m.session.RecentThreads(m.ctx, recentTopicLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +349,7 @@ func completeRecentTopicIDs(m *sessionModel, _ []string, _ string) ([]completion
 }
 
 func completeActiveInviteCodes(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
-	invites, err := m.users.ListInvites(m.ctx)
+	invites, err := m.session.ListInvites(m.ctx)
 	if err != nil {
 		return nil, err
 	}

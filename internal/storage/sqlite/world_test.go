@@ -22,28 +22,22 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	addTestUser(t, store, "alice", service.RoleMember)
 	addTestUser(t, store, "bob", service.RoleMember)
 
-	world := service.NewWorldService(store, store, store)
-	alice := world.NewSession(1)
-	bob := world.NewSession(2)
+	forum := service.NewForum(store)
+	alice := forum.Session(1)
+	bob := forum.Session(2)
 	workshop, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// A second SSH session for the same account must not be able to speak
-	// in a room that only the first session has entered.
 	alicePresence, err := alice.JoinRoom(ctx, workshop.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer alicePresence.Cancel()
+	defer alicePresence.Leave()
 	<-alicePresence.Events // alice's own enter event
-	otherAliceSession := world.NewSession(1)
-	if err := otherAliceSession.Say(ctx, workshop.ID, "ghost message"); err != service.ErrPermissionDenied {
-		t.Fatalf("unjoined session Say() error = %v, want permission denied", err)
-	}
-	if err := alice.Say(ctx, workshop.ID, "hello"); err != nil {
-		t.Fatalf("joined session could not speak: %v", err)
+	if err := alicePresence.Say(ctx, "hello"); err != nil {
+		t.Fatalf("present member could not speak: %v", err)
 	}
 	select {
 	case message := <-alicePresence.Events:
@@ -51,7 +45,20 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 			t.Fatalf("room message = %+v, want alice: hello", message)
 		}
 	default:
-		t.Fatal("joined session did not receive its room message")
+		t.Fatal("present member did not receive its room message")
+	}
+
+	// Leaving ends the presence: it can no longer speak, and was not evicted.
+	leaving, err := alice.JoinRoom(ctx, workshop.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaving.Leave()
+	if err := leaving.Say(ctx, "ghost message"); err != service.ErrPermissionDenied {
+		t.Fatalf("Say after Leave error = %v, want permission denied", err)
+	}
+	if leaving.Evicted() {
+		t.Error("a presence that was left on purpose reports it was evicted")
 	}
 
 	if err := alice.CreateItem(ctx, workshop.ID, "strange device", "A device with unfamiliar markings."); err != nil {
@@ -84,8 +91,8 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	}
 	ctx := context.Background()
 	addTestUser(t, store, "alice", service.RoleMember)
-	world := service.NewWorldService(store, store, store)
-	alice := world.NewSession(1)
+	forum := service.NewForum(store)
+	alice := forum.Session(1)
 	room, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -55,17 +56,15 @@ func Run(cfg Config) error {
 		}
 	}()
 
-	world := service.NewWorldService(store, store, store)
-	conversations := service.NewConversationService(store, store)
-	accounts := service.NewAccountService(store)
+	forum := service.NewForum(store)
 
 	server, err := wish.NewServer(
 		wish.WithAddress(cfg.ListenAddress),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
-		wish.WithPublicKeyAuth(authHandler(logger, store)),
+		wish.WithPublicKeyAuth(authHandler(logger, forum)),
 		wish.WithMiddleware(
-			bubbletea.MiddlewareWithProgramHandler(tui.Handler(store, store, store, world, conversations), termenv.Ascii),
-			signupMiddleware(logger, accounts),
+			bubbletea.MiddlewareWithProgramHandler(tui.Handler(forum), termenv.Ascii),
+			signupMiddleware(logger, forum),
 			loggingMiddleware(logger),
 			activeterm.Middleware(),
 		),
@@ -82,7 +81,7 @@ func Run(cfg Config) error {
 	return nil
 }
 
-func authHandler(logger *zap.Logger, users service.UserAuthenticator) ssh.PublicKeyHandler {
+func authHandler(logger *zap.Logger, forum *service.Forum) ssh.PublicKeyHandler {
 	return func(ctx ssh.Context, key ssh.PublicKey) bool {
 		username := ctx.User()
 		logger.With(
@@ -94,18 +93,14 @@ func authHandler(logger *zap.Logger, users service.UserAuthenticator) ssh.Public
 		if username == service.SignupUsername {
 			return true
 		}
-		user, authenticated, err := users.AuthenticateUser(ctx, username, key.Marshal())
+		user, err := forum.Authenticate(ctx, username, key.Marshal())
 		if err != nil {
-			logger.Error("Failed to authenticate user", zap.Error(err))
+			if !errors.Is(err, service.ErrPermissionDenied) && !errors.Is(err, service.ErrUserSuspended) {
+				logger.Error("Failed to authenticate user", zap.Error(err))
+			}
 			return false
 		}
-		if !authenticated {
-			return false
-		}
-		if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
-			return false
-		}
-		if err := users.UpdateLastSeen(ctx, user.ID); err != nil {
+		if err := forum.RecordLogin(ctx, user.ID); err != nil {
 			// Recording the login is best effort; it must never lock a member out.
 			logger.Error("Failed to update last-seen timestamp", zap.Error(err))
 		}
@@ -136,14 +131,14 @@ func loggingMiddleware(logger *zap.Logger) wish.Middleware {
 	}
 }
 
-func signupMiddleware(logger *zap.Logger, accounts *service.AccountService) wish.Middleware {
+func signupMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {
 	return func(next ssh.Handler) ssh.Handler {
 		return func(sess ssh.Session) {
 			if sess.User() != service.SignupUsername {
 				next(sess)
 				return
 			}
-			if err := handleSignup(logger, sess, accounts); err != nil {
+			if err := handleSignup(logger, sess, forum); err != nil {
 				fmt.Fprintf(sess, "Error: %s\r\n", err)
 				_ = sess.Exit(1)
 				return

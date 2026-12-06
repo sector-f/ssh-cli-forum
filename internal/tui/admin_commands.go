@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/sector-f/ssh-cli-forum/internal/token"
 )
 
 func (m *sessionModel) listAdminBoards() {
@@ -17,15 +15,15 @@ func (m *sessionModel) createAdminBoard(args []string) {
 	if len(args) > 2 {
 		description = strings.Join(args[2:], " ")
 	}
-	if err := m.boards.CreateBoard(m.ctx, args[0], args[1], description); err != nil {
+	if err := m.session.CreateBoard(m.ctx, args[0], args[1], description); err != nil {
 		m.fail(err)
 		return
 	}
 	m.addOutput("Board created: " + args[0])
 }
 
-func (m *sessionModel) setAdminBoardStatus(args []string, status string) {
-	if err := m.boards.SetBoardStatus(m.ctx, args[0], status); err != nil {
+func (m *sessionModel) archiveAdminBoard(args []string) {
+	if err := m.session.ArchiveBoard(m.ctx, args[0]); err != nil {
 		m.fail(err)
 		return
 	}
@@ -33,7 +31,7 @@ func (m *sessionModel) setAdminBoardStatus(args []string, status string) {
 }
 
 func (m *sessionModel) listAdminInvites() {
-	invites, err := m.users.ListInvites(m.ctx)
+	invites, err := m.session.ListInvites(m.ctx)
 	if err != nil {
 		m.fail(err)
 		return
@@ -53,24 +51,17 @@ func (m *sessionModel) createAdminInvite(args []string) {
 		}
 		duration = d
 	}
-	if duration <= 0 {
-		m.addOutput("Invite duration must be positive.")
-		return
-	}
-	code, err := token.New(12)
-	if err == nil {
-		err = m.users.CreateInvite(m.ctx, code, time.Now().Add(duration))
-	}
+	invite, err := m.session.CreateInvite(m.ctx, duration)
 	if err != nil {
 		m.fail(err)
 		return
 	}
-	m.addOutput("Invitation created: " + code)
-	m.addOutput("Expires: " + time.Now().Add(duration).Format(time.RFC3339))
+	m.addOutput("Invitation created: " + invite.Code)
+	m.addOutput("Expires: " + invite.ExpiresAt.Format(time.RFC3339))
 }
 
 func (m *sessionModel) revokeAdminInvite(args []string) {
-	if err := m.users.RevokeInvite(m.ctx, args[0]); err != nil {
+	if err := m.session.RevokeInvite(m.ctx, args[0]); err != nil {
 		m.fail(err)
 		return
 	}
@@ -78,7 +69,7 @@ func (m *sessionModel) revokeAdminInvite(args []string) {
 }
 
 func (m *sessionModel) setAdminUserStatus(args []string, status string) {
-	if err := m.users.SetUserStatus(m.ctx, args[0], status); err != nil {
+	if err := m.session.SetUserStatus(m.ctx, args[0], status); err != nil {
 		m.fail(err)
 		return
 	}
@@ -86,7 +77,7 @@ func (m *sessionModel) setAdminUserStatus(args []string, status string) {
 }
 
 func (m *sessionModel) listUsers() {
-	users, err := m.users.ListUsers(m.ctx)
+	users, err := m.session.ListUsers(m.ctx)
 	if err != nil {
 		m.fail(err)
 		return
