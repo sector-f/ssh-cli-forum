@@ -120,8 +120,6 @@ type BoardListing struct {
 }
 
 type Board struct {
-	permissionRules // filled by Session.GetBoardByID
-
 	ID          int
 	Slug        string
 	Name        string
@@ -142,8 +140,6 @@ type ThreadListing struct {
 }
 
 type Thread struct {
-	permissionRules // filled by Session.GetThreadByID
-
 	ID             int
 	BoardID        int
 	Title          string

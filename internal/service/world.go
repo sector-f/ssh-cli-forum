@@ -43,8 +43,6 @@ var nextWorldSessionID atomic.Uint64
 
 // WorldRoom is a member's personal room (OwnerID set) or the commons (OwnerID 0).
 type WorldRoom struct {
-	permissionRules // filled by Session.room
-
 	ID          int
 	OwnerID     int
 	Owner       string
@@ -59,35 +57,6 @@ func (r WorldRoom) Title() string {
 	}
 	return r.Owner + "'s room"
 }
-
-var roomEnter = Permission[WorldRoom]{
-	Key:   "enter",
-	Label: "Who may enter this room",
-	// The commons has OwnerID 0, which no real user has.
-	Privileged: func(r WorldRoom, u User) bool { return u.ID == r.OwnerID },
-	Deny:       ErrRoomEntryDenied,
-}
-
-var roomPlace = Permission[WorldRoom]{
-	Key:        "place",
-	Label:      "Who may place items here",
-	Privileged: func(r WorldRoom, u User) bool { return u.ID == r.OwnerID },
-	Deny:       ErrRoomClosed,
-}
-
-var roomPermissions = PermissionSet[WorldRoom]{
-	ObjectType: "room",
-	Perms:      []Permission[WorldRoom]{roomEnter, roomPlace},
-}
-
-// Permissions returns the permissions every room has.
-func (WorldRoom) Permissions() PermissionSet[WorldRoom] { return roomPermissions }
-
-// CanEnter reports whether user may step into the room.
-func (r WorldRoom) CanEnter(user User) error { return roomEnter.Check(r, user) }
-
-// CanPlaceItem reports whether user may place an item in the room.
-func (r WorldRoom) CanPlaceItem(user User) error { return roomPlace.Check(r, user) }
 
 type WorldItem struct {
 	ID          int
@@ -104,32 +73,14 @@ func (s *Session) Room(ctx context.Context, roomID int) (WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	return s.room(ctx, roomID)
+	return s.forum.store.GetWorldRoomByID(ctx, roomID)
 }
 
 func (s *Session) UserRoom(ctx context.Context, username string) (WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	room, err := s.forum.store.GetWorldUserRoom(ctx, username)
-	if err != nil {
-		return WorldRoom{}, err
-	}
-	return s.room(ctx, room.ID)
-}
-
-// room loads a room together with its permission rules, so the result can
-// answer CanEnter.
-func (s *Session) room(ctx context.Context, roomID int) (WorldRoom, error) {
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
-	if err != nil {
-		return WorldRoom{}, err
-	}
-	room.rules, err = s.forum.store.RulesFor(ctx, roomPermissions.ObjectType, roomID)
-	if err != nil {
-		return WorldRoom{}, err
-	}
-	return room, nil
+	return s.forum.store.GetWorldUserRoom(ctx, username)
 }
 
 func (s *Session) SetRoomDescription(ctx context.Context, roomID int, description string) error {
@@ -137,12 +88,12 @@ func (s *Session) SetRoomDescription(ctx context.Context, roomID int, descriptio
 	if err != nil {
 		return err
 	}
-	room, err := s.room(ctx, roomID)
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
-	if err := room.CanManage(user); err != nil {
-		return err
+	if !room.CanManage(user) {
+		return ErrPermissionDenied
 	}
 	description = strings.TrimSpace(description)
 	if len([]rune(description)) > WorldDescriptionMaxLength {
@@ -157,11 +108,11 @@ func (s *Session) CanEnterRoom(ctx context.Context, roomID int) error {
 	if err != nil {
 		return err
 	}
-	room, err := s.room(ctx, roomID)
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
-	return room.CanEnter(user)
+	return s.canEnter(ctx, user, room)
 }
 
 func (s *Session) CreateItem(ctx context.Context, roomID int, name, description string) error {
@@ -169,11 +120,11 @@ func (s *Session) CreateItem(ctx context.Context, roomID int, name, description 
 	if err != nil {
 		return err
 	}
-	room, err := s.room(ctx, roomID)
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
-	if err := room.CanPlaceItem(user); err != nil {
+	if err := s.canPlace(ctx, user, room); err != nil {
 		return err
 	}
 	existing, err := s.forum.store.ListWorldItems(ctx, roomID)
@@ -201,7 +152,7 @@ func (s *Session) ListItems(ctx context.Context, roomID int) ([]WorldItem, error
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.room(ctx, roomID); err != nil {
+	if _, err := s.forum.store.GetWorldRoomByID(ctx, roomID); err != nil {
 		return nil, err
 	}
 	return s.forum.store.ListWorldItems(ctx, roomID)
@@ -211,7 +162,7 @@ func (s *Session) Item(ctx context.Context, roomID int, slug string) (WorldItem,
 	if _, err := s.actor(ctx); err != nil {
 		return WorldItem{}, err
 	}
-	if _, err := s.room(ctx, roomID); err != nil {
+	if _, err := s.forum.store.GetWorldRoomByID(ctx, roomID); err != nil {
 		return WorldItem{}, err
 	}
 	return s.forum.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
@@ -222,7 +173,7 @@ func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error
 	if err != nil {
 		return err
 	}
-	room, err := s.room(ctx, roomID)
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
@@ -230,8 +181,8 @@ func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error
 	if err != nil {
 		return err
 	}
-	if err := requireCanRemoveItem(user, room, item); err != nil {
-		return err
+	if item.CreatorID != user.ID && !room.CanManage(user) {
+		return ErrPermissionDenied
 	}
 	return s.forum.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
 }
@@ -243,11 +194,11 @@ func (s *Session) JoinRoom(ctx context.Context, roomID int) (WorldSubscription, 
 	}
 	s.forum.admission.Lock()
 	defer s.forum.admission.Unlock()
-	room, err := s.room(ctx, roomID)
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
 	if err != nil {
 		return WorldSubscription{}, err
 	}
-	if err := room.CanEnter(user); err != nil {
+	if err := s.canEnter(ctx, user, room); err != nil {
 		return WorldSubscription{}, err
 	}
 	return s.forum.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
@@ -257,7 +208,7 @@ func (s *Session) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, e
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.room(ctx, roomID); err != nil {
+	if _, err := s.forum.store.GetWorldRoomByID(ctx, roomID); err != nil {
 		return nil, err
 	}
 	return s.forum.hub.Occupants(roomID), nil

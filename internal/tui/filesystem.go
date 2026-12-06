@@ -98,7 +98,7 @@ type permissioned interface {
 	Permissions(virtualFilesystem) ([]service.PermissionSetting, error)
 	// SetPermission changes one permission, identified by a key the object itself
 	// advertised; the object rejects a key it does not own.
-	SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error
+	SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error
 }
 
 // enterable is an optional interface for an object that decides who may navigate
@@ -340,7 +340,7 @@ func (r roomObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetti
 	return session.RoomPermissions(fs.model.ctx, r.id)
 }
 
-func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
+func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
 	return session.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
 }
@@ -504,7 +504,7 @@ func (l boardObject) Permissions(fs virtualFilesystem) ([]service.PermissionSett
 	return session.BoardPermissions(fs.model.ctx, l.id)
 }
 
-func (l boardObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
+func (l boardObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
 	return session.SetBoardPermission(fs.model.ctx, l.id, key, base, except)
 }
@@ -591,7 +591,7 @@ func (l topicObject) Permissions(fs virtualFilesystem) ([]service.PermissionSett
 	return session.TopicPermissions(fs.model.ctx, l.id)
 }
 
-func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
+func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
 	return session.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
 }

@@ -13,7 +13,7 @@ func TestPermissionRulesRoundTrip(t *testing.T) {
 	defer store.Close()
 	ctx := context.Background()
 
-	want := map[string]service.AudienceRule{
+	want := map[string]service.Rule{
 		"everyone": {Base: service.AudienceEveryone},
 		"nobody":   {Base: service.AudienceNobody},
 		"only":     {Base: service.AudienceNobody, Exceptions: []int{1, 2}},
@@ -24,34 +24,34 @@ func TestPermissionRulesRoundTrip(t *testing.T) {
 			t.Fatalf("SetRule(%s): %v", permission, err)
 		}
 	}
-	got, err := store.RulesFor(ctx, "thing", 7)
-	if err != nil {
-		t.Fatal(err)
+	for permission, rule := range want {
+		got, err := store.Rule(ctx, "thing", 7, permission)
+		if err != nil || !reflect.DeepEqual(got, rule) {
+			t.Fatalf("Rule(%s) = %+v, %v, want %+v", permission, got, err, rule)
+		}
 	}
-	// Permissions with no row are absent from the map.
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("RulesFor() = %+v, want %+v", got, want)
-	}
+	// A permission with no row is the zero rule: open to everyone.
 	for _, other := range []struct {
 		objectType string
 		id         int
-	}{{"thing", 8}, {"other", 7}} {
-		if rules, err := store.RulesFor(ctx, other.objectType, other.id); err != nil || len(rules) != 0 {
-			t.Fatalf("RulesFor(%s, %d) = %+v, %v, want empty", other.objectType, other.id, rules, err)
+		key        string
+	}{{"thing", 8, "only"}, {"other", 7, "only"}, {"thing", 7, "missing"}} {
+		if rule, err := store.Rule(ctx, other.objectType, other.id, other.key); err != nil || !reflect.DeepEqual(rule, service.Rule{}) {
+			t.Fatalf("Rule(%s, %d, %s) = %+v, %v, want the zero rule", other.objectType, other.id, other.key, rule, err)
 		}
 	}
 
 	// SetRule replaces, including the exception list; repeated IDs are fine.
-	replacement := service.AudienceRule{Base: service.AudienceNobody, Exceptions: []int{3, 3}}
+	replacement := service.Rule{Base: service.AudienceNobody, Exceptions: []int{3, 3}}
 	if err := store.SetRule(ctx, "thing", 7, "only", replacement); err != nil {
 		t.Fatal(err)
 	}
-	got, err = store.RulesFor(ctx, "thing", 7)
+	got, err := store.Rule(ctx, "thing", 7, "only")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (service.AudienceRule{Base: service.AudienceNobody, Exceptions: []int{3}}); !reflect.DeepEqual(got["only"], want) {
-		t.Fatalf("replaced rule = %+v, want %+v", got["only"], want)
+	if want := (service.Rule{Base: service.AudienceNobody, Exceptions: []int{3}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("replaced rule = %+v, want %+v", got, want)
 	}
 
 	if err := store.DeleteRules(ctx, "thing", 7); err != nil {

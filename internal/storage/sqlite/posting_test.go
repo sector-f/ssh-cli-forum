@@ -8,7 +8,7 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-var nobody = service.AudienceRule{Base: service.AudienceNobody}
+var nobody = service.Rule{Base: service.AudienceNobody}
 
 func TestPostingRules(t *testing.T) {
 	store := openWorldAuthorizationStore(t) // 1 alice, 2 bob, 3 admin
@@ -42,7 +42,7 @@ func TestPostingRules(t *testing.T) {
 		}
 		return id
 	}
-	setRule := func(objectType string, id int, rule service.AudienceRule) {
+	setRule := func(objectType string, id int, rule service.Rule) {
 		t.Helper()
 		if err := store.SetRule(ctx, objectType, id, "post", rule); err != nil {
 			t.Fatal(err)
@@ -66,7 +66,7 @@ func TestPostingRules(t *testing.T) {
 	check("member reply on closed board", member.CreateComment(ctx, open, "Reply"), service.ErrBoardClosed)
 	check("admin topic on closed board", post(admin), nil)
 	check("admin reply on closed board", admin.CreateComment(ctx, open, "Reply"), nil)
-	setRule("board", board.ID, service.AudienceRule{})
+	setRule("board", board.ID, service.Rule{})
 
 	// An archived board takes nothing, even from an admin.
 	if err := store.SetBoardStatus(ctx, "general", service.BoardArchived); err != nil {
@@ -80,8 +80,8 @@ func TestPostingRules(t *testing.T) {
 	if err := admin.DeleteThread(ctx, locked); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := store.RulesFor(ctx, "thread", locked)
-	if err != nil || len(rules) != 0 {
-		t.Fatalf("rules after deleting the topic = %+v, %v, want none", rules, err)
+	rule, err := store.Rule(ctx, "thread", locked, "post")
+	if err != nil || rule.Base != service.AudienceEveryone || len(rule.Exceptions) != 0 {
+		t.Fatalf("rule after deleting the topic = %+v, %v, want none", rule, err)
 	}
 }

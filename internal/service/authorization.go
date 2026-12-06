@@ -1,9 +1,6 @@
 package service
 
-// IsAdmin reports whether the user is an administrator.
-func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
-
-// ValidateUserStatus validates a persisted or requested account status.
+// ValidateUserStatus validates a requested account status.
 func ValidateUserStatus(status string) error {
 	switch status {
 	case StatusActive, StatusSuspended:
@@ -22,50 +19,26 @@ func ValidateAccountAccess(status string) error {
 	return nil
 }
 
+// IsAdmin reports whether the user is an administrator.
+func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
+
+// The policies below are fixed, not configurable permissions.
+
 // CanManage reports whether user may manage the room: describe it and change its
 // permissions. The owner and administrators may. The commons has no owner
 // (OwnerID 0, real user ids start at 1), so only administrators manage it.
-func (r WorldRoom) CanManage(user User) error {
-	if r.OwnerID == user.ID || user.IsAdmin() {
-		return nil
-	}
-	return ErrPermissionDenied
-}
-
-// requireCanRemoveItem allows the item's creator, the room's owner, or an administrator.
-func requireCanRemoveItem(user User, room WorldRoom, item WorldItem) error {
-	if item.CreatorID == user.ID {
-		return nil
-	}
-	return room.CanManage(user)
-}
-
-// Deletion is fixed policy, not a configurable Permission: the author or an
-// administrator.
-func canDelete(user User, author User) error {
-	if user.IsAdmin() || user.ID == author.ID {
-		return nil
-	}
-	return ErrPermissionDenied
-}
-
-// CanDelete reports whether user may delete the topic.
-func (t Thread) CanDelete(user User) error { return canDelete(user, t.Author) }
-
-// CanDelete reports whether user may delete the reply.
-func (c Comment) CanDelete(user User) error { return canDelete(user, c.Author) }
-
-// The manage right — who may change an object's permissions — is fixed policy
-// too. For boards and topics it is administrators only.
-func requireAdminUser(user User) error {
-	if user.IsAdmin() {
-		return nil
-	}
-	return ErrPermissionDenied
-}
+func (r WorldRoom) CanManage(user User) bool { return r.OwnerID == user.ID || user.IsAdmin() }
 
 // CanManage reports whether user may change the board's permissions.
-func (Board) CanManage(user User) error { return requireAdminUser(user) }
+func (Board) CanManage(user User) bool { return user.IsAdmin() }
 
 // CanManage reports whether user may change the topic's permissions.
-func (Thread) CanManage(user User) error { return requireAdminUser(user) }
+func (Thread) CanManage(user User) bool { return user.IsAdmin() }
+
+// CanDelete reports whether user may delete the topic: its author or an
+// administrator.
+func (t Thread) CanDelete(user User) bool { return user.IsAdmin() || user.ID == t.Author.ID }
+
+// CanDelete reports whether user may delete the reply: its author or an
+// administrator.
+func (c Comment) CanDelete(user User) bool { return user.IsAdmin() || user.ID == c.Author.ID }

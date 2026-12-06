@@ -19,18 +19,17 @@ func TestRoomCanManage(t *testing.T) {
 	tests := []struct {
 		name string
 		user User
-		want error
+		want bool
 	}{
-		{name: "owner", user: User{ID: 10, Role: RoleMember}},
-		{name: "administrator", user: User{ID: 20, Role: RoleAdmin}},
-		{name: "other member", user: User{ID: 20, Role: RoleMember}, want: ErrPermissionDenied},
+		{name: "owner", user: User{ID: 10, Role: RoleMember}, want: true},
+		{name: "administrator", user: User{ID: 20, Role: RoleAdmin}, want: true},
+		{name: "other member", user: User{ID: 20, Role: RoleMember}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := room.CanManage(test.user)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("CanManage() error = %v, want %v", err, test.want)
+			if got := room.CanManage(test.user); got != test.want {
+				t.Fatalf("CanManage() = %t, want %t", got, test.want)
 			}
 		})
 	}

@@ -12,36 +12,18 @@ func (s *Session) ListBoards(ctx context.Context) ([]BoardListing, error) {
 	return s.forum.store.ListBoards(ctx)
 }
 
-// Board loads a board together with its permission rules, so the result can
-// answer CanPost.
 func (s *Session) Board(ctx context.Context, id int) (Board, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return Board{}, err
 	}
-	return s.board(ctx, id)
-}
-
-func (s *Session) board(ctx context.Context, id int) (Board, error) {
-	board, err := s.forum.store.GetBoardByID(ctx, id)
-	if err != nil {
-		return Board{}, err
-	}
-	board.rules, err = s.forum.store.RulesFor(ctx, boardPermissions.ObjectType, id)
-	if err != nil {
-		return Board{}, err
-	}
-	return board, nil
+	return s.forum.store.GetBoardByID(ctx, id)
 }
 
 func (s *Session) BoardBySlug(ctx context.Context, slug string) (Board, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return Board{}, err
 	}
-	board, err := s.forum.store.GetBoardBySlug(ctx, slug)
-	if err != nil {
-		return Board{}, err
-	}
-	return s.board(ctx, board.ID)
+	return s.forum.store.GetBoardBySlug(ctx, slug)
 }
 
 func (s *Session) CreateBoard(ctx context.Context, slug, name, description string) error {
@@ -66,25 +48,11 @@ func (s *Session) ArchiveBoard(ctx context.Context, slug string) error {
 	return s.forum.store.SetBoardStatus(ctx, slug, BoardArchived)
 }
 
-// Thread loads a topic together with its permission rules, so the result can
-// answer CanPost.
 func (s *Session) Thread(ctx context.Context, id int) (Thread, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return Thread{}, err
 	}
-	return s.thread(ctx, id)
-}
-
-func (s *Session) thread(ctx context.Context, id int) (Thread, error) {
-	thread, err := s.forum.store.GetThreadByID(ctx, id)
-	if err != nil {
-		return Thread{}, err
-	}
-	thread.rules, err = s.forum.store.RulesFor(ctx, topicPermissions.ObjectType, id)
-	if err != nil {
-		return Thread{}, err
-	}
-	return thread, nil
+	return s.forum.store.GetThreadByID(ctx, id)
 }
 
 func (s *Session) ListThreads(ctx context.Context, boardID int) ([]ThreadListing, error) {
@@ -112,14 +80,11 @@ func (s *Session) checkCreateThread(ctx context.Context, boardID int) (User, err
 	if err != nil {
 		return User{}, err
 	}
-	board, err := s.board(ctx, boardID)
+	board, err := s.forum.store.GetBoardByID(ctx, boardID)
 	if err != nil {
 		return User{}, err
 	}
-	if board.Status == BoardArchived {
-		return User{}, ErrBoardArchived // archived boards accept nothing
-	}
-	if err := board.CanPost(user); err != nil {
+	if err := s.canPost(ctx, user, board); err != nil {
 		return User{}, err
 	}
 	return user, nil
@@ -149,21 +114,11 @@ func (s *Session) checkReply(ctx context.Context, threadID int) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	thread, err := s.thread(ctx, threadID)
+	thread, err := s.forum.store.GetThreadByID(ctx, threadID)
 	if err != nil {
 		return User{}, err
 	}
-	board, err := s.board(ctx, thread.BoardID)
-	if err != nil {
-		return User{}, err
-	}
-	if board.Status == BoardArchived {
-		return User{}, ErrBoardArchived
-	}
-	if err := board.CanPost(user); err != nil {
-		return User{}, err
-	}
-	if err := thread.CanPost(user); err != nil {
+	if err := s.canReply(ctx, user, thread); err != nil {
 		return User{}, err
 	}
 	return user, nil
@@ -178,13 +133,13 @@ func (s *Session) DeleteThread(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	if err := thread.CanDelete(user); err != nil {
-		return err
+	if !thread.CanDelete(user) {
+		return ErrPermissionDenied
 	}
 	if err := s.forum.store.DeleteThread(ctx, id); err != nil {
 		return err
 	}
-	return s.forum.store.DeleteRules(ctx, topicPermissions.ObjectType, id)
+	return s.forum.store.DeleteRules(ctx, TopicPost.ObjectType, id)
 }
 
 func (s *Session) ListComments(ctx context.Context, threadID int) ([]Comment, error) {
@@ -216,8 +171,8 @@ func (s *Session) DeleteComment(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	if err := comment.CanDelete(user); err != nil {
-		return err
+	if !comment.CanDelete(user) {
+		return ErrPermissionDenied
 	}
 	return s.forum.store.DeleteComment(ctx, id)
 }

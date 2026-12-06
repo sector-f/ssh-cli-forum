@@ -83,14 +83,12 @@ type Store interface {
 
 	// Permissions
 
-	// RulesFor returns every stored rule for one object, keyed by permission. A
-	// permission with no row is simply absent from the map; the loader defaults it
-	// to the zero AudienceRule (everyone). This is the read path the object loaders
-	// use to fill their holders — enforcement never calls the store.
-	RulesFor(ctx context.Context, objectType string, objectID int) (map[string]AudienceRule, error)
+	// Rule returns the stored rule for one permission of one object. A
+	// permission with no row is the zero Rule (everyone), not an error.
+	Rule(ctx context.Context, objectType string, objectID int, key string) (Rule, error)
 	// SetRule replaces the rule for one (objectType, objectID, permission). It is
 	// the only write path.
-	SetRule(ctx context.Context, objectType string, objectID int, permission string, rule AudienceRule) error
+	SetRule(ctx context.Context, objectType string, objectID int, permission string, rule Rule) error
 	// DeleteRules removes every rule for an object (call when the object is
 	// deleted, so rows do not orphan — there are no cross-table foreign keys).
 	DeleteRules(ctx context.Context, objectType string, objectID int) error

@@ -164,9 +164,9 @@ func awaitClosed(sub service.WorldSubscription) bool {
 	}
 }
 
-// pausingRules wraps a Store. Once armed, the next RulesFor call reads
-// the real rules and then waits for release before returning them, so the caller
-// holds a soon-to-be-stale rule for as long as the test likes.
+// pausingRules wraps a Store. Once armed, the next Rule call reads the real rule
+// and then waits for release before returning it, so the caller holds a
+// soon-to-be-stale rule for as long as the test likes.
 type pausingRules struct {
 	service.Store
 	armed   atomic.Bool
@@ -174,13 +174,13 @@ type pausingRules struct {
 	release chan struct{}
 }
 
-func (p *pausingRules) RulesFor(ctx context.Context, objectType string, objectID int) (map[string]service.AudienceRule, error) {
-	rules, err := p.Store.RulesFor(ctx, objectType, objectID)
+func (p *pausingRules) Rule(ctx context.Context, objectType string, objectID int, key string) (service.Rule, error) {
+	rule, err := p.Store.Rule(ctx, objectType, objectID, key)
 	if p.armed.CompareAndSwap(true, false) {
 		close(p.reached)
 		<-p.release
 	}
-	return rules, err
+	return rule, err
 }
 
 // A member who read the old, open rule must not end up inside the room after

@@ -80,8 +80,11 @@ func TestAccessLocksATopic(t *testing.T) {
 		t.Errorf("access post nobody = %q, want %q", got, want)
 	}
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this topic: closed.")
-	run(bob, "reply")
-	expectOutput(t, "member's reply", compose(bob, "Hello", "."), service.ErrTopicLocked.Error())
+	// The refusal comes before the member types anything.
+	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrTopicLocked.Error())
+	if bob.compose != composeNone {
+		t.Error("a refused 'reply' still started composing")
+	}
 	run(admin, "reply")
 	expectOutput(t, "admin's reply", compose(admin, "Hello", "."), "Reply posted.")
 }

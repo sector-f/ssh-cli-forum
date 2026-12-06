@@ -25,7 +25,7 @@ func (m *sessionModel) access(args []string) {
 	}
 
 	key, word, users := args[0], strings.ToLower(args[1]), args[2:]
-	var base service.DefaultAudience
+	var base service.Audience
 	switch word {
 	case "everyone", "everyone-except":
 		base = service.AudienceEveryone

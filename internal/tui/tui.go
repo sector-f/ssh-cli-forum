@@ -690,7 +690,8 @@ func (m *sessionModel) startReply() {
 		m.addOutput("'reply' is only available inside a topic.")
 		return
 	}
-	if _, err := m.session.Thread(m.ctx, thread.id); err != nil {
+	// Refuse before the member writes anything; the service checks again on save.
+	if err := m.session.CanReply(m.ctx, thread.id); err != nil {
 		m.fail(err)
 		return
 	}
