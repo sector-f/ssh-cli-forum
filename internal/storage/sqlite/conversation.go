@@ -114,23 +114,13 @@ func (s *Store) CreateConversationMessage(ctx context.Context, conversationID, a
 	return tx.Commit()
 }
 
-func (s *Store) ListConversationMessages(ctx context.Context, conversationID, page, pageSize int) ([]service.ConversationMessage, int, error) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 10
-	}
-	var total int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM conversation_messages WHERE conversation_id = ?", conversationID).Scan(&total); err != nil {
-		return nil, 0, err
-	}
+func (s *Store) ListConversationMessages(ctx context.Context, conversationID int) ([]service.ConversationMessage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT cm.id, cm.body, cm.created_at, `+userColumns+`
 		FROM conversation_messages cm JOIN users u ON u.id = cm.author_id
 		WHERE cm.conversation_id = ?
-		ORDER BY cm.created_at ASC, cm.id ASC LIMIT ? OFFSET ?`, conversationID, pageSize, (page-1)*pageSize)
+		ORDER BY cm.created_at ASC, cm.id ASC`, conversationID)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer rows.Close()
 	var messages []service.ConversationMessage
@@ -139,11 +129,11 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID, pa
 		var posted sql.NullInt64
 		var author userScan
 		if err := rows.Scan(append([]any{&m.ID, &m.Body, &posted}, author.dest(&m.Author)...)...); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		m.PostedAt = fromUnix(posted)
 		author.finish(&m.Author)
 		messages = append(messages, m)
 	}
-	return messages, total, rows.Err()
+	return messages, rows.Err()
 }

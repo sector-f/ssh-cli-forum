@@ -100,10 +100,10 @@ type BoardService interface {
 	GetThreadByID(ctx context.Context, id int) (Thread, error)
 	CreateComment(ctx context.Context, threadID, authorID int, body string) error
 	CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error)
-	ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]ThreadListing, int, error)
+	ListThreads(ctx context.Context, boardID int) ([]ThreadListing, error)
 	RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error)
 	DeleteThread(ctx context.Context, id int) error
-	ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]Comment, int, error)
+	ListComments(ctx context.Context, threadID int) ([]Comment, error)
 	GetCommentByID(ctx context.Context, id int) (Comment, error)
 	DeleteComment(ctx context.Context, id int) error
 }
@@ -133,9 +133,9 @@ type BoardSession interface {
 	GetBoardByID(ctx context.Context, id int) (Board, error)
 	GetBoardBySlug(ctx context.Context, slug string) (Board, error)
 	GetThreadByID(ctx context.Context, id int) (Thread, error)
-	ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]ThreadListing, int, error)
+	ListThreads(ctx context.Context, boardID int) ([]ThreadListing, error)
 	RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error)
-	ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]Comment, int, error)
+	ListComments(ctx context.Context, threadID int) ([]Comment, error)
 	CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error)
 	CreateComment(ctx context.Context, threadID, authorID int, body string) error
 	DeleteThread(ctx context.Context, id int) error

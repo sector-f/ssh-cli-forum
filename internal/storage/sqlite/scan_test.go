@@ -52,9 +52,9 @@ func TestCommentReadsAgree(t *testing.T) {
 	if err := store.CreateComment(ctx, threadID, 1, "reply"); err != nil {
 		t.Fatal(err)
 	}
-	comments, _, err := store.ListCommentsPage(ctx, threadID, 1, 10)
+	comments, err := store.ListComments(ctx, threadID)
 	if err != nil || len(comments) == 0 {
-		t.Fatalf("ListCommentsPage: %v, %d comments", err, len(comments))
+		t.Fatalf("ListComments: %v, %d comments", err, len(comments))
 	}
 	for _, listed := range comments {
 		got, err := store.GetCommentByID(ctx, listed.ID)
@@ -109,9 +109,9 @@ func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 		t.Errorf("recent thread board slug = %q, want %q", recent[0].BoardSlug, "general")
 	}
 
-	comments, _, err := store.ListCommentsPage(ctx, threadID, 1, 10)
+	comments, err := store.ListComments(ctx, threadID)
 	if err != nil || len(comments) != 1 {
-		t.Fatalf("ListCommentsPage: %v, %d comments", err, len(comments))
+		t.Fatalf("ListComments: %v, %d comments", err, len(comments))
 	}
 	if !reflect.DeepEqual(comments[0].Author, want) {
 		t.Errorf("comment author = %+v, want %+v", comments[0].Author, want)

@@ -76,16 +76,16 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 	if err := admin.SendMessage(ctx, id, "intruding"); !errors.Is(err, service.ErrConversationNotFound) {
 		t.Errorf("admin SendMessage error = %v, want %v", err, service.ErrConversationNotFound)
 	}
-	if _, _, err := admin.ListMessages(ctx, id, 1, 10); !errors.Is(err, service.ErrConversationNotFound) {
+	if _, err := admin.ListMessages(ctx, id); !errors.Is(err, service.ErrConversationNotFound) {
 		t.Errorf("admin ListMessages error = %v, want %v", err, service.ErrConversationNotFound)
 	}
 
-	messages, total, err := alice.ListMessages(ctx, id, 1, 10)
+	messages, err := alice.ListMessages(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 3 || len(messages) != 3 || messages[0].Body != "first" || messages[1].Author.Username != "alice" || messages[2].Body != "hello alice" {
-		t.Fatalf("messages = %+v (total %d)", messages, total)
+	if len(messages) != 3 || messages[0].Body != "first" || messages[1].Author.Username != "alice" || messages[2].Body != "hello alice" {
+		t.Fatalf("messages = %+v", messages)
 	}
 	conversation, err := bob.GetConversation(ctx, id)
 	if err != nil || conversation.Subject != "Secret" || conversation.StartedBy.Username != "alice" {

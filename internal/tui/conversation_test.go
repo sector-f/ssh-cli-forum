@@ -30,7 +30,7 @@ func newConversationForum(t *testing.T) testForum {
 // conversationMessages returns the message bodies of one of alice's conversations.
 func conversationMessages(t *testing.T, m *sessionModel, id int) []string {
 	t.Helper()
-	messages, _, err := m.conversations.ListMessages(m.ctx, id, 1, 100)
+	messages, err := m.conversations.ListMessages(m.ctx, id)
 	check(t, err)
 	var bodies []string
 	for _, message := range messages {

@@ -336,16 +336,16 @@ func (s *Session) GetBoardBySlug(ctx context.Context, slug string) (Board, error
 	return s.boards.GetBoardBySlug(ctx, slug)
 }
 
-func (s *Session) ListThreadsPage(ctx context.Context, boardID, page, pageSize int) ([]ThreadListing, int, error) {
-	return s.boards.ListThreadsPage(ctx, boardID, page, pageSize)
+func (s *Session) ListThreads(ctx context.Context, boardID int) ([]ThreadListing, error) {
+	return s.boards.ListThreads(ctx, boardID)
 }
 
 func (s *Session) RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error) {
 	return s.boards.RecentThreads(ctx, limit)
 }
 
-func (s *Session) ListCommentsPage(ctx context.Context, threadID, page, pageSize int) ([]Comment, int, error) {
-	return s.boards.ListCommentsPage(ctx, threadID, page, pageSize)
+func (s *Session) ListComments(ctx context.Context, threadID int) ([]Comment, error) {
+	return s.boards.ListComments(ctx, threadID)
 }
 
 // Compile-time checks keep the session facade aligned with its public contracts.

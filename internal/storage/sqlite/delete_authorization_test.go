@@ -40,9 +40,9 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 			if err := alice.CreateComment(ctx, threadID, 1, "A reply"); err != nil {
 				t.Fatal(err)
 			}
-			comments, _, err := store.ListCommentsPage(ctx, threadID, 1, 20)
+			comments, err := store.ListComments(ctx, threadID)
 			if err != nil || len(comments) != 1 {
-				t.Fatalf("ListCommentsPage() = %+v, %v", comments, err)
+				t.Fatalf("ListComments() = %+v, %v", comments, err)
 			}
 			if err := test.session.DeleteComment(ctx, comments[0].ID); !errors.Is(err, test.want) {
 				t.Errorf("DeleteComment() error = %v, want %v", err, test.want)

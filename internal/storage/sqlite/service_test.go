@@ -91,12 +91,12 @@ func TestForumWriteOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	topics, total, err := store.ListThreadsPage(ctx, board.ID, 1, 20)
+	topics, err := store.ListThreads(ctx, board.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 1 || len(topics) != 1 || topics[0].ReplyCount != 1 {
-		t.Fatalf("unexpected topic listing: total=%d topics=%+v", total, topics)
+	if len(topics) != 1 || topics[0].ReplyCount != 1 {
+		t.Fatalf("unexpected topic listing: %+v", topics)
 	}
 
 	if err := appSession.DeleteThread(ctx, threadID); err != nil {

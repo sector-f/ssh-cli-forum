@@ -526,23 +526,16 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 }
 
 func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	forum := fs.model.boards
-	const pageSize = 100
-	var entries []filesystemEntry
-	for page := 1; ; page++ {
-		threads, total, err := forum.ListThreadsPage(fs.model.ctx, l.id, page, pageSize)
-		if err != nil {
-			return nil, err
-		}
-		for _, thread := range threads {
-			entries = append(entries, filesystemEntry{
-				name:   strconv.Itoa(thread.ID),
-				object: topicObject{id: thread.ID},
-			})
-		}
-		if len(entries) >= total || len(threads) == 0 {
-			break
-		}
+	threads, err := fs.model.boards.ListThreads(fs.model.ctx, l.id)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]filesystemEntry, 0, len(threads))
+	for _, thread := range threads {
+		entries = append(entries, filesystemEntry{
+			name:   strconv.Itoa(thread.ID),
+			object: topicObject{id: thread.ID},
+		})
 	}
 	return entries, nil
 }
@@ -569,21 +562,9 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	}
 	writePermissions(&content, settings)
 
-	const pageSize = 100
-	var threads []service.ThreadListing
-	total := 0
-	for page := 1; ; page++ {
-		nextPage, pageTotal, err := forum.ListThreadsPage(fs.model.ctx, l.id, page, pageSize)
-		if err != nil {
-			return "", err
-		}
-		if pageTotal > total {
-			total = pageTotal
-		}
-		threads = append(threads, nextPage...)
-		if len(threads) >= total || len(nextPage) == 0 {
-			break
-		}
+	threads, err := forum.ListThreads(fs.model.ctx, l.id)
+	if err != nil {
+		return "", err
 	}
 
 	if len(threads) == 0 {
@@ -615,8 +596,7 @@ func (l topicObject) SetPermission(fs virtualFilesystem, key string, base servic
 	return forum.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
 }
 
-// Display returns the topic's opening post and all replies. Replies are read in
-// bounded pages so a topic's displayed content is not silently truncated.
+// Display returns the topic's opening post and all replies.
 func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	forum := fs.model.boards
 	thread, err := forum.GetThreadByID(fs.model.ctx, l.id)
@@ -624,30 +604,16 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 
-	const pageSize = 100
-	comments, total, err := forum.ListCommentsPage(fs.model.ctx, l.id, 1, pageSize)
+	comments, err := forum.ListComments(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
-	}
-	for page := 2; len(comments) < total; page++ {
-		nextPage, updatedTotal, err := forum.ListCommentsPage(fs.model.ctx, l.id, page, pageSize)
-		if err != nil {
-			return "", err
-		}
-		if updatedTotal > total {
-			total = updatedTotal
-		}
-		if len(nextPage) == 0 {
-			break
-		}
-		comments = append(comments, nextPage...)
 	}
 
 	var content strings.Builder
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
-		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), total)
+		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(comments))
 	settings, err := l.Permissions(fs)
 	if err != nil {
 		return "", err
@@ -727,8 +693,7 @@ type conversationObject struct {
 
 func (conversationObject) Commands() []command { return conversationCommands() }
 
-// Display returns the subject and every message. Messages are read in bounded
-// pages so the displayed content is not silently truncated.
+// Display returns the subject and every message.
 func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
 	conversations := fs.model.conversations
 	conversation, err := conversations.GetConversation(fs.model.ctx, c.id)
@@ -736,30 +701,16 @@ func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 
-	const pageSize = 100
-	messages, total, err := conversations.ListMessages(fs.model.ctx, c.id, 1, pageSize)
+	messages, err := conversations.ListMessages(fs.model.ctx, c.id)
 	if err != nil {
 		return "", err
-	}
-	for page := 2; len(messages) < total; page++ {
-		nextPage, updatedTotal, err := conversations.ListMessages(fs.model.ctx, c.id, page, pageSize)
-		if err != nil {
-			return "", err
-		}
-		if updatedTotal > total {
-			total = updatedTotal
-		}
-		if len(nextPage) == 0 {
-			break
-		}
-		messages = append(messages, nextPage...)
 	}
 
 	var content strings.Builder
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", conversation.ID, conversation.Subject)
 	fmt.Fprintf(&content, "Started by %s · %s · %d messages\n",
-		conversation.StartedBy.Username, conversation.CreatedAt.Format("2006-01-02 15:04"), total)
+		conversation.StartedBy.Username, conversation.CreatedAt.Format("2006-01-02 15:04"), len(messages))
 	fmt.Fprintf(&content, "%s\n", separator)
 	for _, message := range messages {
 		fmt.Fprintf(&content, "%s · %s\n", message.Author.Username, message.PostedAt.Format("2006-01-02 15:04"))

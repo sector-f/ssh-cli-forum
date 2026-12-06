@@ -47,7 +47,7 @@ type ConversationStore interface {
 	// GetConversation returns ErrConversationNotFound if the user is not a member.
 	GetConversation(ctx context.Context, userID, conversationID int) (Conversation, error)
 	CreateConversationMessage(ctx context.Context, conversationID, authorID int, body string) error
-	ListConversationMessages(ctx context.Context, conversationID, page, pageSize int) ([]ConversationMessage, int, error)
+	ListConversationMessages(ctx context.Context, conversationID int) ([]ConversationMessage, error)
 }
 
 // ConversationAccess is the authenticated interface used by a terminal session.
@@ -56,7 +56,7 @@ type ConversationAccess interface {
 	ListConversations(ctx context.Context) ([]ConversationListing, error)
 	GetConversation(ctx context.Context, conversationID int) (Conversation, error)
 	SendMessage(ctx context.Context, conversationID int, body string) error
-	ListMessages(ctx context.Context, conversationID, page, pageSize int) ([]ConversationMessage, int, error)
+	ListMessages(ctx context.Context, conversationID int) ([]ConversationMessage, error)
 }
 
 type ConversationService struct {
@@ -145,14 +145,14 @@ func (s *ConversationSession) SendMessage(ctx context.Context, conversationID in
 	return s.store.CreateConversationMessage(ctx, conversation.ID, user.ID, body)
 }
 
-func (s *ConversationSession) ListMessages(ctx context.Context, conversationID, page, pageSize int) ([]ConversationMessage, int, error) {
+func (s *ConversationSession) ListMessages(ctx context.Context, conversationID int) ([]ConversationMessage, error) {
 	user, err := s.actor(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	conversation, err := s.store.GetConversation(ctx, user.ID, conversationID)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return s.store.ListConversationMessages(ctx, conversation.ID, page, pageSize)
+	return s.store.ListConversationMessages(ctx, conversation.ID)
 }
