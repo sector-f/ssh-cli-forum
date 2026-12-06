@@ -630,17 +630,8 @@ func (m *sessionModel) listRecentTopics() {
 	m.addOutput("RECENT ACTIVITY")
 	m.addOutput("ID    TOPIC                                            REPLIES  LAST ACTIVITY")
 	for _, thread := range threads {
-		board, err := m.boards.GetBoardByID(m.ctx, thread.BoardID)
-		if err != nil {
-			m.fail(err)
-			continue
-		}
-		title := thread.Title
-		if len(title) > 46 {
-			title = title[:43] + "..."
-		}
-		m.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, title, thread.ReplyCount, relativeTime(thread.LastActivityAt)))
-		m.addOutput(fmt.Sprintf("      cd /boards/%s/%d", board.Slug, thread.ID))
+		m.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
+		m.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
 	}
 	m.addOutput("Use 'cd <path>' to open a topic.")
 }
@@ -862,6 +853,16 @@ func (m *sessionModel) targetID(args []string) (int, error) {
 		return 0, fmt.Errorf("invalid topic ID %q", args[0])
 	}
 	return id, nil
+}
+
+// truncate shortens s to at most max characters, ending in "..." if it was cut.
+// It counts runes, so it never splits a multi-byte character.
+func truncate(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max-3]) + "..."
 }
 
 func relativeTime(t time.Time) string {

@@ -20,8 +20,9 @@ func (s *Store) CreateThreadWithBody(ctx context.Context, title, body string, bo
 
 const threadSelect = `SELECT t.id, t.title, t.board_id, t.body,
 	t.created_at, t.last_activity_at, ` + userColumns + `,
-	(SELECT COUNT(*) FROM comments c WHERE c.thread_id = t.id AND c.deleted_at IS NULL)
-	FROM threads t JOIN users u ON u.id = t.author_id`
+	(SELECT COUNT(*) FROM comments c WHERE c.thread_id = t.id AND c.deleted_at IS NULL),
+	b.slug
+	FROM threads t JOIN users u ON u.id = t.author_id JOIN boards b ON b.id = t.board_id`
 
 func scanThreadListing(row rowScanner) (service.ThreadListing, error) {
 	var t service.ThreadListing
@@ -29,7 +30,7 @@ func scanThreadListing(row rowScanner) (service.ThreadListing, error) {
 	var author userScan
 	dest := []any{&t.ID, &t.Title, &t.BoardID, &t.Body, &created, &activity}
 	dest = append(dest, author.dest(&t.Author)...)
-	dest = append(dest, &t.ReplyCount)
+	dest = append(dest, &t.ReplyCount, &t.BoardSlug)
 	if err := row.Scan(dest...); err != nil {
 		return service.ThreadListing{}, err
 	}

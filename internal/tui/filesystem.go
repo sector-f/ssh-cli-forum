@@ -674,12 +674,8 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 
 	content.WriteString("ID    TOPIC                                            REPLIES  LAST ACTIVITY\n")
 	for _, thread := range threads {
-		title := thread.Title
-		if len(title) > 46 {
-			title = title[:43] + "..."
-		}
 		fmt.Fprintf(&content, "%-4d  %-46s %7d  %s\n",
-			thread.ID, title, thread.ReplyCount, relativeTime(thread.LastActivityAt))
+			thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt))
 	}
 	return strings.TrimRight(content.String(), "\n"), nil
 }

@@ -102,6 +102,7 @@ type Board struct {
 type ThreadListing struct {
 	ID             int
 	BoardID        int
+	BoardSlug      string
 	Title          string
 	Author         User
 	Body           string
