@@ -20,15 +20,15 @@ func TestCompletionContext(t *testing.T) {
 		{line: "user role ali", before: []string{"user", "role"}, prefix: "ali", start: 10},
 	}
 	for _, test := range tests {
-		before, prefix, start, ok := completionContext(test.line, len([]rune(test.line)))
-		if !ok || !reflect.DeepEqual(before, test.before) || prefix != test.prefix || start != test.start {
-			t.Errorf("completionContext(%q) = (%v, %q, %d, %t)", test.line, before, prefix, start, ok)
+		got, ok := completionContextAt(test.line, len([]rune(test.line)))
+		if !ok || !reflect.DeepEqual(got.Before, test.before) || got.Prefix != test.prefix || got.TokenStart != test.start {
+			t.Errorf("completionContextAt(%q) = (%v, %q, %d, %t)", test.line, got.Before, got.Prefix, got.TokenStart, ok)
 		}
 	}
 }
 
 func TestCompletionContextRequiresCursorAtEnd(t *testing.T) {
-	if _, _, _, ok := completionContext("chat now", 4); ok {
+	if _, ok := completionContextAt("chat now", 4); ok {
 		t.Fatal("expected completion to be disabled when the cursor is not at the end")
 	}
 }
@@ -149,10 +149,12 @@ func TestRenderingCompletionPreservesQuotesAndDirectories(t *testing.T) {
 }
 
 func TestMatchingCandidatesAndLongestCommonPrefix(t *testing.T) {
-	got := matchingCandidates([]string{"restore", "reply", "recent", "reply"}, "re")
+	got := displayCompletionCandidates(matchingCompletionCandidates([]completionCandidate{
+		{Value: "restore"}, {Value: "reply"}, {Value: "recent"}, {Value: "reply"},
+	}, "re"))
 	want := []string{"recent", "reply", "restore"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("matchingCandidates() = %v, want %v", got, want)
+		t.Fatalf("matchingCompletionCandidates() = %v, want %v", got, want)
 	}
 	if got := longestCommonPrefix([]string{"delete-topic", "delete-reply"}); got != "delete-" {
 		t.Fatalf("longestCommonPrefix() = %q, want %q", got, "delete-")
@@ -161,7 +163,7 @@ func TestMatchingCandidatesAndLongestCommonPrefix(t *testing.T) {
 
 func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	got := member.completionCandidates([]string{"help"}, "")
+	got := displayCompletionCandidates(member.completionOptions([]string{"help"}, ""))
 	for _, want := range []string{"help", "ls", "cd"} {
 		if !contains(got, want) {
 			t.Errorf("member help completion is missing %q: %v", want, got)
@@ -172,27 +174,27 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 	}
 
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	if got := admin.completionCandidates([]string{"help"}, ""); !contains(got, "board") {
+	if got := displayCompletionCandidates(admin.completionOptions([]string{"help"}, "")); !contains(got, "board") {
 		t.Errorf("admin help completion is missing admin-only command: %v", got)
 	}
 
-	for _, name := range member.completionCandidates([]string{"help"}, "c") {
+	for _, name := range displayCompletionCandidates(member.completionOptions([]string{"help"}, "c")) {
 		if !strings.HasPrefix(name, "c") {
 			t.Errorf("prefix %q completion returned %q", "c", name)
 		}
 	}
-	if got := member.completionCandidates([]string{"help"}, "c"); len(got) == 0 {
+	if got := displayCompletionCandidates(member.completionOptions([]string{"help"}, "c")); len(got) == 0 {
 		t.Error("prefix completion returned nothing")
 	}
 
-	if got, want := member.completionCandidates([]string{"?"}, ""), member.completionCandidates([]string{"help"}, ""); strings.Join(got, " ") != strings.Join(want, " ") {
+	if got, want := displayCompletionCandidates(member.completionOptions([]string{"?"}, "")), displayCompletionCandidates(member.completionOptions([]string{"help"}, "")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("alias completion = %v, want %v", got, want)
 	}
 }
 
 func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	got := admin.completionCandidates([]string{"help", "board"}, "")
+	got := displayCompletionCandidates(admin.completionOptions([]string{"help", "board"}, ""))
 	for _, want := range []string{"list", "create", "archive"} {
 		if !contains(got, want) {
 			t.Errorf("admin help board completion is missing %q: %v", want, got)
@@ -201,18 +203,18 @@ func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	if contains(got, "restore") {
 		t.Errorf("help board completion offers a subcommand board does not define: %v", got)
 	}
-	if got, want := admin.completionCandidates([]string{"help", "board"}, "arc"), []string{"archive"}; !reflect.DeepEqual(got, want) {
+	if got, want := displayCompletionCandidates(admin.completionOptions([]string{"help", "board"}, "arc")), []string{"archive"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("prefix completion = %v, want %v", got, want)
 	}
-	if got := admin.completionCandidates([]string{"help", "ls"}, ""); len(got) != 0 {
+	if got := displayCompletionCandidates(admin.completionOptions([]string{"help", "ls"}, "")); len(got) != 0 {
 		t.Errorf("command without subcommands completed %v", got)
 	}
-	if got := admin.completionCandidates([]string{"help", "not-a-command"}, ""); len(got) != 0 {
+	if got := displayCompletionCandidates(admin.completionOptions([]string{"help", "not-a-command"}, "")); len(got) != 0 {
 		t.Errorf("unknown command completed %v", got)
 	}
 
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	if got := member.completionCandidates([]string{"help", "board"}, ""); len(got) != 0 {
+	if got := displayCompletionCandidates(member.completionOptions([]string{"help", "board"}, "")); len(got) != 0 {
 		t.Errorf("member completed admin-only subcommands %v", got)
 	}
 }

@@ -134,13 +134,6 @@ func (s *Session) SetUserStatus(ctx context.Context, username, status string) er
 	return s.accounts.SetUserStatus(ctx, username, status)
 }
 
-func (s *Session) CreateBoard(ctx context.Context, name string) error {
-	if _, err := s.requireAdmin(ctx); err != nil {
-		return err
-	}
-	return NewBoardManager(s.boards).CreateBoard(ctx, name)
-}
-
 func (s *Session) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
 	user, err := s.requireAdmin(ctx)
 	if err != nil {
@@ -157,11 +150,6 @@ func (s *Session) SetBoardStatus(ctx context.Context, slug, status string) error
 		return err
 	}
 	return NewBoardManager(s.boards).SetBoardStatus(ctx, slug, status)
-}
-
-func (s *Session) CreateThread(ctx context.Context, title string, boardID, authorID int) error {
-	_, err := s.CreateThreadWithBody(ctx, title, "", boardID, authorID)
-	return err
 }
 
 func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, boardID, authorID int) (int, error) {

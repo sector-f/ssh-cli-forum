@@ -72,14 +72,6 @@ func (m *sessionModel) completeInput() {
 	m.input.SetCursor(len([]rune(newLine)))
 }
 
-func completionContext(line string, cursor int) ([]string, string, int, bool) {
-	context, ok := completionContextAt(line, cursor)
-	if !ok {
-		return nil, "", 0, false
-	}
-	return context.Before, context.Prefix, context.TokenStart, true
-}
-
 func completionContextAt(line string, cursor int) (completionContextInfo, bool) {
 	runes := []rune(line)
 	if cursor < 0 || cursor != len(runes) {
@@ -230,18 +222,6 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 		return nil
 	}
 	return matchingCompletionCandidates(options, prefix)
-}
-
-func (m *sessionModel) completionCandidates(before []string, prefix string) []string {
-	options := m.completionOptions(before, prefix)
-	values := make([]string, len(options))
-	for i, option := range options {
-		values[i] = option.Value
-		if option.IsDirectory {
-			values[i] += "/"
-		}
-	}
-	return values
 }
 
 func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
@@ -493,19 +473,6 @@ func escapeCompletionValue(value string, quote rune) string {
 		result.WriteRune(r)
 	}
 	return result.String()
-}
-
-func matchingCandidates(candidates []string, prefix string) []string {
-	options := make([]completionCandidate, 0, len(candidates))
-	for _, candidate := range candidates {
-		options = append(options, completionCandidate{Value: candidate})
-	}
-	matches := matchingCompletionCandidates(options, prefix)
-	values := make([]string, len(matches))
-	for i, match := range matches {
-		values[i] = match.Value
-	}
-	return values
 }
 
 func longestCommonPrefix(values []string) string {

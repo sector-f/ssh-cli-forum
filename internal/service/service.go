@@ -41,8 +41,6 @@ var (
 	ErrInvalidBoardStatus = errors.New("board status must be active, read_only, or archived")
 	ErrEmptyThreadTitle   = errors.New("topic title cannot be empty")
 	ErrEmptyCommentBody   = errors.New("reply cannot be empty")
-
-	ErrUnknown = errors.New("unknown error")
 )
 
 // AccountStore persists accounts and invitations. AccountService validates input

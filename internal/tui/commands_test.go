@@ -398,29 +398,29 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 
 func TestCompletionUsesAvailableCommands(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	rootCommands := member.completionCandidates(nil, "")
+	rootCommands := displayCompletionCandidates(member.completionOptions(nil, ""))
 	if !contains(rootCommands, "pwd") || !contains(rootCommands, "recent") || contains(rootCommands, "new") || contains(rootCommands, "reply") {
 		t.Fatalf("root completion has incorrect commands: %v", rootCommands)
 	}
 
 	member.location = boardNode(service.Board{ID: 1, Slug: "general"})
-	boardCommandsForUser := member.completionCandidates(nil, "")
+	boardCommandsForUser := displayCompletionCandidates(member.completionOptions(nil, ""))
 	if !contains(boardCommandsForUser, "new") || contains(boardCommandsForUser, "topics") || contains(boardCommandsForUser, "reply") {
 		t.Fatalf("board completion has incorrect commands: %v", boardCommandsForUser)
 	}
 
 	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
-	threadCommandsForUser := member.completionCandidates(nil, "")
+	threadCommandsForUser := displayCompletionCandidates(member.completionOptions(nil, ""))
 	if !contains(threadCommandsForUser, "reply") || !contains(threadCommandsForUser, "delete-reply") || contains(threadCommandsForUser, "new") {
 		t.Fatalf("topic completion has incorrect commands: %v", threadCommandsForUser)
 	}
 
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	adminCommands := admin.completionCandidates(nil, "")
+	adminCommands := displayCompletionCandidates(admin.completionOptions(nil, ""))
 	if !contains(adminCommands, "board") || !contains(adminCommands, "invite") {
 		t.Fatalf("admin completion is missing privileged commands: %v", adminCommands)
 	}
-	subcommands := admin.completionCandidates([]string{"board"}, "")
+	subcommands := displayCompletionCandidates(admin.completionOptions([]string{"board"}, ""))
 	if !contains(subcommands, "create") || !contains(subcommands, "archive") || contains(subcommands, "restore") {
 		t.Fatalf("admin completion has incorrect board subcommands: %v", subcommands)
 	}

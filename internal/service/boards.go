@@ -15,14 +15,6 @@ func NewBoardManager(boards BoardAdminStore) *BoardManager {
 	return &BoardManager{boards: boards}
 }
 
-func (m *BoardManager) CreateBoard(ctx context.Context, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ErrEmptyBoardName
-	}
-	return m.CreateBoardWithDetails(ctx, Slugify(name), name, "", 0, 0)
-}
-
 func (m *BoardManager) CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error {
 	slug = Slugify(slug)
 	name = strings.TrimSpace(name)

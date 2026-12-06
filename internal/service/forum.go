@@ -22,7 +22,6 @@ type Invite struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RedeemedBy string
-	RedeemedAt time.Time
 	RevokedAt  time.Time
 }
 

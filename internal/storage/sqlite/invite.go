@@ -17,17 +17,17 @@ func (s *Store) CreateInvite(ctx context.Context, code string, expiresAt time.Ti
 
 // inviteSelect projects an invite together with its redeeming user, if any.
 const inviteSelect = `SELECT i.code, i.created_at, i.expires_at, COALESCE(u.username, ''),
-	COALESCE(u.created_at, ''), COALESCE(i.revoked_at, '')
+	COALESCE(i.revoked_at, '')
 	FROM invites i LEFT JOIN users u ON u.invite_code = i.code`
 
 func scanInvite(row rowScanner) (service.Invite, error) {
 	var i service.Invite
-	var created, expires, redeemed, revoked string
-	if err := row.Scan(&i.Code, &created, &expires, &i.RedeemedBy, &redeemed, &revoked); err != nil {
+	var created, expires, revoked string
+	if err := row.Scan(&i.Code, &created, &expires, &i.RedeemedBy, &revoked); err != nil {
 		return service.Invite{}, err
 	}
 	i.CreatedAt, i.ExpiresAt = parseTime(created), parseTime(expires)
-	i.RedeemedAt, i.RevokedAt = parseTime(redeemed), parseTime(revoked)
+	i.RevokedAt = parseTime(revoked)
 	return i, nil
 }
 

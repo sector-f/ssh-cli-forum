@@ -412,8 +412,7 @@ type WorldOccupant struct {
 	Username string
 }
 
-// WorldEventKind says what a WorldMessage is. The zero value is a spoken line, so
-// existing code that builds a WorldMessage without a Kind still means "someone spoke".
+// WorldEventKind says what a WorldMessage is. The zero value is a spoken line.
 type WorldEventKind int
 
 const (
