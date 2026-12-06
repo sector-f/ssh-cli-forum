@@ -32,46 +32,41 @@ type completionContextInfo struct {
 	OpenQuote  bool
 }
 
-func (m *sessionModel) completeInput() {
-	line := m.input.Value()
-	context, ok := completionContextAt(line, m.input.Cursor())
-	if !ok {
-		return
+// completer adapts the shell's completion to readline.
+type completer struct{ m *sessionModel }
+
+// Do completes the word at the end of the line. It returns the text to insert
+// after the cursor for each candidate, and how many runes of the word are
+// already typed. readline inserts a single candidate, and for several it lists
+// them and inserts what they share.
+func (c completer) Do(line []rune, pos int) ([][]rune, int) {
+	text := string(line)
+	// Nothing we complete contains a quote, a backslash or a space, so on a line
+	// that has one, or with the cursor in the middle, there is nothing to offer.
+	if pos != len(line) || strings.ContainsAny(text, `'"\`) {
+		return nil, 0
+	}
+	before, prefix := strings.Fields(text), ""
+	if n := len(before); n > 0 && !unicode.IsSpace(line[len(line)-1]) {
+		before, prefix = before[:n-1], before[n-1]
 	}
 	// Refresh the acting user once for this completion so command visibility
 	// reflects the current account without a database read per candidate.
-	if m.refreshActor() != nil {
-		return
+	if c.m.refreshActor() != nil {
+		return nil, 0
 	}
-	candidates := m.completionOptions(context.Before, context.Prefix)
-	if len(candidates) == 0 {
-		return
-	}
-
-	var replacement string
-	addSpace := false
-	if len(candidates) == 1 {
-		replacement, addSpace = renderCompletion(candidates[0], context.Quote, context.OpenQuote)
-	} else {
-		values := make([]string, 0, len(candidates))
-		for _, candidate := range candidates {
-			values = append(values, candidate.Value)
+	var suffixes [][]rune
+	for _, candidate := range c.m.completionOptions(before, prefix) {
+		if !strings.HasPrefix(candidate.Value, prefix) {
+			continue
 		}
-		common := longestCommonPrefix(values)
-		if len([]rune(common)) <= len([]rune(context.Prefix)) {
-			m.addOutput(strings.Join(displayCompletionCandidates(candidates), "  "))
-			return
+		suffix := candidate.Value[len(prefix):] + " "
+		if candidate.IsDirectory {
+			suffix = candidate.Value[len(prefix):] + "/"
 		}
-		replacement = renderPartialCompletion(common, context.Quote, context.OpenQuote)
+		suffixes = append(suffixes, []rune(suffix))
 	}
-
-	runes := []rune(line)
-	newLine := string(runes[:context.TokenStart]) + replacement
-	if addSpace {
-		newLine += " "
-	}
-	m.input.SetValue(newLine)
-	m.input.SetCursor(len([]rune(newLine)))
+	return suffixes, len([]rune(prefix))
 }
 
 func completionContextAt(line string, cursor int) (completionContextInfo, bool) {

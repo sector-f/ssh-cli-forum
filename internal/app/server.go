@@ -8,8 +8,7 @@ import (
 	"github.com/charmbracelet/ssh"
 	"github.com/charmbracelet/wish"
 	"github.com/charmbracelet/wish/activeterm"
-	"github.com/charmbracelet/wish/bubbletea"
-	"github.com/muesli/termenv"
+	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
 	"github.com/sector-f/ssh-cli-forum/internal/tui"
@@ -62,8 +61,13 @@ func Run(cfg Config) error {
 		wish.WithAddress(cfg.ListenAddress),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, forum)),
+		// wish runs middleware in reverse order, so this list reads innermost
+		// first: activeterm runs first, then logging, then signup, and the shell
+		// last. Signup must sit after the shell in the list so it runs before
+		// it: the "signup" user is handled there and never reaches the shell,
+		// which would otherwise look for an account with that name.
 		wish.WithMiddleware(
-			bubbletea.MiddlewareWithProgramHandler(tui.Handler(forum), termenv.Ascii),
+			shellMiddleware(logger, forum),
 			signupMiddleware(logger, forum),
 			loggingMiddleware(logger),
 			activeterm.Middleware(),
@@ -129,6 +133,40 @@ func loggingMiddleware(logger *zap.Logger) wish.Middleware {
 			)
 		}
 	}
+}
+
+// shellMiddleware runs the forum shell for a signed-in member. It is the end of
+// the chain, so it never calls next.
+func shellMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {
+	return func(ssh.Handler) ssh.Handler {
+		return func(sess ssh.Session) {
+			if err := runShell(sess, forum); err != nil {
+				logger.Warn("Shell ended with an error", zap.String("user", sess.User()), zap.Error(err))
+				fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
+			}
+		}
+	}
+}
+
+func runShell(sess ssh.Session, forum *service.Forum) error {
+	session, err := forum.SessionFor(sess.Context(), sess.User())
+	if err != nil {
+		return err
+	}
+	user, err := session.Me(sess.Context())
+	if err != nil {
+		return err
+	}
+	rl, err := newReadline(sess, &readline.Config{
+		// Only commands go in history, and only in memory: tui.Run saves them.
+		HistoryLimit:           1000,
+		DisableAutoSaveHistory: true,
+	})
+	if err != nil {
+		return err
+	}
+	defer rl.Close()
+	return tui.Run(sess.Context(), rl, session, user)
 }
 
 func signupMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {

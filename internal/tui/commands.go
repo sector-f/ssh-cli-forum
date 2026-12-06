@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
@@ -30,7 +29,8 @@ func (a commandArgument) completedOnlyIf(condition func(preceding []string) bool
 	return a
 }
 
-type commandHandler func(*sessionModel, []string) (bool, tea.Cmd)
+// A commandHandler runs a command and reports whether the member asked to leave.
+type commandHandler func(*sessionModel, []string) bool
 
 type command struct {
 	Name        string
@@ -74,16 +74,16 @@ func (a commandArgument) completedBy(provider completionProvider) commandArgumen
 }
 
 func commandCall(fn func(*sessionModel, []string)) commandHandler {
-	return func(m *sessionModel, args []string) (bool, tea.Cmd) {
+	return func(m *sessionModel, args []string) bool {
 		fn(m, args)
-		return false, nil
+		return false
 	}
 }
 
 func commandCallNoArgs(fn func(*sessionModel)) commandHandler {
-	return func(m *sessionModel, _ []string) (bool, tea.Cmd) {
+	return func(m *sessionModel, _ []string) bool {
 		fn(m)
-		return false, nil
+		return false
 	}
 }
 
@@ -110,7 +110,7 @@ func commandRegistry() []command {
 		{
 			Name: "cd", Group: "Navigation", Description: "Change the current location.",
 			Arguments: []commandArgument{optionalArgument("path", "Destination; use .. for the parent location. Defaults to /.").completedBy(completeFilesystemPaths)},
-			Handler:   func(m *sessionModel, args []string) (bool, tea.Cmd) { return false, m.changeDirectory(args) },
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.changeDirectory(args) }),
 		},
 		{
 			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
@@ -181,9 +181,9 @@ func commandRegistry() []command {
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
 			Description: "Disconnect from the SSH session.",
-			Handler: func(m *sessionModel, _ []string) (bool, tea.Cmd) {
+			Handler: func(m *sessionModel, _ []string) bool {
 				m.addOutput("Disconnecting.")
-				return true, nil
+				return true
 			},
 		},
 	}

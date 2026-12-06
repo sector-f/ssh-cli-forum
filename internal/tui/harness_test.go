@@ -1,9 +1,12 @@
 package tui
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,7 +48,30 @@ func newTestForum(t *testing.T, members ...string) testForum {
 	}
 }
 
-// model returns a session model for one user, standing at the root.
+// syncBuffer is an output buffer that a room-event goroutine may write to while
+// a test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// take returns what was written since the last call, without the final newline.
+func (b *syncBuffer) take() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	text := strings.TrimSuffix(b.buf.String(), "\n")
+	b.buf.Reset()
+	return text
+}
+
+// model returns a session model for one user, standing at the root. Its command
+// output and its room events go to separate buffers.
 func (f testForum) model(username string) *sessionModel {
 	f.t.Helper()
 	ctx := context.Background()
@@ -53,27 +79,50 @@ func (f testForum) model(username string) *sessionModel {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	m, err := newSessionModel(ctx, session)
+	user, err := session.Me(ctx)
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	m := newSessionModel(ctx, session, user)
+	m.out, m.events = &syncBuffer{}, &syncBuffer{}
+	m.readLine = typing()
+	// A room's event goroutine outlives a test unless it is told to stop.
+	f.t.Cleanup(m.leaveRoom)
 	return m
 }
 
-// run executes one command line and returns what it printed.
-func run(m *sessionModel, line string) string {
-	m.output = nil
-	m.execute(line)
-	return strings.Join(m.output, "\n")
+// typing returns a readLine that types the given lines, then reports the end of
+// input, as Ctrl-D would.
+func typing(lines ...string) func(string) (string, error) {
+	return func(string) (string, error) {
+		if len(lines) == 0 {
+			return "", io.EOF
+		}
+		line := lines[0]
+		lines = lines[1:]
+		return line, nil
+	}
 }
 
-// compose types lines into an open composition and returns what that printed.
-func compose(m *sessionModel, lines ...string) string {
-	m.output = nil
-	for _, line := range lines {
-		m.handleComposition(line)
-	}
-	return strings.Join(m.output, "\n")
+// take returns what the model's commands printed since the last call.
+func take(m *sessionModel) string { return m.out.(*syncBuffer).take() }
+
+// takeEvents returns what the model's room printed since the last call.
+func takeEvents(m *sessionModel) string { return m.events.(*syncBuffer).take() }
+
+// run executes one command line and returns what it printed.
+func run(m *sessionModel, line string) string {
+	take(m)
+	m.execute(line)
+	return take(m)
+}
+
+// runTyping executes one command line that asks for more input, answers it with
+// the given lines, and returns everything printed.
+func runTyping(m *sessionModel, line string, input ...string) string {
+	m.readLine = typing(input...)
+	defer func() { m.readLine = typing() }()
+	return run(m, line)
 }
 
 func check(t *testing.T, err error) {

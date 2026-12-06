@@ -58,12 +58,9 @@ func TestAccessClosesABoard(t *testing.T) {
 	// Anyone can see the rule.
 	expectOutput(t, "member's access", run(bob, "access"), "Who may post here: closed.")
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post here: closed.")
-	expectOutput(t, "member's new", run(bob, "new"), service.ErrBoardClosed.Error())
-	if bob.compose != composeNone {
-		t.Error("a refused 'new' still started composing")
-	}
-	expectOutput(t, "admin's new", run(admin, "new"), "Creating a thread")
-	expectOutput(t, "admin's post", compose(admin, "Notice", "Body", "."), "Thread created")
+	// The refusal comes before the member is asked for anything.
+	expectOutput(t, "member's new", runTyping(bob, "new", "Notice", "Body", "."), service.ErrBoardClosed.Error())
+	expectOutput(t, "admin's new", runTyping(admin, "new", "Notice", "Body", "."), "Thread created")
 
 	run(admin, "cd /boards/general")
 	run(admin, "access post everyone")
@@ -82,11 +79,10 @@ func TestAccessLocksAThread(t *testing.T) {
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this thread: closed.")
 	// The refusal comes before the member types anything.
 	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrThreadLocked.Error())
-	if bob.compose != composeNone {
-		t.Error("a refused 'reply' still started composing")
+	if got := runTyping(bob, "reply", "Hello", "."); strings.Contains(got, "Reply posted.") {
+		t.Errorf("a locked thread took a reply: %q", got)
 	}
-	run(admin, "reply")
-	expectOutput(t, "admin's reply", compose(admin, "Hello", "."), "Reply posted.")
+	expectOutput(t, "admin's reply", runTyping(admin, "reply", "Hello", "."), "Reply posted.")
 }
 
 func TestAccessRefusals(t *testing.T) {

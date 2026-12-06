@@ -40,7 +40,7 @@ func (m *sessionModel) currentConversation() (conversationObject, bool) {
 	return conversation, ok
 }
 
-// startConversation begins composing a new conversation with the named member. It does not
+// startConversation writes a new conversation with the named member. It does not
 // move the user: the conversation's path is printed once the message is sent.
 func (m *sessionModel) startConversation(args []string) {
 	profile, err := m.session.UserProfile(m.ctx, args[0])
@@ -52,11 +52,24 @@ func (m *sessionModel) startConversation(args []string) {
 		m.fail(service.ErrConversationWithSelf)
 		return
 	}
-	m.compose = composeConversationSubject
-	m.draftConversationRecipient = profile.Username
-	m.draftLines = nil
 	m.addOutput("Messaging " + profile.Username + ". Enter /cancel at any prompt to abort.")
-	m.input.Prompt = m.currentPrompt()
+	subject, ok := m.ask("Subject: ", "A subject is required.")
+	if !ok {
+		m.addOutput("Cancelled.")
+		return
+	}
+	m.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
+	body, ok := m.readBody()
+	if !ok {
+		m.addOutput("Cancelled.")
+		return
+	}
+	conversationID, err := m.session.StartConversation(m.ctx, profile.Username, subject, body)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
 }
 
 func (m *sessionModel) startConversationReplyInCurrent() {
@@ -68,7 +81,7 @@ func (m *sessionModel) startConversationReplyInCurrent() {
 	m.startConversationReply(conversation.id)
 }
 
-// startConversationReplyTo starts a reply to the conversation at path, which is normally
+// startConversationReplyTo replies to the conversation at path, which is normally
 // just its ID. Resolving through the filesystem applies the same visibility
 // rules as cd, so a conversation that is not listed here cannot be replied to.
 func (m *sessionModel) startConversationReplyTo(path string) {
@@ -86,40 +99,22 @@ func (m *sessionModel) startConversationReplyTo(path string) {
 }
 
 func (m *sessionModel) startConversationReply(conversationID int) {
-	m.compose = composeConversationReplyBody
-	m.draftConversationID = conversationID
-	m.draftLines = nil
 	m.addOutput("Reply body. Enter a single '.' on a line to send; use /cancel to abort.")
-	m.input.Prompt = m.currentPrompt()
-}
-
-// finishConversationComposition sends the composed text: either the first message of a new
-// conversation or a reply in the current one.
-func (m *sessionModel) finishConversationComposition(body string) {
-	if strings.TrimSpace(body) == "" {
-		m.fail(service.ErrEmptyConversationMessage)
+	body, ok := m.readBody()
+	if !ok {
+		m.addOutput("Cancelled.")
 		return
 	}
-	switch m.compose {
-	case composeConversationBody:
-		conversationID, err := m.session.StartConversation(m.ctx, m.draftConversationRecipient, m.draftTitle, body)
-		if err != nil {
-			m.fail(err)
-			return
-		}
-		m.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
-	case composeConversationReplyBody:
-		if err := m.session.SendMessage(m.ctx, m.draftConversationID, body); err != nil {
-			m.fail(err)
-			return
-		}
-		// Show the conversation only if the user is already in it; otherwise leave
-		// them where they are.
-		if current, ok := m.currentConversation(); ok && current.id == m.draftConversationID {
-			m.addOutput("Reply sent.")
-			m.showCurrent()
-		} else {
-			m.addOutput(fmt.Sprintf("Reply sent to conversation %d.", m.draftConversationID))
-		}
+	if err := m.session.SendMessage(m.ctx, conversationID, body); err != nil {
+		m.fail(err)
+		return
+	}
+	// Show the conversation only if the user is already in it; otherwise leave
+	// them where they are.
+	if current, ok := m.currentConversation(); ok && current.id == conversationID {
+		m.addOutput("Reply sent.")
+		m.showCurrent()
+	} else {
+		m.addOutput(fmt.Sprintf("Reply sent to conversation %d.", conversationID))
 	}
 }

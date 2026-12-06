@@ -104,9 +104,9 @@ func TestContextualDeleteThreadShadowsGlobalCommand(t *testing.T) {
 }
 
 func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	member.help(nil)
-	rootHelp := strings.Join(member.output, "\n")
+	f := newTestForum(t, "alice")
+	member := f.model("alice")
+	rootHelp := run(member, "help")
 	if !strings.Contains(rootHelp, "cd [path]") || !helpHasCommand(rootHelp, "show") {
 		t.Fatalf("root help is missing global commands:\n%s", rootHelp)
 	}
@@ -116,18 +116,14 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 		}
 	}
 
-	member.output = nil
 	member.location = boardNode(service.Board{ID: 1, Slug: "general"})
-	member.help(nil)
-	boardHelp := strings.Join(member.output, "\n")
+	boardHelp := run(member, "help")
 	if !helpHasCommand(boardHelp, "new") || helpHasCommand(boardHelp, "threads") || helpHasCommand(boardHelp, "reply") {
 		t.Fatalf("board help has incorrect commands:\n%s", boardHelp)
 	}
 
-	member.output = nil
 	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
-	member.help(nil)
-	threadHelp := strings.Join(member.output, "\n")
+	threadHelp := run(member, "help")
 	if !strings.Contains(threadHelp, "reply") || !strings.Contains(threadHelp, "delete-reply") || !strings.Contains(threadHelp, "delete-thread") {
 		t.Fatalf("thread help is missing thread commands:\n%s", threadHelp)
 	}
@@ -135,15 +131,14 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 		t.Fatalf("thread help exposes board-only commands:\n%s", threadHelp)
 	}
 
-	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	admin.help([]string{"board", "archive"})
-	adminHelp := strings.Join(admin.output, "\n")
+	adminHelp := run(f.model("admin"), "help board archive")
 	if !strings.Contains(adminHelp, "Usage: board archive <slug>") || !strings.Contains(adminHelp, "Administrators only.") {
 		t.Fatalf("subcommand help is missing registry metadata:\n%s", adminHelp)
 	}
 }
 
 func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
+	f := newTestForum(t, "alice")
 	root := rootNode()
 	room := &pathNode{name: "chat", object: roomObject{id: 1}, parent: root}
 	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
@@ -165,14 +160,16 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 		{name: "administrator in a room", location: room, role: service.RoleAdmin, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions", "Administration"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			model := &sessionModel{
-				user:     service.User{Role: test.role},
-				location: test.location,
+			username := "alice"
+			if test.role == service.RoleAdmin {
+				username = "admin"
 			}
-			model.help(nil)
-			got := helpGroupNames(model.output)
+			model := f.model(username)
+			model.location = test.location
+			help := run(model, "help")
+			got := helpGroupNames(strings.Split(help, "\n"))
 			if !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("help groups = %v, want %v; output:\n%s", got, test.want, strings.Join(model.output, "\n"))
+				t.Fatalf("help groups = %v, want %v; output:\n%s", got, test.want, help)
 			}
 		})
 	}
@@ -201,17 +198,17 @@ func helpHasCommand(help, name string) bool {
 func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	member := newTestForum(t, "alice").model("alice")
 	run(member, "cd /boards")
-	quit, _ := member.execute("pwd")
-	if quit || len(member.output) != 1 || member.output[0] != "/boards" {
-		t.Fatalf("pwd dispatch failed: quit=%t output=%v", quit, member.output)
+	quit := member.execute("pwd")
+	if got := take(member); quit || got != "/boards" {
+		t.Fatalf("pwd dispatch failed: quit=%t output=%q", quit, got)
 	}
 
-	quit, _ = member.execute("board list")
-	if quit || !strings.Contains(strings.Join(member.output, "\n"), service.ErrPermissionDenied.Error()) {
-		t.Fatalf("administrator command was not denied: quit=%t output=%v", quit, member.output)
+	quit = member.execute("board list")
+	if got := take(member); quit || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
+		t.Fatalf("administrator command was not denied: quit=%t output=%q", quit, got)
 	}
 
-	quit, _ = member.execute("quit")
+	quit = member.execute("quit")
 	if !quit {
 		t.Fatal("quit alias did not invoke the exit handler")
 	}
@@ -225,9 +222,7 @@ func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
 	// real subcommands is not enumerable.
 	want := "Error: " + service.ErrPermissionDenied.Error()
 	for _, line := range []string{"board list", "board frobnicate", "board"} {
-		member.output = nil
-		member.execute(line)
-		got := strings.Join(member.output, "\n")
+		got := run(member, line)
 		if got != want {
 			t.Fatalf("%q = %q, want only %q", line, got, want)
 		}

@@ -104,11 +104,7 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 
 func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 	m := newConversationForum(t).model("alice")
-	run(m, "msg bob")
-	if m.compose != composeConversationSubject {
-		t.Fatalf("compose state = %v, want subject prompt", m.compose)
-	}
-	output := compose(m, "Dinner", "Fancy dinner?", "second line", ".")
+	output := runTyping(m, "msg bob", "Dinner", "Fancy dinner?", "second line", ".")
 
 	if got, want := conversationMessages(t, m, 4), []string{"Fancy dinner?\nsecond line"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation 4 holds %q, want %q", got, want)
@@ -121,26 +117,26 @@ func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 	if !strings.Contains(output, "Message sent. Conversation at /self/messages/4") {
 		t.Errorf("missing confirmation:\n%s", output)
 	}
-	if m.currentLocation().Path() != "/" || m.compose != composeNone {
-		t.Errorf("user moved to %s or is still composing (%v)", m.currentLocation().Path(), m.compose)
+	if m.currentLocation().Path() != "/" {
+		t.Errorf("user moved to %s", m.currentLocation().Path())
 	}
 }
 
 func TestMsgRejectsSelfAndUnknownUsers(t *testing.T) {
 	m := newConversationForum(t).model("alice")
+	// Nothing is typed: a refused command must not ask for anything.
 	output := run(m, "msg alice") + run(m, "msg nobody")
-	if m.compose != composeNone {
-		t.Fatalf("compose state = %v, want none", m.compose)
-	}
 	if !strings.Contains(output, service.ErrConversationWithSelf.Error()) || !strings.Contains(output, service.ErrUserNotFound.Error()) {
 		t.Errorf("expected self and unknown-user errors:\n%s", output)
+	}
+	if strings.Contains(output, "Subject") || strings.Contains(output, "Cancelled") {
+		t.Errorf("a refused msg still asked for a subject:\n%s", output)
 	}
 }
 
 func TestMsgWithEmptyBodyCreatesNothing(t *testing.T) {
 	m := newConversationForum(t).model("alice")
-	run(m, "msg bob")
-	output := compose(m, "Dinner", ".")
+	output := runTyping(m, "msg bob", "Dinner", ".")
 	if list, err := m.session.ListConversations(m.ctx); err != nil || len(list) != 3 {
 		t.Fatalf("empty message created a conversation: %+v (error %v)", list, err)
 	}
@@ -151,29 +147,37 @@ func TestMsgWithEmptyBodyCreatesNothing(t *testing.T) {
 
 func TestMsgCanBeCancelled(t *testing.T) {
 	m := newConversationForum(t).model("alice")
-	run(m, "msg bob")
-	compose(m, "Dinner", "text", "/cancel")
+	output := runTyping(m, "msg bob", "Dinner", "text", "/cancel")
 	list, err := m.session.ListConversations(m.ctx)
 	check(t, err)
-	if m.compose != composeNone || m.draftConversationRecipient != "" || len(list) != 3 {
-		t.Fatalf("cancel left state behind: compose=%v recipient=%q conversations=%d", m.compose, m.draftConversationRecipient, len(list))
+	if len(list) != 3 || !strings.Contains(output, "Cancelled.") {
+		t.Fatalf("cancel did not stop the message: %d conversations, output %q", len(list), output)
+	}
+}
+
+func TestMsgAsksForASubjectUntilItGetsOne(t *testing.T) {
+	m := newConversationForum(t).model("alice")
+	output := runTyping(m, "msg bob", "  ", "Dinner", "hi", ".")
+	if !strings.Contains(output, "A subject is required.") {
+		t.Errorf("an empty subject was not refused:\n%s", output)
+	}
+	if got, want := conversationMessages(t, m, 4), []string{"hi"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conversation 4 holds %q, want %q", got, want)
 	}
 }
 
 func TestReplyInsideConversationSendsToIt(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages/1")
-	run(m, "reply")
-	compose(m, "Great.", ".")
+	runTyping(m, "reply", "Great.", ".")
 	if got, want := conversationMessages(t, m, 1), []string{"Fancy lunch?", "Sure.", "Great."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation 1 holds %q, want %q", got, want)
 	}
 
 	// Outside a conversation reply is not available.
 	run(m, "cd /")
-	run(m, "reply")
-	if m.compose != composeNone {
-		t.Fatalf("reply started composing at the root")
+	if got := run(m, "reply"); !strings.Contains(got, "Unknown command") {
+		t.Fatalf("reply at the root printed %q, want it unknown", got)
 	}
 }
 
@@ -197,17 +201,13 @@ func TestMsgCompletesUsernames(t *testing.T) {
 func TestReplyByIDFromMessagesDirectoryDoesNotMoveTheUser(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages")
-	run(m, "reply 3")
-	if m.compose != composeConversationReplyBody {
-		t.Fatalf("compose state = %v, want reply body", m.compose)
-	}
-	output := compose(m, "Sounds good.", ".")
+	output := runTyping(m, "reply 3", "Sounds good.", ".")
 
 	if got, want := conversationMessages(t, m, 3), []string{"Lunch again?", "Sounds good."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation 3 holds %q, want %q", got, want)
 	}
-	if m.currentLocation().Path() != "/self/messages" || m.compose != composeNone || m.draftConversationID != 0 {
-		t.Errorf("location=%s compose=%v draft=%d", m.currentLocation().Path(), m.compose, m.draftConversationID)
+	if m.currentLocation().Path() != "/self/messages" {
+		t.Errorf("location = %s", m.currentLocation().Path())
 	}
 	if !strings.Contains(output, "Reply sent to conversation 3.") {
 		t.Errorf("missing confirmation:\n%s", output)
@@ -218,8 +218,8 @@ func TestReplyByIDRejectsUnknownAndNonConversations(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages")
 	output := run(m, "reply 99") + "\n" + run(m, "reply ..")
-	if m.compose != composeNone {
-		t.Fatalf("compose=%v", m.compose)
+	if strings.Contains(output, "Reply body") {
+		t.Fatalf("a refused reply still asked for a body:\n%s", output)
 	}
 	if !strings.Contains(output, "no such file or directory") || !strings.Contains(output, "is not a conversation") {
 		t.Errorf("expected both errors:\n%s", output)
@@ -229,8 +229,7 @@ func TestReplyByIDRejectsUnknownAndNonConversations(t *testing.T) {
 func TestReplyInsideConversationStillShowsIt(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages/1")
-	run(m, "reply")
-	output := compose(m, "Great.", ".")
+	output := runTyping(m, "reply", "Great.", ".")
 	if !strings.Contains(output, "Reply sent.") || !strings.Contains(output, "Fancy lunch?") {
 		t.Errorf("expected confirmation and the conversation:\n%s", output)
 	}

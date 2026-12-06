@@ -4,28 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/ssh"
-	"github.com/charmbracelet/wish/bubbletea"
+	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
-)
-
-type composeState int
-
-const (
-	composeNone composeState = iota
-	composeNewTitle
-	composeNewBody
-	composeReplyBody
-	composeConversationSubject
-	composeConversationBody
-	composeConversationReplyBody
 )
 
 type sessionModel struct {
@@ -33,273 +20,102 @@ type sessionModel struct {
 	session *service.Session
 	user    service.User
 
+	// out receives command output; events receives what other members do in the
+	// room. Both are the readline instance in production, which redraws the
+	// prompt under anything written while the member is typing. They are
+	// separate so a test can read a command's output without a room event
+	// landing in the middle of it.
+	out    io.Writer
+	events io.Writer
+	// readLine shows the prompt and returns what the member types. It returns an
+	// error when the member presses Ctrl-C or Ctrl-D, or the connection ends.
+	readLine func(prompt string) (string, error)
+
 	location       *pathNode
 	filesystemRoot *pathNode
-	input          textinput.Model
-	output         []string
-	printing       bool
 
-	commandHistory []string
-	historyIndex   int
-	historyDraft   string
-
-	compose                    composeState
-	draftTitle                 string
-	draftLines                 []string
-	draftThreadID              int
-	draftConversationRecipient string
-
-	draftConversationID int
-
-	roomID       int
-	presence     *service.Presence
-	windowWidth  int
-	windowHeight int
+	roomID   int
+	presence *service.Presence
+	// watching is closed when the goroutine reading presence's events has
+	// finished.
+	watching chan struct{}
+	// evicted holds the presence the room dropped. The goroutine reading events
+	// sets it; the main loop acts on it, so only one goroutine moves location.
+	evicted atomic.Pointer[service.Presence]
 }
 
-var _ tea.Model = (*sessionModel)(nil)
+// Run serves one connection until the member exits or disconnects.
+func Run(ctx context.Context, rl *readline.Instance, session *service.Session, user service.User) error {
+	m := newSessionModel(ctx, session, user)
+	m.out, m.events = rl, rl
+	m.readLine = func(prompt string) (string, error) {
+		rl.SetPrompt(prompt)
+		return rl.Readline()
+	}
 
-func NewProgram(sess ssh.Session, forum *service.Forum) (*tea.Program, error) {
-	session, err := forum.SessionFor(sess.Context(), sess.User())
-	if err != nil {
-		return nil, err
+	// The completer needs the model, and the model needs the readline instance,
+	// so the completer is installed once both exist.
+	cfg := rl.GetConfig()
+	cfg.AutoComplete = completer{m}
+	if err := rl.SetConfig(cfg); err != nil {
+		return err
 	}
-	m, err := newSessionModel(sess.Context(), session)
-	if err != nil {
-		return nil, err
-	}
-	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
-	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
+
+	defer m.leaveRoom()
+	m.serve(func(line string) { _ = rl.SaveToHistory(line) })
+	return nil
 }
 
 // newSessionModel builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newSessionModel(ctx context.Context, session *service.Session) (*sessionModel, error) {
-	user, err := session.Me(ctx)
-	if err != nil {
-		return nil, err
-	}
-	input := textinput.New()
-	input.Prompt = user.Username + "@community:/> "
-	input.Focus()
-	input.CharLimit = 4096
-	input.Width = 100
-
-	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
+func newSessionModel(ctx context.Context, session *service.Session, user service.User) *sessionModel {
+	root := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &sessionModel{
 		ctx: ctx, session: session, user: user,
-		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
-		windowWidth: 80, windowHeight: 24,
-		output: []string{
-			"SSH Community",
-			"-------------",
-			"Welcome, " + user.Username + ".",
-			"Type 'help' for available commands.",
-			"",
-			"Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.",
-		},
-	}, nil
-}
-
-func Handler(forum *service.Forum) bubbletea.ProgramHandler {
-	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, forum)
-		if err != nil {
-			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
-			return nil
-		}
-		return program
+		out: io.Discard, events: io.Discard,
+		location: root, filesystemRoot: root,
 	}
 }
 
-func (m *sessionModel) Init() tea.Cmd { return tea.Batch(textinput.Blink, m.drainOutput()) }
+// serve reads and runs commands until the member leaves. It saves each command
+// to history, but never the text of a post being written.
+func (m *sessionModel) serve(saveHistory func(string)) {
+	m.addOutput("SSH Community")
+	m.addOutput("-------------")
+	m.addOutput("Welcome, " + m.user.Username + ".")
+	m.addOutput("Type 'help' for available commands.")
+	m.addOutput("")
+	m.addOutput("Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.")
 
-type roomEventMsg struct {
-	presence *service.Presence
-	message  service.RoomEvent
-	ok       bool
-}
-
-// outputFlushedMsg reports that the in-flight tea.Println batch has finished, so
-// the next batch of buffered output may be printed. See drainOutput.
-type outputFlushedMsg struct{}
-
-func waitForRoomEvent(presence *service.Presence) tea.Cmd {
-	return func() tea.Msg {
-		message, ok := <-presence.Events
-		return roomEventMsg{presence: presence, message: message, ok: ok}
-	}
-}
-
-func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.windowWidth, m.windowHeight = msg.Width, msg.Height
-		width := msg.Width - len(m.prompt()) - 1
-		if width < 20 {
-			width = 20
+	for {
+		m.moveOutOfEvictedRoom()
+		line, err := m.readLine(m.prompt())
+		if err != nil { // Ctrl-C, Ctrl-D, or the connection ended
+			return
 		}
-		m.input.Width = width
-		return m.withOutput(nil)
-
-	case roomEventMsg:
-		return m.withOutput(m.applyRoomEvent(msg))
-
-	case outputFlushedMsg:
-		m.printing = false
-		return m.withOutput(nil)
-
-	case tea.KeyMsg:
-		switch msg.Type {
-		case tea.KeyCtrlC:
-			if m.compose != composeNone {
-				m.cancelComposition()
-				return m.withOutput(nil)
-			}
-			if m.presence != nil {
-				m.presence.Leave()
-				m.presence = nil
-			}
-			return m, tea.Quit
-		case tea.KeyUp:
-			if m.compose == composeNone {
-				m.previousCommand()
-				return m.withOutput(nil)
-			}
-		case tea.KeyDown:
-			if m.compose == composeNone {
-				m.nextCommand()
-				return m.withOutput(nil)
-			}
-		case tea.KeyTab:
-			if m.compose == composeNone {
-				m.completeInput()
-				return m.withOutput(nil)
-			}
-		case tea.KeyEnter:
-			line := m.input.Value()
-			if m.compose == composeNone {
-				m.recordCommand(line)
-			}
-			m.input.Reset()
-			if m.compose != composeNone {
-				m.handleComposition(line)
-			} else {
-				line = strings.TrimSpace(line)
-				if line != "" {
-					m.addOutput(m.prompt() + line)
-					quit, cmd := m.execute(line)
-					if quit {
-						return m, tea.Sequence(m.takeOutput(), tea.Quit)
-					}
-					m.input.Prompt = m.currentPrompt()
-					return m.withOutput(cmd)
-				}
-				m.addOutput(m.prompt())
-			}
-			m.input.Prompt = m.currentPrompt()
-			return m.withOutput(nil)
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		saveHistory(line)
+		if m.execute(line) {
+			return
 		}
 	}
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
-	return m.withOutput(cmd)
 }
 
-// applyRoomEvent records a room event for display and returns the command that
-// waits for the next one, or nil when the event is stale or the subscription has
-// ended. It is separate from Update so its formatting and sanitisation can be
-// tested directly.
-func (m *sessionModel) applyRoomEvent(msg roomEventMsg) tea.Cmd {
-	if msg.presence != m.presence {
-		return nil // a presence this terminal already replaced or left
-	}
-	if !msg.ok {
-		// A presence that closes while it is still the current one and was not
-		// left on purpose means the room dropped us: we may no longer enter it.
-		// Session shutdown also lands here; moving a terminal that is going
-		// away is harmless.
-		if m.presence.Evicted() {
-			if node, ok := m.currentRoomNode(); ok && node.Parent() != nil {
-				m.location = node.Parent()
-			}
-			m.addOutput("You can no longer enter this room; you have been moved out.")
-			m.input.Prompt = m.currentPrompt()
-		}
-		m.roomID = 0
-		m.presence = nil
-		return nil
-	}
-	// Strip control characters from the event text BEFORE it reaches addOutput.
-	// addOutput splits on newlines, so a newline left in a message would become a
-	// second output line with no "name:" prefix and let one member forge
-	// another's line. This is not redundant with addOutput's own cleaning; do not
-	// remove it.
-	switch msg.message.Kind {
-	case service.EventEnter, service.EventLeave:
-		// Your own arrival and departure are implied by what you just did.
-		if msg.message.UserID != m.user.ID {
-			verb := "enters"
-			if msg.message.Kind == service.EventLeave {
-				verb = "leaves"
-			}
-			m.addOutput("* " + cleanTerminalText(msg.message.Username) + " " + verb + ".")
-		}
-	default: // EventSay
-		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
-	}
-	return waitForRoomEvent(m.presence)
-}
-
-// maxCommandHistory bounds the retained command history. It is the one
-// per-session structure that would otherwise grow for as long as the session
-// stays connected; like a shell's HISTSIZE, only the most recent entries are
-// kept.
-const maxCommandHistory = 1000
-
-func (m *sessionModel) recordCommand(line string) {
-	line = strings.TrimSpace(line)
-	if line != "" && (len(m.commandHistory) == 0 || m.commandHistory[len(m.commandHistory)-1] != line) {
-		m.commandHistory = append(m.commandHistory, line)
-		if len(m.commandHistory) > maxCommandHistory {
-			// Copy into a fresh slice so the oldest entries (and the larger
-			// backing array) can be collected rather than retained.
-			m.commandHistory = append([]string(nil), m.commandHistory[len(m.commandHistory)-maxCommandHistory:]...)
-		}
-	}
-	m.historyIndex = len(m.commandHistory)
-	m.historyDraft = ""
-}
-
-func (m *sessionModel) previousCommand() {
-	if len(m.commandHistory) == 0 {
+// moveOutOfEvictedRoom moves the member out of a room that dropped them. The
+// goroutine that noticed already told them why.
+func (m *sessionModel) moveOutOfEvictedRoom() {
+	evicted := m.evicted.Swap(nil)
+	if evicted == nil || evicted != m.presence {
 		return
 	}
-	if m.historyIndex == len(m.commandHistory) {
-		m.historyDraft = m.input.Value()
+	if node, ok := m.currentRoomNode(); ok && node.Parent() != nil {
+		m.location = node.Parent()
 	}
-	if m.historyIndex > 0 {
-		m.historyIndex--
-		m.input.SetValue(m.commandHistory[m.historyIndex])
-		m.input.CursorEnd()
-	}
-}
-
-func (m *sessionModel) nextCommand() {
-	if m.historyIndex >= len(m.commandHistory) {
-		return
-	}
-	m.historyIndex++
-	if m.historyIndex == len(m.commandHistory) {
-		m.input.SetValue(m.historyDraft)
-	} else {
-		m.input.SetValue(m.commandHistory[m.historyIndex])
-	}
-	m.input.CursorEnd()
-}
-
-func (m *sessionModel) View() string {
-	return m.input.View()
+	m.roomID = 0
+	m.presence = nil
 }
 
 func cleanTerminalText(value string) string {
@@ -315,67 +131,18 @@ func (m *sessionModel) prompt() string {
 	return m.user.Username + "@community:" + m.currentLocation().Path() + "> "
 }
 
-func (m *sessionModel) currentPrompt() string {
-	switch m.compose {
-	case composeNewTitle:
-		return "Thread title: "
-	case composeConversationSubject:
-		return "Subject: "
-	case composeNewBody, composeReplyBody, composeConversationBody, composeConversationReplyBody:
-		return "| "
-	default:
-		return m.prompt()
-	}
+// addOutput prints text, one line at a time.
+func (m *sessionModel) addOutput(value string) {
+	writeLines(m.out, value)
 }
 
-func (m *sessionModel) addOutput(value string) {
+// writeLines prints each line of value to w.
+func writeLines(w io.Writer, value string) {
 	for _, line := range strings.Split(strings.TrimRight(value, "\n"), "\n") {
 		// Forum content is untrusted terminal output. Strip control characters
 		// so posts cannot inject ANSI escape sequences into SSH clients.
-		line = cleanTerminalText(line)
-		m.output = append(m.output, line)
+		fmt.Fprintln(w, cleanTerminalText(line))
 	}
-}
-
-// withOutput pairs a command with a flush of everything addOutput buffered while
-// handling the current message, so output reaches the terminal through
-// tea.Println (and thus the scrollback buffer) rather than through View.
-func (m *sessionModel) withOutput(cmd tea.Cmd) (tea.Model, tea.Cmd) {
-	return m, tea.Batch(cmd, m.drainOutput())
-}
-
-// takeOutput returns a command that prints the buffered output lines above the
-// input and clears the buffer, or nil when nothing is buffered. tea.Println
-// writes with normal terminal output, so the lines enter the terminal's
-// scrollback instead of being overwritten on the next redraw.
-func (m *sessionModel) takeOutput() tea.Cmd {
-	if len(m.output) == 0 {
-		return nil
-	}
-	lines := strings.Join(m.output, "\n")
-	m.output = nil
-	return tea.Println(lines)
-}
-
-// drainOutput prints the buffered output, but at most one batch at a time. Each
-// batch of lines is sent as a single tea.Println, and a new batch does not start
-// until the previous one reports completion with outputFlushedMsg. This matters
-// because Bubble Tea runs the command from every Update in its own goroutine
-// (handleCommands), so two drains dispatched from separate Updates would race to
-// deliver their printLineMessages and could print out of order — observable when
-// many lines arrive back-to-back, e.g. a large paste. Holding to one in-flight
-// batch keeps printing in buffer order. Returns nil when a batch is already in
-// flight or nothing is buffered; the lines wait and the next drain prints them.
-func (m *sessionModel) drainOutput() tea.Cmd {
-	if m.printing {
-		return nil
-	}
-	print := m.takeOutput()
-	if print == nil {
-		return nil
-	}
-	m.printing = true
-	return tea.Sequence(print, func() tea.Msg { return outputFlushedMsg{} })
 }
 
 func (m *sessionModel) fail(err error) {
@@ -384,14 +151,15 @@ func (m *sessionModel) fail(err error) {
 	}
 }
 
-func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
+// execute runs one command line and reports whether the member asked to leave.
+func (m *sessionModel) execute(line string) bool {
 	args, err := splitCommand(line)
 	if err != nil {
 		m.fail(err)
-		return false, nil
+		return false
 	}
 	if len(args) == 0 {
-		return false, nil
+		return false
 	}
 
 	// Refresh the acting user once for this command so the admin check below
@@ -403,18 +171,18 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		} else {
 			m.fail(err)
 		}
-		return true, nil
+		return true
 	}
 
 	cmd, ok := m.lookupContextCommand(args[0])
 	if !ok {
 		m.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
-		return false, nil
+		return false
 	}
 
 	if !m.commandAllowed(cmd) {
 		m.fail(service.ErrPermissionDenied)
-		return false, nil
+		return false
 	}
 
 	cmdArgs := args[1:]
@@ -422,13 +190,13 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
 			m.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
-			return false, nil
+			return false
 		}
 
 		subcommand, found := lookupSubcommand(cmd, cmdArgs[0])
 		if !found {
 			m.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
-			return false, nil
+			return false
 		}
 		prefix = cmd.Name
 		cmd = subcommand
@@ -438,11 +206,11 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 	if err := cmd.validateArgs(cmdArgs); err != nil {
 		m.addOutput("Error: " + err.Error())
 		m.addOutput("Usage: " + commandUsage(cmd, prefix))
-		return false, nil
+		return false
 	}
 	if cmd.Handler == nil {
 		m.addOutput("Command is not available.")
-		return false, nil
+		return false
 	}
 	return cmd.Handler(m, cmdArgs)
 }
@@ -649,7 +417,7 @@ func (m *sessionModel) showLocation(args []string) {
 	m.addOutput(content)
 }
 
-func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
+func (m *sessionModel) changeDirectory(args []string) {
 	target := "/"
 	if len(args) > 0 {
 		target = args[0]
@@ -657,10 +425,45 @@ func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
 	node, err := m.filesystem().Resolve(m.currentLocation(), target)
 	if err != nil {
 		m.fail(err)
-		return nil
+		return
 	}
 	m.location = node
-	return m.syncPresence()
+	m.syncPresence()
+}
+
+// ask prompts until the member enters something. ok is false if they cancel
+// with /cancel or Ctrl-C.
+func (m *sessionModel) ask(prompt, required string) (answer string, ok bool) {
+	for {
+		line, err := m.readLine(prompt)
+		line = strings.TrimSpace(line)
+		if err != nil || line == "/cancel" {
+			return "", false
+		}
+		if line != "" {
+			return line, true
+		}
+		m.addOutput(required)
+	}
+}
+
+// readBody reads lines until "." alone. ".." stands for a literal ".". ok is
+// false if the member entered /cancel or pressed Ctrl-C.
+func (m *sessionModel) readBody() (body string, ok bool) {
+	var lines []string
+	for {
+		line, err := m.readLine("| ")
+		if err != nil || strings.TrimSpace(line) == "/cancel" {
+			return "", false
+		}
+		switch line {
+		case ".":
+			return strings.Join(lines, "\n"), true
+		case "..":
+			line = "."
+		}
+		lines = append(lines, line)
+	}
 }
 
 func (m *sessionModel) startNewThread() {
@@ -674,10 +477,31 @@ func (m *sessionModel) startNewThread() {
 		m.fail(err)
 		return
 	}
-	m.compose = composeNewTitle
-	m.draftLines = nil
-	m.input.Prompt = m.currentPrompt()
 	m.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
+	title, ok := m.ask("Thread title: ", "A thread title is required.")
+	if !ok {
+		m.addOutput("Cancelled.")
+		return
+	}
+	m.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
+	body, ok := m.readBody()
+	if !ok {
+		m.addOutput("Cancelled.")
+		return
+	}
+	threadID, err := m.session.CreateThread(m.ctx, currentBoard.id, title, body)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
+	target, err := m.filesystem().Resolve(m.currentLocation(), strconv.Itoa(threadID))
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	m.location = target
+	m.showCurrent()
 }
 
 func (m *sessionModel) startReply() {
@@ -691,98 +515,18 @@ func (m *sessionModel) startReply() {
 		m.fail(err)
 		return
 	}
-	m.compose = composeReplyBody
-	m.draftThreadID = thread.id
-	m.draftLines = nil
 	m.addOutput("Reply body. Enter a single '.' on a line to post; use /cancel to abort.")
-	m.input.Prompt = m.currentPrompt()
-}
-
-func (m *sessionModel) handleComposition(line string) {
-	if strings.TrimSpace(line) == "/cancel" {
-		m.cancelComposition()
+	body, ok := m.readBody()
+	if !ok {
+		m.addOutput("Cancelled.")
 		return
 	}
-	switch m.compose {
-	case composeNewTitle:
-		if strings.TrimSpace(line) == "" {
-			m.addOutput("A thread title is required.")
-			return
-		}
-		m.draftTitle = strings.TrimSpace(line)
-		m.compose = composeNewBody
-		m.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	case composeConversationSubject:
-		if strings.TrimSpace(line) == "" {
-			m.addOutput("A subject is required.")
-			return
-		}
-		m.draftTitle = strings.TrimSpace(line)
-		m.compose = composeConversationBody
-		m.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
-	case composeNewBody, composeReplyBody, composeConversationBody, composeConversationReplyBody:
-		if line == "." {
-			m.finishComposition()
-			return
-		}
-		if line == ".." {
-			line = "."
-		}
-		m.draftLines = append(m.draftLines, line)
-		m.addOutput("| " + line)
+	if err := m.session.CreateReply(m.ctx, thread.id, body); err != nil {
+		m.fail(err)
+		return
 	}
-	m.input.Prompt = m.currentPrompt()
-}
-
-func (m *sessionModel) finishComposition() {
-	body := strings.Join(m.draftLines, "\n")
-	switch m.compose {
-	case composeConversationBody, composeConversationReplyBody:
-		m.finishConversationComposition(body)
-	case composeNewBody:
-		board, ok := m.currentBoard()
-		if !ok {
-			m.fail(fmt.Errorf("new is only available inside a board"))
-			break
-		}
-		threadID, err := m.session.CreateThread(m.ctx, board.id, m.draftTitle, body)
-		if err != nil {
-			m.fail(err)
-			break
-		}
-		if _, err := m.session.Thread(m.ctx, threadID); err != nil {
-			m.fail(err)
-			break
-		}
-		m.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
-		target, err := m.filesystem().Resolve(m.currentLocation(), strconv.Itoa(threadID))
-		if err != nil {
-			m.fail(err)
-			return
-		}
-		m.location = target
-		m.showCurrent()
-	case composeReplyBody:
-		err := m.session.CreateReply(m.ctx, m.draftThreadID, body)
-		if err != nil {
-			m.fail(err)
-		} else {
-			m.addOutput("Reply posted.")
-			m.showCurrent()
-		}
-	}
-	m.resetComposition()
-}
-
-func (m *sessionModel) resetComposition() {
-	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
-	m.draftThreadID, m.draftConversationRecipient, m.draftConversationID = 0, "", 0
-	m.input.Prompt = m.currentPrompt()
-}
-
-func (m *sessionModel) cancelComposition() {
-	m.addOutput("Cancelled.")
-	m.resetComposition()
+	m.addOutput("Reply posted.")
+	m.showCurrent()
 }
 
 func (m *sessionModel) deleteOwnThread(args []string) {

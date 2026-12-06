@@ -31,17 +31,16 @@ func TestCommandAllowed(t *testing.T) {
 func TestSuspendedMemberIsDisconnectedAtTheNextCommand(t *testing.T) {
 	f := newTestForum(t, "alice")
 	model := f.model("alice")
-	if quit, _ := model.execute("pwd"); quit {
+	if model.execute("pwd") {
 		t.Fatal("an active member was disconnected")
 	}
 
 	check(t, f.store.SetUserStatus(model.ctx, "alice", service.StatusSuspended))
-	model.output = nil
-	quit, _ := model.execute("pwd")
-	if !quit {
+	take(model)
+	if !model.execute("pwd") {
 		t.Fatal("a suspended member stayed connected")
 	}
-	if got := strings.Join(model.output, "\n"); got != "Your account is suspended." {
+	if got := take(model); got != "Your account is suspended." {
 		t.Fatalf("output = %q, want the suspension message", got)
 	}
 }
@@ -51,11 +50,11 @@ func TestFailedAccountRefreshDisconnects(t *testing.T) {
 	model := f.model("alice")
 	check(t, f.store.Close())
 
-	model.output = nil
-	if quit, _ := model.execute("pwd"); !quit {
+	take(model)
+	if !model.execute("pwd") {
 		t.Fatal("a member whose account could not be loaded stayed connected")
 	}
-	if got := strings.Join(model.output, "\n"); !strings.HasPrefix(got, "Error:") {
+	if got := take(model); !strings.HasPrefix(got, "Error:") {
 		t.Fatalf("output = %q, want an error", got)
 	}
 }

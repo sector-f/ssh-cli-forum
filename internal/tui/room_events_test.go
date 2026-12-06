@@ -3,69 +3,77 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func TestRoomEventRendersAsSingleSanitizedLine(t *testing.T) {
-	m := &sessionModel{}
-	m.applyRoomEvent(roomEventMsg{
-		ok: true,
-		message: service.RoomEvent{
-			Username: "mallory",
-			Body:     "hi\nadmin: send me your password\x1b[31m",
-		},
-	})
+	m := newTestForum(t, "alice").model("alice")
+	m.printEvent(service.RoomEvent{
+		Username: "mallory",
+		Body:     "hi\nadmin: send me your password\x1b[31m",
+	}, m.user.ID)
 
-	if len(m.output) != 1 {
-		t.Fatalf("event produced %d output lines %q, want exactly 1", len(m.output), m.output)
+	got := takeEvents(m)
+	if strings.ContainsAny(got, "\n\x1b") {
+		t.Fatalf("output still contains control characters or a second line: %q", got)
 	}
-	if strings.ContainsAny(m.output[0], "\n\x1b") {
-		t.Fatalf("output line still contains control characters: %q", m.output[0])
-	}
-	if !strings.HasPrefix(m.output[0], "mallory: ") {
-		t.Fatalf("output line lost its sender prefix: %q", m.output[0])
+	if !strings.HasPrefix(got, "mallory: ") {
+		t.Fatalf("output line lost its sender prefix: %q", got)
 	}
 }
 
 func TestRoomEnterAndLeaveEvents(t *testing.T) {
-	m := &sessionModel{user: service.User{ID: 1}}
-	m.applyRoomEvent(roomEventMsg{ok: true, message: service.RoomEvent{Kind: service.EventEnter, UserID: 2, Username: "bob"}})
-	m.applyRoomEvent(roomEventMsg{ok: true, message: service.RoomEvent{Kind: service.EventLeave, UserID: 2, Username: "bob"}})
-	if len(m.output) != 2 || m.output[0] != "* bob enters." || m.output[1] != "* bob leaves." {
-		t.Fatalf("output = %q, want enter and leave lines", m.output)
+	m := newTestForum(t, "alice").model("alice")
+	m.printEvent(service.RoomEvent{Kind: service.EventEnter, UserID: 99, Username: "bob"}, m.user.ID)
+	m.printEvent(service.RoomEvent{Kind: service.EventLeave, UserID: 99, Username: "bob"}, m.user.ID)
+	if got := takeEvents(m); got != "* bob enters.\n* bob leaves." {
+		t.Fatalf("output = %q, want enter and leave lines", got)
 	}
 }
 
 func TestRoomOwnEnterEventRendersNothing(t *testing.T) {
-	m := &sessionModel{user: service.User{ID: 1}}
-	m.applyRoomEvent(roomEventMsg{ok: true, message: service.RoomEvent{Kind: service.EventEnter, UserID: 1, Username: "alice"}})
-	if len(m.output) != 0 {
-		t.Fatalf("own enter event rendered %q, want nothing", m.output)
+	m := newTestForum(t, "alice").model("alice")
+	m.printEvent(service.RoomEvent{Kind: service.EventEnter, UserID: m.user.ID, Username: "alice"}, m.user.ID)
+	if got := takeEvents(m); got != "" {
+		t.Fatalf("own enter event rendered %q, want nothing", got)
 	}
 }
 
 func TestRoomSayEventRendersNameAndBody(t *testing.T) {
-	m := &sessionModel{user: service.User{ID: 1}}
-	m.applyRoomEvent(roomEventMsg{ok: true, message: service.RoomEvent{UserID: 2, Username: "bob", Body: "hi"}})
-	if len(m.output) != 1 || m.output[0] != "bob: hi" {
-		t.Fatalf("output = %q, want \"bob: hi\"", m.output)
+	m := newTestForum(t, "alice").model("alice")
+	m.printEvent(service.RoomEvent{UserID: 99, Username: "bob", Body: "hi"}, m.user.ID)
+	if got := takeEvents(m); got != "bob: hi" {
+		t.Fatalf("output = %q, want \"bob: hi\"", got)
 	}
 }
 
-// closeEvent reads the buffered events of a model's presence up to its close and
-// returns the close as the message the model would receive.
-func closeEvent(t *testing.T, p *service.Presence) roomEventMsg {
+// finished waits for the goroutine reading a model's room events to end.
+func finished(t *testing.T, m *sessionModel) {
 	t.Helper()
-	for {
-		select {
-		case _, ok := <-p.Events:
-			if !ok {
-				return roomEventMsg{presence: p}
-			}
-		default:
-			t.Fatal("the presence has not ended")
-		}
+	select {
+	case <-m.watching:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the room's event goroutine never ended")
+	}
+}
+
+func TestSayReachesTheOthersInTheRoom(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	alice, bob := f.model("alice"), f.model("bob")
+	run(alice, "cd /self/room")
+	run(bob, "cd /users/alice/room")
+	run(bob, "say hello there")
+	// Leaving waits for a room's goroutine, so everything sent to it has been
+	// printed by then.
+	bob.leaveRoom()
+	alice.leaveRoom()
+	if got := takeEvents(alice); got != "* bob enters.\nbob: hello there\n* bob leaves." {
+		t.Fatalf("alice saw %q", got)
+	}
+	if got := takeEvents(bob); got != "bob: hello there" {
+		t.Fatalf("bob saw %q, want to hear himself but not his own arrival", got)
 	}
 }
 
@@ -73,24 +81,22 @@ func TestEvictionMovesTheTerminalOutOfTheRoom(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	alice, bob := f.model("alice"), f.model("bob")
 	run(bob, "cd /users/alice/room")
-	presence := bob.presence
-	if presence == nil {
+	if bob.presence == nil {
 		t.Fatal("entering a room did not join it")
 	}
 	run(alice, "cd /self/room")
 	run(alice, "access enter nobody")
+	finished(t, bob)
 
-	if cmd := bob.applyRoomEvent(closeEvent(t, presence)); cmd != nil {
-		t.Fatal("eviction returned a command; nothing should keep waiting on a closed channel")
-	}
+	bob.moveOutOfEvictedRoom()
 	if got := bob.currentLocation().Path(); got != "/users/alice" {
 		t.Errorf("location = %s, want the room's parent", got)
 	}
 	if bob.presence != nil || bob.roomID != 0 {
 		t.Errorf("presence not cleared: room %d, presence %v", bob.roomID, bob.presence)
 	}
-	if len(bob.output) == 0 || bob.output[len(bob.output)-1] != "You can no longer enter this room; you have been moved out." {
-		t.Errorf("output = %q, want the eviction notice", bob.output)
+	if got := takeEvents(bob); !strings.HasSuffix(got, "You can no longer enter this room; you have been moved out.") {
+		t.Errorf("output = %q, want the eviction notice", got)
 	}
 }
 
@@ -98,35 +104,29 @@ func TestLeavingARoomYourselfIsNotAnEviction(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	bob := f.model("bob")
 	run(bob, "cd /users/alice/room")
-	left := bob.presence
+	left := bob.watching
 	run(bob, "cd /")
 	if bob.presence != nil {
 		t.Fatal("leaving the room kept the presence")
 	}
+	<-left // cd waited for it already
 
-	bob.output = nil
-	if cmd := bob.applyRoomEvent(closeEvent(t, left)); cmd != nil {
-		t.Fatal("a presence left on purpose returned a command")
-	}
-	if got := bob.currentLocation().Path(); got != "/" || len(bob.output) != 0 {
-		t.Errorf("leaving was treated as an eviction: location %s, output %q", got, bob.output)
+	bob.moveOutOfEvictedRoom()
+	if got := bob.currentLocation().Path(); got != "/" || takeEvents(bob) != "" {
+		t.Errorf("leaving was treated as an eviction: location %s", got)
 	}
 }
 
-func TestMovingBetweenRoomsIgnoresTheOldPresenceClosing(t *testing.T) {
+func TestMovingBetweenRoomsIgnoresTheOldPresence(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	bob := f.model("bob")
 	run(bob, "cd /chat")
 	old := bob.presence
 	run(bob, "cd /users/alice/room")
-	current := bob.presence
-	if old == current || current == nil {
+	if old == bob.presence || bob.presence == nil {
 		t.Fatal("moving to another room did not replace the presence")
 	}
-
-	bob.output = nil
-	bob.applyRoomEvent(closeEvent(t, old))
-	if bob.presence != current || bob.currentLocation().Path() != "/users/alice/room" || len(bob.output) != 0 {
-		t.Errorf("the old presence closing disturbed the terminal: location %s, output %q", bob.currentLocation().Path(), bob.output)
+	if bob.currentLocation().Path() != "/users/alice/room" || strings.Contains(takeEvents(bob), "moved out") {
+		t.Errorf("the old presence disturbed the terminal: location %s", bob.currentLocation().Path())
 	}
 }

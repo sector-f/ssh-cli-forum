@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func roomCommands() []command {
@@ -155,29 +155,77 @@ func (m *sessionModel) removeItem(args []string) {
 	m.addOutput("Item removed.")
 }
 
-func (m *sessionModel) syncPresence() tea.Cmd {
+// syncPresence joins the room the member is standing in, and leaves the one they
+// were in before.
+func (m *sessionModel) syncPresence() {
 	room, ok := m.currentRoom()
 	roomID := 0
 	if ok {
 		roomID = room.id
 	}
 	if roomID == m.roomID {
-		return nil
+		return
 	}
-	if m.presence != nil {
-		m.presence.Leave()
-		m.presence = nil
-	}
+	m.leaveRoom()
 	m.roomID = roomID
 	if roomID == 0 {
-		return nil
+		return
 	}
 	presence, err := m.session.JoinRoom(m.ctx, roomID)
 	if err != nil {
 		m.roomID = 0
 		m.fail(err)
-		return nil
+		return
 	}
 	m.presence = presence
-	return waitForRoomEvent(presence)
+	m.watching = make(chan struct{})
+	go m.watch(presence, m.user.ID, m.watching)
+}
+
+// leaveRoom leaves the current room, if any, and waits until its events have
+// been printed.
+func (m *sessionModel) leaveRoom() {
+	if m.presence == nil {
+		return
+	}
+	m.presence.Leave()
+	<-m.watching
+	m.roomID = 0
+	m.presence = nil
+}
+
+// watch prints a presence's events until it ends. If the room dropped the member
+// it says so and flags it; it never touches location, which belongs to the main
+// loop.
+func (m *sessionModel) watch(p *service.Presence, self int, done chan<- struct{}) {
+	defer close(done)
+	for event := range p.Events {
+		m.printEvent(event, self)
+	}
+	if p.Evicted() {
+		writeLines(m.events, "You can no longer enter this room; you have been moved out.")
+		m.evicted.Store(p)
+	}
+}
+
+// printEvent shows a room event to the member whose ID is self.
+func (m *sessionModel) printEvent(event service.RoomEvent, self int) {
+	// Strip control characters from the event text BEFORE it is written.
+	// writeLines splits on newlines, so a newline left in a message would become
+	// a second output line with no "name:" prefix and let one member forge
+	// another's line. This is not redundant with writeLines's own cleaning; do
+	// not remove it.
+	switch event.Kind {
+	case service.EventEnter, service.EventLeave:
+		// Your own arrival and departure are implied by what you just did.
+		if event.UserID != self {
+			verb := "enters"
+			if event.Kind == service.EventLeave {
+				verb = "leaves"
+			}
+			writeLines(m.events, "* "+cleanTerminalText(event.Username)+" "+verb+".")
+		}
+	default: // EventSay
+		writeLines(m.events, cleanTerminalText(event.Username)+": "+cleanTerminalText(event.Body))
+	}
 }
