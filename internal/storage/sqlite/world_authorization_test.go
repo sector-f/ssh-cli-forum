@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -176,5 +178,137 @@ func TestRoomHoldsAtMostFiftyItems(t *testing.T) {
 	}
 	if err := alice.CreateItem(ctx, room.ID, "one too many", "An item."); !errors.Is(err, service.ErrRoomFull) {
 		t.Fatalf("CreateItem() past the cap error = %v, want %v", err, service.ErrRoomFull)
+	}
+}
+
+// awaitClosed reports whether a subscription's events channel closes, draining
+// anything buffered first; the timeout only bounds a failure.
+func awaitClosed(sub service.WorldSubscription) bool {
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case _, ok := <-sub.Events:
+			if !ok {
+				return true
+			}
+		case <-timeout:
+			return false
+		}
+	}
+}
+
+func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
+	store := openWorldAuthorizationStore(t)
+	defer store.Close()
+	ctx := context.Background()
+	world := service.NewWorldService(store, store, store)
+	owner, bob, admin := world.NewSession(1), world.NewSession(2), world.NewSession(3)
+	room, err := owner.UserRoom(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	join := func(name string, s *service.WorldSession) service.WorldSubscription {
+		t.Helper()
+		sub, err := s.JoinRoom(ctx, room.ID)
+		if err != nil {
+			t.Fatalf("%s JoinRoom: %v", name, err)
+		}
+		t.Cleanup(sub.Cancel)
+		return sub
+	}
+	ownerSub, bobSub, adminSub := join("owner", owner), join("bob", bob), join("admin", admin)
+
+	// Changing who may place items does not change who may enter.
+	if err := owner.SetRoomPermission(ctx, room.ID, "place", service.AudienceNobody, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := owner.Occupants(ctx, room.ID); err != nil || len(got) != 3 {
+		t.Fatalf("occupants after closing place = %+v, %v, want all three", got, err)
+	}
+	if err := bob.Say(ctx, room.ID, "still here"); err != nil {
+		t.Fatalf("bob's Say after closing place: %v", err)
+	}
+
+	if err := owner.SetRoomPermission(ctx, room.ID, "enter", service.AudienceNobody, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if !awaitClosed(bobSub) {
+		t.Fatal("bob's subscription was not ended")
+	}
+	occupants, err := owner.Occupants(ctx, room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, o := range occupants {
+		names = append(names, o.Username)
+	}
+	if strings.Join(names, ",") != "admin,alice" {
+		t.Errorf("occupants after closing entry = %v, want [admin alice]", names)
+	}
+	if err := bob.Say(ctx, room.ID, "can you hear me"); !errors.Is(err, service.ErrPermissionDenied) {
+		t.Errorf("evicted bob's Say error = %v, want %v", err, service.ErrPermissionDenied)
+	}
+	if err := owner.Say(ctx, room.ID, "the owner stays"); err != nil {
+		t.Errorf("owner's Say after closing entry: %v", err)
+	}
+	if err := admin.Say(ctx, room.ID, "so does an admin"); err != nil {
+		t.Errorf("admin's Say after closing entry: %v", err)
+	}
+
+	// The owner saw bob leave, and was not herself removed.
+	sawLeave := false
+	timeout := time.After(2 * time.Second)
+	for !sawLeave {
+		select {
+		case m, ok := <-ownerSub.Events:
+			if !ok {
+				t.Fatal("the owner's subscription was ended")
+			}
+			sawLeave = m.Kind == service.WorldEventLeave && m.UserID == 2
+		case <-timeout:
+			t.Fatal("the owner never saw bob leave")
+		}
+	}
+	select {
+	case _, ok := <-adminSub.Events:
+		if !ok {
+			t.Error("the admin's subscription was ended")
+		}
+	default:
+	}
+}
+
+func TestExcludingOneMemberEvictsOnlyThem(t *testing.T) {
+	store := openWorldAuthorizationStore(t)
+	defer store.Close()
+	ctx := context.Background()
+	world := service.NewWorldService(store, store, store)
+	owner, bob := world.NewSession(1), world.NewSession(2)
+	room, err := owner.UserRoom(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerSub, err := owner.JoinRoom(ctx, room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ownerSub.Cancel()
+	bobSub, err := bob.JoinRoom(ctx, room.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bobSub.Cancel()
+
+	if err := owner.SetRoomPermission(ctx, room.ID, "enter", service.AudienceEveryone, []string{"bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if !awaitClosed(bobSub) {
+		t.Fatal("bob's subscription was not ended")
+	}
+	if err := owner.Say(ctx, room.ID, "hello"); err != nil {
+		t.Errorf("owner's Say: %v", err)
 	}
 }

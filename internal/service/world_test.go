@@ -122,3 +122,76 @@ func TestWorldHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
 		t.Fatalf("event after bob's last session left = %+v, want leave", got)
 	}
 }
+
+// channelClosed drains a subscription's buffered events and reports whether its
+// channel is closed.
+func channelClosed(t *testing.T, sub WorldSubscription) bool {
+	t.Helper()
+	for {
+		select {
+		case _, ok := <-sub.Events:
+			if !ok {
+				return true
+			}
+		default:
+			return false
+		}
+	}
+}
+
+func TestWorldHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
+	hub := NewWorldHub()
+	alice := hub.Join(context.Background(), 7, 501, 1, "alice")
+	defer alice.Cancel()
+	bob := hub.Join(context.Background(), 7, 502, 2, "bob")
+	defer bob.Cancel()
+	carol := hub.Join(context.Background(), 8, 503, 3, "carol") // another room
+	defer carol.Cancel()
+
+	hub.EvictUsers(7, []int{2, 3, 99}) // carol is in another room; 99 is absent
+
+	if !channelClosed(t, bob) {
+		t.Error("bob's events channel is still open after eviction")
+	}
+	if channelClosed(t, alice) {
+		t.Error("alice's events channel was closed, but she was not evicted")
+	}
+	if channelClosed(t, carol) {
+		t.Error("carol's events channel was closed, but she is in another room")
+	}
+	if got := hub.Occupants(7); len(got) != 1 || got[0].UserID != 1 {
+		t.Errorf("occupants after eviction = %+v, want only alice", got)
+	}
+	if hub.HasSession(7, 502) {
+		t.Error("bob's session is still present after eviction")
+	}
+}
+
+func TestWorldHubEvictionAnnouncesTheLeave(t *testing.T) {
+	hub := NewWorldHub()
+	alice := hub.Join(context.Background(), 7, 601, 1, "alice")
+	defer alice.Cancel()
+	bob := hub.Join(context.Background(), 7, 602, 2, "bob")
+	defer bob.Cancel()
+	for _, kind := range []WorldEventKind{WorldEventEnter, WorldEventEnter} { // her own join, then bob's
+		if got := nextEvent(t, alice); got.Kind != kind {
+			t.Fatalf("event = %+v, want kind %v", got, kind)
+		}
+	}
+
+	hub.EvictUsers(7, []int{2})
+	if got := nextEvent(t, alice); got.Kind != WorldEventLeave || got.UserID != 2 {
+		t.Fatalf("event after eviction = %+v, want bob leaving", got)
+	}
+}
+
+func TestWorldHubEvictUsersWithNobodyIsANoOp(t *testing.T) {
+	hub := NewWorldHub()
+	alice := hub.Join(context.Background(), 7, 701, 1, "alice")
+	defer alice.Cancel()
+	hub.EvictUsers(7, nil)
+	hub.EvictUsers(404, []int{1}) // no such room
+	if channelClosed(t, alice) {
+		t.Fatal("alice was evicted by a no-op")
+	}
+}

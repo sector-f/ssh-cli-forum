@@ -154,8 +154,8 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.withOutput(nil)
 
 	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
+		switch msg.Type {
+		case tea.KeyCtrlC:
 			if m.compose != composeNone {
 				m.cancelComposition()
 				return m.withOutput(nil)
@@ -165,22 +165,22 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.worldCancel = nil
 			}
 			return m, tea.Quit
-		case "up":
+		case tea.KeyUp:
 			if m.compose == composeNone {
 				m.previousCommand()
 				return m.withOutput(nil)
 			}
-		case "down":
+		case tea.KeyDown:
 			if m.compose == composeNone {
 				m.nextCommand()
 				return m.withOutput(nil)
 			}
-		case "tab":
+		case tea.KeyTab:
 			if m.compose == composeNone {
 				m.completeInput()
 				return m.withOutput(nil)
 			}
-		case "enter":
+		case tea.KeyEnter:
 			line := m.input.Value()
 			if m.compose == composeNone {
 				m.recordCommand(line)
@@ -219,6 +219,19 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 		return nil
 	}
 	if !msg.ok {
+		// A subscription this terminal ended itself (syncWorldPresence) arrives
+		// with a stale generation and was dropped above. One that closes at the
+		// current generation while we are in a room means the room dropped us:
+		// we may no longer enter it. Session shutdown also lands here; moving a
+		// terminal that is going away is harmless.
+		if m.worldRoomID != 0 {
+			if node, ok := m.currentWorldRoomNode(); ok && node.Parent() != nil {
+				m.location = node.Parent()
+			}
+			m.addOutput("You can no longer enter this room; you have been moved out.")
+			m.input.Prompt = m.currentPrompt()
+		}
+		m.worldRoomID = 0
 		m.worldEvents = nil
 		m.worldCancel = nil
 		return nil

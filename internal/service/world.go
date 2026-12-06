@@ -245,7 +245,30 @@ func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key st
 	if err := room.CanManage(user); err != nil {
 		return err
 	}
-	return setPermission(ctx, s.permissions, s.users, room.Permissions(), roomID, key, base, except)
+	if err := setPermission(ctx, s.permissions, s.users, room.Permissions(), roomID, key, base, except); err != nil {
+		return err
+	}
+	// Presence must stay honest: anyone inside who the new rule keeps out is
+	// removed, which ends their subscription so they stop hearing the room and
+	// can no longer say anything in it. Owners and administrators always pass
+	// CanEnter, so they are never evicted. Only the enter rule can evict (place
+	// leaves CanEnter unchanged), so this runs after every rule change.
+	updated, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	var evict []int
+	for _, occupant := range s.hub.Occupants(roomID) {
+		occupantUser, err := s.users.GetUserByID(ctx, occupant.UserID)
+		if err != nil {
+			return err
+		}
+		if updated.CanEnter(occupantUser) != nil {
+			evict = append(evict, occupant.UserID)
+		}
+	}
+	s.hub.EvictUsers(roomID, evict)
+	return nil
 }
 
 func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, description string) error {
@@ -403,6 +426,9 @@ type worldSubscriber struct {
 	sessionID uint64
 	user      WorldOccupant
 	events    chan WorldMessage
+	// cancel ends this subscription. It is the same once-guarded closure
+	// returned to the subscriber, so the hub can end it too.
+	cancel func()
 }
 
 // WorldHub maintains live room occupancy. Room state itself remains in storage.
@@ -418,6 +444,8 @@ func NewWorldHub() *WorldHub {
 
 func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userID int, username string) WorldSubscription {
 	events := make(chan WorldMessage, worldEventBuffer)
+	done := make(chan struct{})
+	var once sync.Once
 	h.mu.Lock()
 	h.nextID++
 	subID := h.nextID
@@ -425,15 +453,6 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 	if h.rooms[roomID] == nil {
 		h.rooms[roomID] = make(map[uint64]worldSubscriber)
 	}
-	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events}
-	occupants := h.occupantsLocked(roomID)
-	h.mu.Unlock()
-	if !alreadyPresent {
-		h.Publish(WorldMessage{Kind: WorldEventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
-	}
-
-	done := make(chan struct{})
-	var once sync.Once
 	cancel := func() {
 		once.Do(func() {
 			h.mu.Lock()
@@ -454,6 +473,12 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 			close(done)
 		})
 	}
+	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events, cancel: cancel}
+	occupants := h.occupantsLocked(roomID)
+	h.mu.Unlock()
+	if !alreadyPresent {
+		h.Publish(WorldMessage{Kind: WorldEventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+	}
 	if ctx != nil {
 		go func() {
 			select {
@@ -464,6 +489,30 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 		}()
 	}
 	return WorldSubscription{Occupants: occupants, Events: events, Cancel: cancel}
+}
+
+// EvictUsers removes the given users from a room, as if each had disconnected:
+// their subscriptions end, they stop receiving events, and a leave event is
+// published. Users not present are ignored.
+func (h *WorldHub) EvictUsers(roomID int, userIDs []int) {
+	if len(userIDs) == 0 {
+		return
+	}
+	deny := make(map[int]bool, len(userIDs))
+	for _, id := range userIDs {
+		deny[id] = true
+	}
+	h.mu.RLock()
+	var cancels []func()
+	for _, sub := range h.rooms[roomID] {
+		if deny[sub.user.UserID] {
+			cancels = append(cancels, sub.cancel)
+		}
+	}
+	h.mu.RUnlock()
+	for _, cancel := range cancels {
+		cancel() // takes the write lock itself; must not run under the RLock
+	}
 }
 
 func (h *WorldHub) userPresentLocked(roomID, userID int) bool {

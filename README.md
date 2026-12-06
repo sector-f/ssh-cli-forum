@@ -119,7 +119,7 @@ The forum is organized as a browsable path tree:
 - `/boards/<slug>/<topic-id>` is a topic. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile.
 - `/chat` is the commons, a room everyone can talk and build in.
-- `/users/<username>/room` is that member's own room. Anyone can visit it; only its owner (and administrators) can build in it.
+- `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
 - A room's `items/` directory exposes the things in it.
 
 For example, these commands display the topics in the General Discussion board and open topic 42:
@@ -138,7 +138,7 @@ You can also pass a path directly to `show` or `ls` without changing your curren
 
 From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
 
-From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies; use `help delete-topic` and `help delete-reply` for command usage.
+From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies, and administrators can delete any; use `help delete-topic` and `help delete-reply` for command usage.
 
 ### Rooms
 
@@ -154,12 +154,43 @@ examine strange-device
 say Hello, everyone.
 ```
 
-`cd /users/<your-username>/room` takes you to your own room, where only you can place items.
+`cd /users/<your-username>/room` takes you to your own room, where by default only you can place items.
 
 - `look` shows the room's title, description, items, and the people in it.
 - `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
-- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can only look around and talk. In the commons everyone can place items, and an item's creator can remove it. Only administrators can `describe` the commons or remove other people's items there.
+- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the commons everyone can place items, and an item's creator can remove it. Only administrators can `describe` the commons or remove other people's items there.
 - `examine` reads an item's description.
+
+### Permissions
+
+Use `access` to see or change who may do something at your current location. With no arguments it shows the current rules:
+
+```text
+cd /users/alice/room
+access
+```
+
+To change one rule, name the permission and say who it applies to:
+
+```text
+access <permission> everyone
+access <permission> nobody
+access <permission> only <user>...
+access <permission> everyone-except <user>...
+```
+
+`only` and `everyone-except` take one or more usernames. The owner and administrators always pass, whatever the rule says.
+
+| Location | Permission | Controls | Who can change it |
+| --- | --- | --- | --- |
+| Room | `enter` | Who may enter the room. | The room's owner, or an administrator. |
+| Room | `place` | Who may place items in the room. | The room's owner, or an administrator. |
+| Board | `post` | Who may start topics and reply in the board. | Administrators. |
+| Topic | `post` | Who may reply to the topic. | Administrators. |
+
+If an owner or administrator changes `enter` so that someone already inside can no longer enter, that person is moved out of the room and stops hearing it.
+
+An administrator closes a board to posting, or locks a single topic, with `access post nobody` while standing in it; `access post everyone` reopens it. The `read_only` board status is a legacy setting: posting no longer consults it. Archiving a board still stops all posting.
 
 ## Administrator commands
 

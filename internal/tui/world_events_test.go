@@ -52,3 +52,54 @@ func TestWorldSayEventRendersNameAndBody(t *testing.T) {
 		t.Fatalf("output = %q, want \"bob: hi\"", m.output)
 	}
 }
+
+func newEvictionTestModel() (*sessionModel, *pathNode) {
+	root := rootNode()
+	room := &pathNode{name: "chat", object: roomObject{id: service.WorldCommonsID}, parent: root}
+	items := &pathNode{name: "items", object: itemsDirectory{roomID: service.WorldCommonsID}, parent: room}
+	m := &sessionModel{
+		user:     service.User{ID: 1, Username: "alice"},
+		location: items, filesystemRoot: root,
+		worldRoomID: service.WorldCommonsID, worldGeneration: 3,
+		worldEvents: make(chan service.WorldMessage), worldCancel: func() {},
+	}
+	return m, root
+}
+
+func TestEvictionMovesTheTerminalOutOfTheRoom(t *testing.T) {
+	m, root := newEvictionTestModel()
+	if cmd := m.applyWorldEvent(worldEventMsg{generation: 3, ok: false}); cmd != nil {
+		t.Fatal("eviction returned a command; nothing should keep waiting on a closed channel")
+	}
+	if m.location != root {
+		t.Errorf("location = %s, want the room's parent", m.location.Path())
+	}
+	if m.worldRoomID != 0 || m.worldEvents != nil || m.worldCancel != nil {
+		t.Errorf("presence not cleared: room %d, events %v, cancel set %v", m.worldRoomID, m.worldEvents, m.worldCancel != nil)
+	}
+	if len(m.output) != 1 || m.output[0] != "You can no longer enter this room; you have been moved out." {
+		t.Errorf("output = %q, want the eviction notice", m.output)
+	}
+}
+
+func TestStaleClosedSubscriptionIsIgnored(t *testing.T) {
+	m, _ := newEvictionTestModel()
+	before := m.location
+	if cmd := m.applyWorldEvent(worldEventMsg{generation: 2, ok: false}); cmd != nil {
+		t.Fatal("stale event returned a command")
+	}
+	if m.location != before || m.worldRoomID != service.WorldCommonsID || m.worldEvents == nil || m.worldCancel == nil {
+		t.Error("a stale closed subscription changed the terminal's state")
+	}
+	if len(m.output) != 0 {
+		t.Errorf("stale event printed %q", m.output)
+	}
+}
+
+func TestClosedSubscriptionOutsideARoomPrintsNothing(t *testing.T) {
+	m := &sessionModel{worldGeneration: 3}
+	m.applyWorldEvent(worldEventMsg{generation: 3, ok: false})
+	if len(m.output) != 0 {
+		t.Errorf("output = %q, want nothing", m.output)
+	}
+}

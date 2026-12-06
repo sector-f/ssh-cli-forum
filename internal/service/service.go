@@ -30,6 +30,7 @@ var (
 	ErrCommentNotFound    = errors.New("reply not found")
 	ErrPermissionDenied   = errors.New("permission denied")
 	ErrReadOnly           = errors.New("this board is read-only")
+	ErrTopicLocked        = errors.New("this topic is locked")
 	ErrAdminExists        = errors.New("an administrator account already exists")
 	ErrLastAdmin          = errors.New("cannot remove the last administrator")
 	ErrInvalidStatus      = errors.New("status must be active or suspended")

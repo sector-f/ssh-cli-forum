@@ -150,7 +150,7 @@ func (b Board) CanPost(user User) error { return boardPost.Check(b, user) }
 var topicPost = Permission[Thread]{
 	Key:   "post",
 	Label: "Who may post in this topic",
-	Deny:  ErrReadOnly, // no Privileged: a locked topic is admins-only
+	Deny:  ErrTopicLocked, // no Privileged: a locked topic is admins-only
 }
 
 var topicPermissions = PermissionSet[Thread]{
