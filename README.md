@@ -140,6 +140,20 @@ From inside a board, run `new`. Enter a title, then enter the body one line at a
 
 From inside a topic, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own topics and replies, and administrators can delete any; use `help delete-topic` and `help delete-reply` for command usage.
 
+### Private conversations
+
+Use `msg <username>` to start a private conversation with another member. Enter a subject, then the first message using the same period and cancellation rules as topics. Only the two members in a conversation can read it; administrators cannot.
+
+Your conversations live in `/self/messages` (`/self` is a shortcut for your own `/users/<username>`). Each conversation is named by its ID, which both members see:
+
+```text
+ls /self/messages
+cd /self/messages/3
+reply
+```
+
+`show /self/messages` lists your conversations, most recently active first. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation. Other members' `messages` directories do not exist.
+
 ### Rooms
 
 Every member has a personal room at `/users/<username>/room`, and everyone shares the commons at `/chat`. Rooms hold items (a name and a description), and rooms and items persist across sessions and server restarts. A room holds at most 50 items.
