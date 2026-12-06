@@ -68,7 +68,7 @@ func (m *sessionModel) startDMReplyInCurrent() {
 		m.addOutput("'reply' is only available inside a conversation.")
 		return
 	}
-	m.startDMReply(conversation.displayID)
+	m.startDMReply(conversation.id)
 }
 
 // startDMReplyTo starts a reply to the conversation at path, which is normally
@@ -85,12 +85,12 @@ func (m *sessionModel) startDMReplyTo(path string) {
 		m.addOutput(target.Path() + " is not a conversation.")
 		return
 	}
-	m.startDMReply(conversation.displayID)
+	m.startDMReply(conversation.id)
 }
 
-func (m *sessionModel) startDMReply(displayID int) {
+func (m *sessionModel) startDMReply(conversationID int) {
 	m.compose = composeDMReplyBody
-	m.draftConversationID = displayID
+	m.draftConversationID = conversationID
 	m.draftLines = nil
 	m.addOutput("Reply body. Enter a single '.' on a line to send; use /cancel to abort.")
 	m.input.Prompt = m.currentPrompt()
@@ -105,16 +105,12 @@ func (m *sessionModel) finishDMComposition(body string) {
 	}
 	switch m.compose {
 	case composeDMBody:
-		displayID, err := m.conversations.StartConversation(m.ctx, m.draftDMRecipient, m.draftTitle)
+		conversationID, err := m.conversations.StartConversation(m.ctx, m.draftDMRecipient, m.draftTitle, body)
 		if err != nil {
 			m.fail(err)
 			return
 		}
-		if err := m.conversations.SendMessage(m.ctx, displayID, body); err != nil {
-			m.fail(fmt.Errorf("conversation %d was created but the message was not sent: %w", displayID, err))
-			return
-		}
-		m.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", displayID))
+		m.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
 	case composeDMReplyBody:
 		if err := m.conversations.SendMessage(m.ctx, m.draftConversationID, body); err != nil {
 			m.fail(err)
@@ -122,7 +118,7 @@ func (m *sessionModel) finishDMComposition(body string) {
 		}
 		// Show the conversation only if the user is already in it; otherwise leave
 		// them where they are.
-		if current, ok := m.currentConversation(); ok && current.displayID == m.draftConversationID {
+		if current, ok := m.currentConversation(); ok && current.id == m.draftConversationID {
 			m.addOutput("Reply sent.")
 			m.showCurrent()
 		} else {

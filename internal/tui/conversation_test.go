@@ -24,9 +24,9 @@ type testConversationAccess struct {
 func newTestConversationAccess() *testConversationAccess {
 	return &testConversationAccess{
 		all: []service.ConversationListing{
-			{DisplayID: 3, Subject: "Again", OtherUsername: "bob"},
-			{DisplayID: 2, Subject: "Hi carol", OtherUsername: "carol"},
-			{DisplayID: 1, Subject: "Lunch", OtherUsername: "bob"},
+			{ID: 3, Subject: "Again", OtherUsername: "bob"},
+			{ID: 2, Subject: "Hi carol", OtherUsername: "carol"},
+			{ID: 1, Subject: "Lunch", OtherUsername: "bob"},
 		},
 		messages: []service.ConversationMessage{
 			{Author: service.User{Username: "alice"}, Body: "Fancy lunch?", PostedAt: time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)},
@@ -39,21 +39,11 @@ func (a *testConversationAccess) ListConversations(context.Context) ([]service.C
 	return a.all, nil
 }
 
-func (a *testConversationAccess) ListConversationsWith(_ context.Context, username string) ([]service.ConversationListing, error) {
-	var out []service.ConversationListing
+func (a *testConversationAccess) GetConversation(_ context.Context, conversationID int) (service.Conversation, error) {
 	for _, l := range a.all {
-		if l.OtherUsername == username {
-			out = append(out, l)
-		}
-	}
-	return out, nil
-}
-
-func (a *testConversationAccess) GetConversation(_ context.Context, displayID int) (service.Conversation, error) {
-	for _, l := range a.all {
-		if l.DisplayID == displayID {
+		if l.ID == conversationID {
 			return service.Conversation{
-				DisplayID: displayID, Subject: l.Subject, StartedBy: service.User{Username: "alice"},
+				ID: conversationID, Subject: l.Subject, StartedBy: service.User{Username: "alice"},
 				CreatedAt: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC),
 			}, nil
 		}
@@ -104,17 +94,15 @@ func TestMessagesDirectoryListsOwnConversations(t *testing.T) {
 	}
 }
 
-func TestOtherUsersMessagesShowsOnlySharedConversations(t *testing.T) {
+func TestOtherUsersHaveNoMessagesDirectory(t *testing.T) {
 	fs := newConversationFS()
-	if got := entryNames(t, fs, "/users/bob/messages"); got != "3 1" {
-		t.Errorf("/users/bob/messages lists %q, want only the shared conversations %q", got, "3 1")
+	if got := entryNames(t, fs, "/users/bob"); got != "room" {
+		t.Errorf("/users/bob lists %q, want only %q", got, "room")
 	}
-	if _, err := fs.Resolve(fs.root, "/users/bob/messages/1"); err != nil {
-		t.Errorf("shared conversation did not resolve: %v", err)
-	}
-	// Conversation 2 is alice's, but it is with carol, so it is not under bob.
-	if _, err := fs.Resolve(fs.root, "/users/bob/messages/2"); !errors.Is(err, errNoEnt) {
-		t.Errorf("unshared conversation error = %v, want errNoEnt", err)
+	for _, path := range []string{"/users/bob/messages", "/users/bob/messages/1"} {
+		if _, err := fs.Resolve(fs.root, path); !errors.Is(err, errNoEnt) {
+			t.Errorf("Resolve(%q) error = %v, want errNoEnt", path, err)
+		}
 	}
 }
 
@@ -125,7 +113,7 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	conversation, ok := node.object.(conversationObject)
-	if !ok || conversation.displayID != 1 {
+	if !ok || conversation.id != 1 {
 		t.Fatalf("/self/messages/1 resolved to %#v", node.object)
 	}
 	content, err := conversation.Display(fs)
@@ -146,17 +134,18 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 
 // sentMessage records a SendMessage call made through the fake.
 type sentMessage struct {
-	displayID int
-	body      string
+	conversationID int
+	body           string
 }
 
-func (a *testConversationAccess) StartConversation(_ context.Context, other, subject string) (int, error) {
+func (a *testConversationAccess) StartConversation(_ context.Context, other, subject, body string) (int, error) {
 	a.started = append(a.started, other+": "+subject)
+	a.sent = append(a.sent, sentMessage{4, body}) // the first message is part of the same call
 	return 4, nil
 }
 
-func (a *testConversationAccess) SendMessage(_ context.Context, displayID int, body string) error {
-	a.sent = append(a.sent, sentMessage{displayID, body})
+func (a *testConversationAccess) SendMessage(_ context.Context, conversationID int, body string) error {
+	a.sent = append(a.sent, sentMessage{conversationID, body})
 	return nil
 }
 
@@ -237,7 +226,7 @@ func TestMsgCanBeCancelled(t *testing.T) {
 
 func TestReplyInsideConversationSendsToIt(t *testing.T) {
 	m, access := newDMSession()
-	m.location = &pathNode{name: "1", object: conversationObject{displayID: 1}, parent: rootNode()}
+	m.location = &pathNode{name: "1", object: conversationObject{id: 1}, parent: rootNode()}
 	m.execute("reply")
 	typeLines(m, "Sure.", ".")
 	if len(access.sent) != 1 || access.sent[0] != (sentMessage{1, "Sure."}) {
@@ -256,22 +245,13 @@ func TestReplyInsideConversationSendsToIt(t *testing.T) {
 func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
 	fs := newConversationFS()
 	fs.model.conversations.(*testConversationAccess).all[0].MessageCount = 7
-	content, err := messagesDirectory{owner: "alice"}.Display(fs)
+	content, err := messagesDirectory{}.Display(fs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(content, "\n")
 	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3    bob") || !strings.Contains(lines[1], "7") || !strings.HasSuffix(lines[1], "Again") {
 		t.Fatalf("unexpected listing:\n%s", content)
-	}
-
-	// Only conversations shared with bob appear in his directory.
-	content, err = messagesDirectory{owner: "bob"}.Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(content, "carol") || !strings.Contains(content, "Lunch") {
-		t.Fatalf("bob's listing leaks or omits conversations:\n%s", content)
 	}
 }
 
@@ -315,20 +295,6 @@ func TestReplyByIDRejectsUnknownAndNonConversations(t *testing.T) {
 	output := strings.Join(m.output, "\n")
 	if !strings.Contains(output, "no such file or directory") || !strings.Contains(output, "is not a conversation") {
 		t.Errorf("expected both errors:\n%s", output)
-	}
-}
-
-func TestReplyByIDInAnotherUsersDirectoryOnlyReachesSharedConversations(t *testing.T) {
-	m, access := newDMSession()
-	m.execute("cd /users/bob/messages")
-	m.execute("reply 2") // alice's conversation with carol
-	if m.compose != composeNone {
-		t.Fatalf("reply to a conversation not shared with bob started composing")
-	}
-	m.execute("reply 1")
-	typeLines(m, "Hi.", ".")
-	if len(access.sent) != 1 || access.sent[0] != (sentMessage{1, "Hi."}) {
-		t.Fatalf("sent = %+v", access.sent)
 	}
 }
 

@@ -85,9 +85,7 @@ CREATE TABLE conversations (
 CREATE TABLE conversation_members (
     conversation_id INTEGER NOT NULL REFERENCES conversations(id),
     user_id         INTEGER NOT NULL REFERENCES users(id),
-    display_id      INTEGER NOT NULL,  -- removed in the conversation-ID commit
-    PRIMARY KEY (conversation_id, user_id),
-    UNIQUE (user_id, display_id)
+    PRIMARY KEY (conversation_id, user_id)
 );
 CREATE INDEX idx_conversation_members_user ON conversation_members(user_id);
 

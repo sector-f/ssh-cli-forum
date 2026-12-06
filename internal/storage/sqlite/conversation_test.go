@@ -9,45 +9,45 @@ import (
 )
 
 // Users from openWorldAuthorizationStore: alice=1, bob=2, admin=3.
-func TestConversationDisplayIDsArePerUserAndAlwaysNew(t *testing.T) {
+func TestConversationsUseTheirRealIDAndAlwaysStartNew(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	conversations := service.NewConversationService(store, store)
-	alice, bob, admin := conversations.NewSession(1), conversations.NewSession(2), conversations.NewSession(3)
+	alice, bob := conversations.NewSession(1), conversations.NewSession(2)
 
-	// Bob already has a conversation with admin, so his numbering is ahead of alice's.
-	if id, err := bob.StartConversation(ctx, "admin", "Unrelated"); err != nil || id != 1 {
-		t.Fatalf("bob's first conversation = %d, %v; want 1", id, err)
+	other, err := bob.StartConversation(ctx, "admin", "Unrelated", "hi admin")
+	if err != nil || other != 1 {
+		t.Fatalf("bob's first conversation = %d, %v; want ID 1", other, err)
 	}
-	first, err := alice.StartConversation(ctx, "bob", "Lunch")
+	first, err := alice.StartConversation(ctx, "bob", "Lunch", "lunch?")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := alice.StartConversation(ctx, "bob", "Lunch")
+	second, err := alice.StartConversation(ctx, "bob", "Lunch", "lunch?")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first != 1 || second != 2 {
-		t.Fatalf("alice's display IDs = %d, %d; want 1, 2", first, second)
+	if first != 2 || second != 3 {
+		t.Fatalf("alice's conversation IDs = %d, %d; want 2, 3", first, second)
 	}
 
-	list, err := bob.ListConversations(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list) != 3 {
-		t.Fatalf("bob has %d conversations, want 3", len(list))
-	}
-	with, err := bob.ListConversationsWith(ctx, "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(with) != 2 || with[0].DisplayID != 3 || with[1].DisplayID != 2 || with[0].OtherUsername != "alice" {
-		t.Fatalf("bob's conversations with alice = %+v; want bob's own IDs 3 and 2", with)
-	}
-	if adminWithAlice, err := admin.ListConversationsWith(ctx, "alice"); err != nil || len(adminWithAlice) != 0 {
-		t.Fatalf("admin's conversations with alice = %+v, %v; want none", adminWithAlice, err)
+	// Both members see the same ID, newest first.
+	for name, session := range map[string]*service.ConversationSession{"alice": alice, "bob": bob} {
+		list, err := session.ListConversations(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantLen := 2
+		if name == "bob" {
+			wantLen = 3
+		}
+		if len(list) != wantLen || list[0].ID != 3 || list[1].ID != 2 {
+			t.Fatalf("%s's conversations = %+v; want IDs starting 3, 2", name, list)
+		}
+		if list[0].MessageCount != 1 {
+			t.Errorf("%s: new conversation has %d messages, want its first message", name, list[0].MessageCount)
+		}
 	}
 }
 
@@ -58,14 +58,14 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 	conversations := service.NewConversationService(store, store)
 	alice, bob, admin := conversations.NewSession(1), conversations.NewSession(2), conversations.NewSession(3)
 
-	id, err := alice.StartConversation(ctx, "bob", "Secret")
+	id, err := alice.StartConversation(ctx, "bob", "Secret", "first")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := alice.SendMessage(ctx, id, "hello bob"); err != nil {
 		t.Fatal(err)
 	}
-	if err := bob.SendMessage(ctx, 1, "hello alice"); err != nil {
+	if err := bob.SendMessage(ctx, id, "hello alice"); err != nil {
 		t.Fatalf("member bob could not reply: %v", err)
 	}
 
@@ -84,10 +84,10 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 2 || len(messages) != 2 || messages[0].Author.Username != "alice" || messages[1].Body != "hello alice" {
+	if total != 3 || len(messages) != 3 || messages[0].Body != "first" || messages[1].Author.Username != "alice" || messages[2].Body != "hello alice" {
 		t.Fatalf("messages = %+v (total %d)", messages, total)
 	}
-	conversation, err := bob.GetConversation(ctx, 1)
+	conversation, err := bob.GetConversation(ctx, id)
 	if err != nil || conversation.Subject != "Secret" || conversation.StartedBy.Username != "alice" {
 		t.Fatalf("bob's conversation = %+v, %v", conversation, err)
 	}
@@ -107,16 +107,22 @@ func TestConversationInputValidation(t *testing.T) {
 	ctx := context.Background()
 	alice := service.NewConversationService(store, store).NewSession(1)
 
-	if _, err := alice.StartConversation(ctx, "alice", "Notes"); !errors.Is(err, service.ErrConversationWithSelf) {
+	if _, err := alice.StartConversation(ctx, "alice", "Notes", "hi"); !errors.Is(err, service.ErrConversationWithSelf) {
 		t.Errorf("self conversation error = %v", err)
 	}
-	if _, err := alice.StartConversation(ctx, "nobody", "Hi"); !errors.Is(err, service.ErrUserNotFound) {
+	if _, err := alice.StartConversation(ctx, "nobody", "Hi", "hi"); !errors.Is(err, service.ErrUserNotFound) {
 		t.Errorf("unknown user error = %v", err)
 	}
-	if _, err := alice.StartConversation(ctx, "bob", "  "); !errors.Is(err, service.ErrEmptyConversationSubject) {
+	if _, err := alice.StartConversation(ctx, "bob", "  ", "hi"); !errors.Is(err, service.ErrEmptyConversationSubject) {
 		t.Errorf("empty subject error = %v", err)
 	}
-	id, err := alice.StartConversation(ctx, "bob", "Hi")
+	if _, err := alice.StartConversation(ctx, "bob", "Hi", " \n"); !errors.Is(err, service.ErrEmptyConversationMessage) {
+		t.Errorf("empty first message error = %v", err)
+	}
+	if list, err := alice.ListConversations(ctx); err != nil || len(list) != 0 {
+		t.Errorf("a rejected first message left conversations %+v (error %v)", list, err)
+	}
+	id, err := alice.StartConversation(ctx, "bob", "Hi", "hello")
 	if err != nil {
 		t.Fatal(err)
 	}

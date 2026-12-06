@@ -8,41 +8,40 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// CreateConversation inserts a conversation between two users and gives each of
-// them the next display ID in their own numbering.
-func (s *Store) CreateConversation(ctx context.Context, subject string, startedBy, user1ID, user2ID int) (conversationID, display1, display2 int, err error) {
+// CreateConversation inserts a conversation, both members and its first message
+// in one transaction, and returns the conversation's ID.
+func (s *Store) CreateConversation(ctx context.Context, subject, body string, startedBy, otherUserID int) (int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, err
 	}
 	defer tx.Rollback()
 	at := now()
 	res, err := tx.ExecContext(ctx, `INSERT INTO conversations (subject, started_by, created_at, last_activity_at)
 		VALUES (?, ?, ?, ?)`, subject, startedBy, at, at)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, err
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, err
 	}
-	displays := [2]int{}
-	for i, userID := range [2]int{user1ID, user2ID} {
-		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(display_id), 0) + 1 FROM conversation_members WHERE user_id = ?", userID).Scan(&displays[i]); err != nil {
-			return 0, 0, 0, err
+	for _, userID := range [2]int{startedBy, otherUserID} {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO conversation_members (conversation_id, user_id) VALUES (?, ?)", id, userID); err != nil {
+			return 0, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO conversation_members (conversation_id, user_id, display_id)
-			VALUES (?, ?, ?)`, id, userID, displays[i]); err != nil {
-			return 0, 0, 0, err
-		}
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO conversation_messages (conversation_id, author_id, body, created_at) VALUES (?, ?, ?, ?)",
+		id, startedBy, body, at); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, 0, err
+		return 0, err
 	}
-	return int(id), displays[0], displays[1], nil
+	return int(id), nil
 }
 
-const conversationListingSelect = `SELECT m.display_id, c.subject, o.username, c.last_activity_at,
+const conversationListingSelect = `SELECT c.id, c.subject, o.username, c.last_activity_at,
 	(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id)
 	FROM conversation_members m
 	JOIN conversations c ON c.id = m.conversation_id
@@ -56,10 +55,6 @@ func (s *Store) ListUserConversations(ctx context.Context, userID int) ([]servic
 	return s.queryConversationListings(ctx, conversationListingSelect+conversationListingOrder, userID)
 }
 
-func (s *Store) ListUserConversationsWith(ctx context.Context, userID, otherUserID int) ([]service.ConversationListing, error) {
-	return s.queryConversationListings(ctx, conversationListingSelect+" AND om.user_id = ?"+conversationListingOrder, userID, otherUserID)
-}
-
 func (s *Store) queryConversationListings(ctx context.Context, query string, args ...any) ([]service.ConversationListing, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -70,7 +65,7 @@ func (s *Store) queryConversationListings(ctx context.Context, query string, arg
 	for rows.Next() {
 		var l service.ConversationListing
 		var activity sql.NullInt64
-		if err := rows.Scan(&l.DisplayID, &l.Subject, &l.OtherUsername, &activity, &l.MessageCount); err != nil {
+		if err := rows.Scan(&l.ID, &l.Subject, &l.OtherUsername, &activity, &l.MessageCount); err != nil {
 			return nil, err
 		}
 		l.LastActivityAt = fromUnix(activity)
@@ -79,19 +74,19 @@ func (s *Store) queryConversationListings(ctx context.Context, query string, arg
 	return listings, rows.Err()
 }
 
-// GetConversationByDisplayID finds a conversation by the given member's own
-// numbering. A conversation the user is not a member of is not found.
-func (s *Store) GetConversationByDisplayID(ctx context.Context, userID, displayID int) (service.Conversation, error) {
+// GetConversation finds a conversation by its ID. A conversation the user is not
+// a member of is not found.
+func (s *Store) GetConversation(ctx context.Context, userID, conversationID int) (service.Conversation, error) {
 	var c service.Conversation
 	var created, activity sql.NullInt64
 	var starter userScan
-	dest := []any{&c.ID, &c.DisplayID, &c.Subject, &created, &activity}
+	dest := []any{&c.ID, &c.Subject, &created, &activity}
 	dest = append(dest, starter.dest(&c.StartedBy)...)
-	err := s.db.QueryRowContext(ctx, `SELECT c.id, m.display_id, c.subject, c.created_at, c.last_activity_at, `+userColumns+`
+	err := s.db.QueryRowContext(ctx, `SELECT c.id, c.subject, c.created_at, c.last_activity_at, `+userColumns+`
 		FROM conversation_members m
 		JOIN conversations c ON c.id = m.conversation_id
 		JOIN users u ON u.id = c.started_by
-		WHERE m.user_id = ? AND m.display_id = ?`, userID, displayID).Scan(dest...)
+		WHERE m.user_id = ? AND c.id = ?`, userID, conversationID).Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.Conversation{}, service.ErrConversationNotFound
 	}
