@@ -142,37 +142,37 @@ func (s *Session) DeleteThread(ctx context.Context, id int) error {
 	return s.forum.store.DeleteRules(ctx, TopicPost.ObjectType, id)
 }
 
-func (s *Session) ListComments(ctx context.Context, threadID int) ([]Comment, error) {
+func (s *Session) ListReplies(ctx context.Context, threadID int) ([]Reply, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	return s.forum.store.ListComments(ctx, threadID)
+	return s.forum.store.ListReplies(ctx, threadID)
 }
 
-// CreateComment adds a reply by the actor.
-func (s *Session) CreateComment(ctx context.Context, threadID int, body string) error {
+// CreateReply adds a reply by the actor.
+func (s *Session) CreateReply(ctx context.Context, threadID int, body string) error {
 	user, err := s.checkReply(ctx, threadID)
 	if err != nil {
 		return err
 	}
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return ErrEmptyCommentBody
+		return ErrEmptyReplyBody
 	}
-	return s.forum.store.CreateComment(ctx, threadID, user.ID, body)
+	return s.forum.store.CreateReply(ctx, threadID, user.ID, body)
 }
 
-func (s *Session) DeleteComment(ctx context.Context, id int) error {
+func (s *Session) DeleteReply(ctx context.Context, id int) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	comment, err := s.forum.store.GetCommentByID(ctx, id)
+	reply, err := s.forum.store.GetReplyByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if !comment.CanDelete(user) {
+	if !reply.CanDelete(user) {
 		return ErrPermissionDenied
 	}
-	return s.forum.store.DeleteComment(ctx, id)
+	return s.forum.store.DeleteReply(ctx, id)
 }

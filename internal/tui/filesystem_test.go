@@ -201,7 +201,7 @@ func addBoard(t *testing.T, f testForum, topics, replies int) (boardID, topicID 
 		}
 	}
 	for i := 1; i <= replies; i++ {
-		check(t, bob.session.CreateComment(ctx, topicID, fmt.Sprintf("Reply %03d", i)))
+		check(t, bob.session.CreateReply(ctx, topicID, fmt.Sprintf("Reply %03d", i)))
 	}
 	return board.ID, topicID
 }

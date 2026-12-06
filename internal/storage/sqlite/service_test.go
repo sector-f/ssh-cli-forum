@@ -87,7 +87,7 @@ func TestForumWriteOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := appSession.CreateComment(ctx, threadID, "A reply"); err != nil {
+	if err := appSession.CreateReply(ctx, threadID, "A reply"); err != nil {
 		t.Fatal(err)
 	}
 

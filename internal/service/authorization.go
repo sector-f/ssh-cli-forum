@@ -41,4 +41,4 @@ func (t Thread) CanDelete(user User) bool { return user.IsAdmin() || user.ID == 
 
 // CanDelete reports whether user may delete the reply: its author or an
 // administrator.
-func (c Comment) CanDelete(user User) bool { return user.IsAdmin() || user.ID == c.Author.ID }
+func (c Reply) CanDelete(user User) bool { return user.IsAdmin() || user.ID == c.Author.ID }

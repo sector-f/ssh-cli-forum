@@ -55,10 +55,10 @@ type Store interface {
 	ListThreads(ctx context.Context, boardID int) ([]ThreadListing, error)
 	RecentThreads(ctx context.Context, limit int) ([]ThreadListing, error)
 	DeleteThread(ctx context.Context, id int) error
-	CreateComment(ctx context.Context, threadID, authorID int, body string) error
-	ListComments(ctx context.Context, threadID int) ([]Comment, error)
-	GetCommentByID(ctx context.Context, id int) (Comment, error)
-	DeleteComment(ctx context.Context, id int) error
+	CreateReply(ctx context.Context, threadID, authorID int, body string) error
+	ListReplies(ctx context.Context, threadID int) ([]Reply, error)
+	GetReplyByID(ctx context.Context, id int) (Reply, error)
+	DeleteReply(ctx context.Context, id int) error
 
 	// Rooms
 

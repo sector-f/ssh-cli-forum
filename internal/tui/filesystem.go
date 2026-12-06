@@ -604,7 +604,7 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 
-	comments, err := session.ListComments(fs.model.ctx, l.id)
+	replies, err := session.ListReplies(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
@@ -613,7 +613,7 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
-		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(comments))
+		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(replies))
 	settings, err := l.Permissions(fs)
 	if err != nil {
 		return "", err
@@ -623,10 +623,10 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	fmt.Fprintf(&content, "%s:\n", thread.Author.Username)
 	fmt.Fprintf(&content, "%s\n", thread.Body)
 	fmt.Fprintf(&content, "%s\n", separator)
-	for _, comment := range comments {
+	for _, reply := range replies {
 		fmt.Fprintf(&content, "%s · %s\n",
-			comment.Author.Username, comment.PostedAt.Format("2006-01-02 15:04"))
-		fmt.Fprintf(&content, "%s\n", comment.Body)
+			reply.Author.Username, reply.PostedAt.Format("2006-01-02 15:04"))
+		fmt.Fprintf(&content, "%s\n", reply.Body)
 		fmt.Fprintf(&content, "%s\n", separator)
 	}
 	return strings.TrimRight(content.String(), "\n"), nil

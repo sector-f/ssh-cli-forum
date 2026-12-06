@@ -763,7 +763,7 @@ func (m *sessionModel) finishComposition() {
 		m.location = target
 		m.showCurrent()
 	case composeReplyBody:
-		err := m.session.CreateComment(m.ctx, m.draftThreadID, body)
+		err := m.session.CreateReply(m.ctx, m.draftThreadID, body)
 		if err != nil {
 			m.fail(err)
 		} else {
@@ -807,7 +807,7 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 		m.addOutput("Invalid reply ID.")
 		return
 	}
-	if err := m.session.DeleteComment(m.ctx, id); err != nil {
+	if err := m.session.DeleteReply(m.ctx, id); err != nil {
 		m.fail(err)
 		return
 	}
