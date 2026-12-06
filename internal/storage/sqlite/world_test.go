@@ -34,7 +34,7 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 		}
 	}
 
-	world := service.NewWorldService(store, store)
+	world := service.NewWorldService(store, store, store)
 	alice := world.NewSession(1)
 	bob := world.NewSession(2)
 	workshop, err := alice.UserRoom(ctx, "alice")
@@ -101,7 +101,7 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO users(username, pubkey, invite_code, role, status, created_at) VALUES('alice', x'01', 'invite', 'member', 'active', ?)", nowText()); err != nil {
 		t.Fatal(err)
 	}
-	world := service.NewWorldService(store, store)
+	world := service.NewWorldService(store, store, store)
 	alice := world.NewSession(1)
 	room, err := alice.UserRoom(ctx, "alice")
 	if err != nil {

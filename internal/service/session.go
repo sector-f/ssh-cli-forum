@@ -15,19 +15,21 @@ import (
 // without an authorization decision. Callers never supply a trusted role or
 // ownership flag; the acting user is resolved from actorID.
 type Session struct {
-	users    UserService
-	accounts *AccountService
-	boards   BoardService
+	users       UserService
+	accounts    *AccountService
+	boards      BoardService
+	permissions PermissionStore
 
 	actorID int
 }
 
-func NewSession(actorID int, users UserService, boards BoardService) *Session {
+func NewSession(actorID int, users UserService, boards BoardService, permissions PermissionStore) *Session {
 	return &Session{
-		users:    users,
-		accounts: NewAccountService(users),
-		boards:   boards,
-		actorID:  actorID,
+		users:       users,
+		accounts:    NewAccountService(users),
+		boards:      boards,
+		permissions: permissions,
+		actorID:     actorID,
 	}
 }
 

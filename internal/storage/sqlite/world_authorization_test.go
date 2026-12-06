@@ -52,7 +52,7 @@ func TestWorldSessionRejectsUnknownAccountState(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	world := service.NewWorldService(store, store)
+	world := service.NewWorldService(store, store, store)
 	session := world.NewSession(1)
 	if _, err := session.Room(ctx, service.WorldCommonsID); err != nil {
 		t.Fatalf("active member Room() error = %v", err)
@@ -87,7 +87,7 @@ func TestWorldBuildingPermissions(t *testing.T) {
 	defer store.Close()
 
 	ctx := context.Background()
-	world := service.NewWorldService(store, store)
+	world := service.NewWorldService(store, store, store)
 	sessions := map[string]*service.WorldSession{
 		"owner": world.NewSession(1), "stranger": world.NewSession(2), "admin": world.NewSession(3),
 	}
@@ -150,7 +150,7 @@ func TestStrangerCannotPlaceInClosedRoomWithRoomClosedError(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	world := service.NewWorldService(store, store)
+	world := service.NewWorldService(store, store, store)
 	room, err := world.NewSession(1).UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestRoomHoldsAtMostFiftyItems(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	alice := service.NewWorldService(store, store).NewSession(1)
+	alice := service.NewWorldService(store, store, store).NewSession(1)
 	room, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)

@@ -64,7 +64,7 @@ type sessionModel struct {
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
+func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
 	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
@@ -78,7 +78,7 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	input.CharLimit = 4096
 	input.Width = 100
 
-	appSession := service.NewSession(user.ID, userService, boardService)
+	appSession := service.NewSession(user.ID, userService, boardService, permissionStore)
 	var worldAccess service.WorldAccess
 	if worldService != nil {
 		worldAccess = worldService.NewSession(user.ID)
@@ -105,9 +105,9 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
-func Handler(userService service.UserService, boardService service.BoardService, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
+func Handler(userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, userService, boardService, worldService, conversationService)
+		program, err := NewProgram(sess, userService, boardService, permissionStore, worldService, conversationService)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil

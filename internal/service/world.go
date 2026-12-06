@@ -95,28 +95,30 @@ type WorldAccess interface {
 
 // WorldService composes persistent world storage with live, process-local presence.
 type WorldService struct {
-	store WorldStore
-	users UserService
-	hub   *WorldHub
+	store       WorldStore
+	users       UserService
+	permissions PermissionStore
+	hub         *WorldHub
 }
 
-func NewWorldService(store WorldStore, users UserService) *WorldService {
-	return &WorldService{store: store, users: users, hub: NewWorldHub()}
+func NewWorldService(store WorldStore, users UserService, permissions PermissionStore) *WorldService {
+	return &WorldService{store: store, users: users, permissions: permissions, hub: NewWorldHub()}
 }
 
 func (s *WorldService) NewSession(actorID int) *WorldSession {
 	return &WorldSession{
-		store: s.store, users: s.users, hub: s.hub,
+		store: s.store, users: s.users, permissions: s.permissions, hub: s.hub,
 		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
 	}
 }
 
 type WorldSession struct {
-	store     WorldStore
-	users     UserService
-	hub       *WorldHub
-	actorID   int
-	sessionID uint64
+	store       WorldStore
+	users       UserService
+	permissions PermissionStore
+	hub         *WorldHub
+	actorID     int
+	sessionID   uint64
 }
 
 func (s *WorldSession) actor(ctx context.Context) (User, error) {
