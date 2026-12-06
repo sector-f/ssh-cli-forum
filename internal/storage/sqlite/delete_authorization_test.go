@@ -33,7 +33,7 @@ func TestDeletingThreadsAndReplies(t *testing.T) {
 		{name: "other member", session: bob, want: service.ErrPermissionDenied},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			threadID, err := alice.CreateThread(ctx, board.ID, "Topic", "Body")
+			threadID, err := alice.CreateThread(ctx, board.ID, "Thread", "Body")
 			if err != nil {
 				t.Fatal(err)
 			}

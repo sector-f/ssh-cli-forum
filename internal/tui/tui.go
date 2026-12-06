@@ -318,7 +318,7 @@ func (m *sessionModel) prompt() string {
 func (m *sessionModel) currentPrompt() string {
 	switch m.compose {
 	case composeNewTitle:
-		return "Topic title: "
+		return "Thread title: "
 	case composeDMSubject:
 		return "Subject: "
 	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
@@ -596,25 +596,25 @@ func (m *sessionModel) listLocation(args []string) {
 	}
 }
 
-const recentTopicLimit = 100
+const recentThreadLimit = 100
 
-func (m *sessionModel) listRecentTopics() {
-	threads, err := m.session.RecentThreads(m.ctx, recentTopicLimit)
+func (m *sessionModel) listRecentThreads() {
+	threads, err := m.session.RecentThreads(m.ctx, recentThreadLimit)
 	if err != nil {
 		m.fail(err)
 		return
 	}
 	if len(threads) == 0 {
-		m.addOutput("No recent topics.")
+		m.addOutput("No recent threads.")
 		return
 	}
 	m.addOutput("RECENT ACTIVITY")
-	m.addOutput("ID    TOPIC                                            REPLIES  LAST ACTIVITY")
+	m.addOutput("ID    THREAD                                         REPLIES  LAST ACTIVITY")
 	for _, thread := range threads {
 		m.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
 		m.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
 	}
-	m.addOutput("Use 'cd <path>' to open a topic.")
+	m.addOutput("Use 'cd <path>' to open a thread.")
 }
 
 func (m *sessionModel) showCurrent() {
@@ -663,7 +663,7 @@ func (m *sessionModel) changeDirectory(args []string) tea.Cmd {
 	return m.syncWorldPresence()
 }
 
-func (m *sessionModel) startNewTopic() {
+func (m *sessionModel) startNewThread() {
 	currentBoard, ok := m.currentBoard()
 	if !ok {
 		m.addOutput("'new' is only available inside a board.")
@@ -677,13 +677,13 @@ func (m *sessionModel) startNewTopic() {
 	m.compose = composeNewTitle
 	m.draftLines = nil
 	m.input.Prompt = m.currentPrompt()
-	m.addOutput("Creating a topic. Enter /cancel at any prompt to abort.")
+	m.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
 }
 
 func (m *sessionModel) startReply() {
-	thread, ok := m.currentTopic()
+	thread, ok := m.currentThread()
 	if !ok {
-		m.addOutput("'reply' is only available inside a topic.")
+		m.addOutput("'reply' is only available inside a thread.")
 		return
 	}
 	// Refuse before the member writes anything; the service checks again on save.
@@ -706,12 +706,12 @@ func (m *sessionModel) handleComposition(line string) {
 	switch m.compose {
 	case composeNewTitle:
 		if strings.TrimSpace(line) == "" {
-			m.addOutput("A topic title is required.")
+			m.addOutput("A thread title is required.")
 			return
 		}
 		m.draftTitle = strings.TrimSpace(line)
 		m.compose = composeNewBody
-		m.addOutput("Topic body. Enter a single '.' on a line to finish; use /cancel to abort.")
+		m.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
 	case composeDMSubject:
 		if strings.TrimSpace(line) == "" {
 			m.addOutput("A subject is required.")
@@ -754,7 +754,7 @@ func (m *sessionModel) finishComposition() {
 			m.fail(err)
 			break
 		}
-		m.addOutput(fmt.Sprintf("Topic created: #%d", threadID))
+		m.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
 		target, err := m.filesystem().Resolve(m.currentLocation(), strconv.Itoa(threadID))
 		if err != nil {
 			m.fail(err)
@@ -785,7 +785,7 @@ func (m *sessionModel) cancelComposition() {
 	m.resetComposition()
 }
 
-func (m *sessionModel) deleteOwnTopic(args []string) {
+func (m *sessionModel) deleteOwnThread(args []string) {
 	id, err := m.targetID(args)
 	if err != nil {
 		m.fail(err)
@@ -795,8 +795,8 @@ func (m *sessionModel) deleteOwnTopic(args []string) {
 		m.fail(err)
 		return
 	}
-	m.addOutput("Topic deleted.")
-	if current, ok := m.currentTopic(); ok && current.id == id {
+	m.addOutput("Thread deleted.")
+	if current, ok := m.currentThread(); ok && current.id == id {
 		m.location = m.currentLocation().Parent()
 	}
 }
@@ -816,14 +816,14 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 
 func (m *sessionModel) targetID(args []string) (int, error) {
 	if len(args) == 0 {
-		if current, ok := m.currentTopic(); ok {
+		if current, ok := m.currentThread(); ok {
 			return current.id, nil
 		}
-		return 0, fmt.Errorf("delete-topic requires a topic ID outside a topic location")
+		return 0, fmt.Errorf("delete-thread requires a thread ID outside a thread location")
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		return 0, fmt.Errorf("invalid topic ID %q", args[0])
+		return 0, fmt.Errorf("invalid thread ID %q", args[0])
 	}
 	return id, nil
 }

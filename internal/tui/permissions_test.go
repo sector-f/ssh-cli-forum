@@ -11,10 +11,10 @@ import (
 )
 
 // permissionsFixture is a test forum with the members alice, bob and carol and
-// a board "general" holding one topic by alice.
+// a board "general" holding one thread by alice.
 type permissionsFixture struct {
 	testForum
-	topicID string
+	threadID string
 }
 
 func newPermissionsFixture(t *testing.T) permissionsFixture {
@@ -29,11 +29,11 @@ func newPermissionsFixture(t *testing.T) permissionsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	topicID, err := alice.session.CreateThread(ctx, board.ID, "Topic", "Body")
+	threadID, err := alice.session.CreateThread(ctx, board.ID, "Thread", "Body")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return permissionsFixture{testForum: f, topicID: strconv.Itoa(topicID)}
+	return permissionsFixture{testForum: f, threadID: strconv.Itoa(threadID)}
 }
 
 func expectOutput(t *testing.T, what, got, want string) {
@@ -62,26 +62,26 @@ func TestAccessClosesABoard(t *testing.T) {
 	if bob.compose != composeNone {
 		t.Error("a refused 'new' still started composing")
 	}
-	expectOutput(t, "admin's new", run(admin, "new"), "Creating a topic")
-	expectOutput(t, "admin's post", compose(admin, "Notice", "Body", "."), "Topic created")
+	expectOutput(t, "admin's new", run(admin, "new"), "Creating a thread")
+	expectOutput(t, "admin's post", compose(admin, "Notice", "Body", "."), "Thread created")
 
 	run(admin, "cd /boards/general")
 	run(admin, "access post everyone")
-	expectOutput(t, "member's new after reopening", run(bob, "new"), "Creating a topic")
+	expectOutput(t, "member's new after reopening", run(bob, "new"), "Creating a thread")
 }
 
-func TestAccessLocksATopic(t *testing.T) {
+func TestAccessLocksAThread(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin, bob := f.model("admin"), f.model("bob")
-	run(admin, "cd /boards/general/"+f.topicID)
-	run(bob, "cd /boards/general/"+f.topicID)
+	run(admin, "cd /boards/general/"+f.threadID)
+	run(bob, "cd /boards/general/"+f.threadID)
 
-	if got, want := run(admin, "access post nobody"), "Who may post in this topic: closed."; got != want {
+	if got, want := run(admin, "access post nobody"), "Who may post in this thread: closed."; got != want {
 		t.Errorf("access post nobody = %q, want %q", got, want)
 	}
-	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this topic: closed.")
+	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this thread: closed.")
 	// The refusal comes before the member types anything.
-	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrTopicLocked.Error())
+	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrThreadLocked.Error())
 	if bob.compose != composeNone {
 		t.Error("a refused 'reply' still started composing")
 	}
@@ -107,8 +107,8 @@ func TestAccessRefusals(t *testing.T) {
 	expectOutput(t, "list without names", run(admin, "access post only"), "needs at least one user name")
 	expectOutput(t, "rule after refusals", run(admin, "access"), "Who may post here: anyone.")
 
-	run(bob, "cd /boards/general/"+f.topicID)
-	expectOutput(t, "member setting a topic rule", run(bob, "access post nobody"), service.ErrPermissionDenied.Error())
+	run(bob, "cd /boards/general/"+f.threadID)
+	expectOutput(t, "member setting a thread rule", run(bob, "access post nobody"), service.ErrPermissionDenied.Error())
 }
 
 func TestAccessCompletion(t *testing.T) {
@@ -251,8 +251,8 @@ func TestAccessOnly(t *testing.T) {
 		t.Errorf("rule after a rejected change = %q, want %q", got, want)
 	}
 
-	expectOutput(t, "listed member", run(alice, "new"), "Creating a topic")
-	expectOutput(t, "administrator", run(admin, "new"), "Creating a topic")
+	expectOutput(t, "listed member", run(alice, "new"), "Creating a thread")
+	expectOutput(t, "administrator", run(admin, "new"), "Creating a thread")
 	expectOutput(t, "other member", run(bob, "new"), service.ErrBoardClosed.Error())
 }
 

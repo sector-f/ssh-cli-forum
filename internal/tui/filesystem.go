@@ -62,7 +62,7 @@ type staticDirectory interface {
 }
 
 // displayable is a filesystemObject that "show" can render. A directory may also
-// be displayable — a board both lists its topics and shows its description — so
+// be displayable — a board both lists its threads and shows its description — so
 // the two interfaces are independent.
 //
 // A displayable stores only the immutable identity it needs to find itself again
@@ -128,8 +128,8 @@ var (
 	_ displayable  = (*boardObject)(nil)
 	_ permissioned = (*boardObject)(nil)
 
-	_ displayable  = (*topicObject)(nil)
-	_ permissioned = (*topicObject)(nil)
+	_ displayable  = (*threadObject)(nil)
+	_ permissioned = (*threadObject)(nil)
 
 	_ directory   = (*messagesDirectory)(nil)
 	_ displayable = (*messagesDirectory)(nil)
@@ -522,7 +522,7 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 	if thread.BoardID != l.id {
 		return nil, errNoEnt
 	}
-	return topicObject{id: id}, nil
+	return threadObject{id: id}, nil
 }
 
 func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
@@ -534,13 +534,13 @@ func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 	for _, thread := range threads {
 		entries = append(entries, filesystemEntry{
 			name:   strconv.Itoa(thread.ID),
-			object: topicObject{id: thread.ID},
+			object: threadObject{id: thread.ID},
 		})
 	}
 	return entries, nil
 }
 
-// Display returns the board metadata followed by its topics. The directory
+// Display returns the board metadata followed by its threads. The directory
 // entries remain independently available through ls and path navigation.
 func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
@@ -568,11 +568,11 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	}
 
 	if len(threads) == 0 {
-		content.WriteString("No topics found.")
+		content.WriteString("No threads found.")
 		return strings.TrimRight(content.String(), "\n"), nil
 	}
 
-	content.WriteString("ID    TOPIC                                            REPLIES  LAST ACTIVITY\n")
+	content.WriteString("ID    THREAD                                         REPLIES  LAST ACTIVITY\n")
 	for _, thread := range threads {
 		fmt.Fprintf(&content, "%-4d  %-46s %7d  %s\n",
 			thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt))
@@ -580,24 +580,24 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
-type topicObject struct {
+type threadObject struct {
 	id int
 }
 
-func (topicObject) Commands() []command { return threadCommands() }
+func (threadObject) Commands() []command { return threadCommands() }
 
-func (l topicObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+func (l threadObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
 	session := fs.model.session
-	return session.TopicPermissions(fs.model.ctx, l.id)
+	return session.ThreadPermissions(fs.model.ctx, l.id)
 }
 
-func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
+func (l threadObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
-	return session.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
+	return session.SetThreadPermission(fs.model.ctx, l.id, key, base, except)
 }
 
-// Display returns the topic's opening post and all replies.
-func (l topicObject) Display(fs virtualFilesystem) (string, error) {
+// Display returns the thread's opening post and all replies.
+func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
 	thread, err := session.Thread(fs.model.ctx, l.id)
 	if err != nil {
@@ -735,11 +735,11 @@ func (m *sessionModel) currentBoard() (boardObject, bool) {
 	return loc, ok
 }
 
-func (m *sessionModel) currentTopic() (topicObject, bool) {
+func (m *sessionModel) currentThread() (threadObject, bool) {
 	if m.currentLocation().object == nil {
-		return topicObject{}, false
+		return threadObject{}, false
 	}
-	loc, ok := m.currentLocation().object.(topicObject)
+	loc, ok := m.currentLocation().object.(threadObject)
 	return loc, ok
 }
 

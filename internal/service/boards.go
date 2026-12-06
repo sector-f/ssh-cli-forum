@@ -139,7 +139,7 @@ func (s *Session) DeleteThread(ctx context.Context, id int) error {
 	if err := s.forum.store.DeleteThread(ctx, id); err != nil {
 		return err
 	}
-	return s.forum.store.DeleteRules(ctx, TopicPost.ObjectType, id)
+	return s.forum.store.DeleteRules(ctx, ThreadPost.ObjectType, id)
 }
 
 func (s *Session) ListReplies(ctx context.Context, threadID int) ([]Reply, error) {

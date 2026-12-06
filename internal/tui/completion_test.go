@@ -106,13 +106,13 @@ func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
 
 func TestPathCompletionOffersParentFromNonDirectoryLocation(t *testing.T) {
 	root := &pathNode{object: testDirectoryObject{children: map[string]filesystemObject{
-		"topic": testLeafObject{},
+		"thread": testLeafObject{},
 	}}}
-	topic, err := (virtualFilesystem{root: root}).Resolve(root, "topic")
+	thread, err := (virtualFilesystem{root: root}).Resolve(root, "thread")
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &sessionModel{location: topic, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
+	model := &sessionModel{location: thread, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
 	got := model.completionOptions([]string{"cd"}, "..")
 	if values := displayCompletionCandidates(got); !reflect.DeepEqual(values, []string{".."}) {
 		t.Fatalf("parent completion from a resource = %v, want [..]", values)
@@ -156,7 +156,7 @@ func TestMatchingCandidatesAndLongestCommonPrefix(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("matchingCompletionCandidates() = %v, want %v", got, want)
 	}
-	if got := longestCommonPrefix([]string{"delete-topic", "delete-reply"}); got != "delete-" {
+	if got := longestCommonPrefix([]string{"delete-thread", "delete-reply"}); got != "delete-" {
 		t.Fatalf("longestCommonPrefix() = %q, want %q", got, "delete-")
 	}
 }

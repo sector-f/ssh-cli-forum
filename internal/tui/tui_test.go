@@ -7,11 +7,11 @@ import (
 )
 
 func TestSplitCommandQuotedArguments(t *testing.T) {
-	got, err := splitCommand(`board create general "General Discussion" "All topics here"`)
+	got, err := splitCommand(`board create general "General Discussion" "All threads here"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"board", "create", "general", "General Discussion", "All topics here"}
+	want := []string{"board", "create", "general", "General Discussion", "All threads here"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("splitCommand() = %#v, want %#v", got, want)
 	}

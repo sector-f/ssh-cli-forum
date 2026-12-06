@@ -51,16 +51,16 @@ type Permission struct {
 }
 
 var (
-	RoomEnter = Permission{"room", "enter", "Who may enter this room"}
-	RoomPlace = Permission{"room", "place", "Who may place items here"}
-	BoardPost = Permission{"board", "post", "Who may post here"}
-	TopicPost = Permission{"thread", "post", "Who may post in this topic"}
+	RoomEnter  = Permission{"room", "enter", "Who may enter this room"}
+	RoomPlace  = Permission{"room", "place", "Who may place items here"}
+	BoardPost  = Permission{"board", "post", "Who may post here"}
+	ThreadPost = Permission{"thread", "post", "Who may post in this thread"}
 )
 
 // What `access` lists for each type.
 func (WorldRoom) Permissions() []Permission { return []Permission{RoomEnter, RoomPlace} }
 func (Board) Permissions() []Permission     { return []Permission{BoardPost} }
-func (Thread) Permissions() []Permission    { return []Permission{TopicPost} }
+func (Thread) Permissions() []Permission    { return []Permission{ThreadPost} }
 
 // PermissionSetting is the resolved form of one rule that the terminal sees:
 // usernames, never user IDs.
@@ -124,7 +124,7 @@ func (s *Session) canReply(ctx context.Context, user User, thread Thread) error 
 	if err := s.canPost(ctx, user, board); err != nil {
 		return err
 	}
-	return s.check(ctx, TopicPost, thread.ID, user, false, ErrTopicLocked)
+	return s.check(ctx, ThreadPost, thread.ID, user, false, ErrThreadLocked)
 }
 
 // settings resolves each permission's current rule into the form the terminal
@@ -254,30 +254,30 @@ func (s *Session) SetBoardPermission(ctx context.Context, boardID int, key strin
 	return s.setRule(ctx, board.Permissions(), boardID, key, base, except)
 }
 
-// TopicPermissions lists a topic's permissions and their current rules.
-func (s *Session) TopicPermissions(ctx context.Context, topicID int) ([]PermissionSetting, error) {
+// ThreadPermissions lists a thread's permissions and their current rules.
+func (s *Session) ThreadPermissions(ctx context.Context, threadID int) ([]PermissionSetting, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	thread, err := s.forum.store.GetThreadByID(ctx, topicID)
+	thread, err := s.forum.store.GetThreadByID(ctx, threadID)
 	if err != nil {
 		return nil, err
 	}
-	return s.settings(ctx, thread.Permissions(), topicID)
+	return s.settings(ctx, thread.Permissions(), threadID)
 }
 
-// SetTopicPermission changes one of a topic's rules.
-func (s *Session) SetTopicPermission(ctx context.Context, topicID int, key string, base Audience, except []string) error {
+// SetThreadPermission changes one of a thread's rules.
+func (s *Session) SetThreadPermission(ctx context.Context, threadID int, key string, base Audience, except []string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	thread, err := s.forum.store.GetThreadByID(ctx, topicID)
+	thread, err := s.forum.store.GetThreadByID(ctx, threadID)
 	if err != nil {
 		return err
 	}
 	if !thread.CanManage(user) {
 		return ErrPermissionDenied
 	}
-	return s.setRule(ctx, thread.Permissions(), topicID, key, base, except)
+	return s.setRule(ctx, thread.Permissions(), threadID, key, base, except)
 }

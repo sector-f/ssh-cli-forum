@@ -45,7 +45,7 @@ func TestReplyReadsAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	threadID, err := store.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, 1)
+	threadID, err := store.CreateThreadWithBody(ctx, "Thread", "Body", board.ID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestEmbeddedAuthorsMatchGetUserByID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	threadID, err := store.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, 1)
+	threadID, err := store.CreateThreadWithBody(ctx, "Thread", "Body", board.ID, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ func TestCommandRegistryMetadata(t *testing.T) {
 	locations := []*pathNode{
 		rootNode(),
 		boardNode(service.Board{ID: 1, Slug: "general"}),
-		topicNode(service.Board{ID: 1, Slug: "general"}, 12),
+		threadNode(service.Board{ID: 1, Slug: "general"}, 12),
 	}
 	for _, loc := range locations {
 		model := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: loc}
@@ -49,7 +49,7 @@ func TestCommandAvailabilityFollowsLocation(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	rootCommands := commandNamesForContext(member)
 	rootNames := strings.Join(rootCommands, " ")
-	for _, unavailable := range []string{"topics", "new", "reply", "delete-reply"} {
+	for _, unavailable := range []string{"threads", "new", "reply", "delete-reply"} {
 		if contains(rootCommands, unavailable) {
 			t.Fatalf("root command list includes location-specific command %q: %s", unavailable, rootNames)
 		}
@@ -57,7 +57,7 @@ func TestCommandAvailabilityFollowsLocation(t *testing.T) {
 	if contains(rootCommands, "board") || contains(rootCommands, "invite") {
 		t.Fatalf("member command list includes privileged commands: %s", rootNames)
 	}
-	if !contains(rootCommands, "show") || !contains(rootCommands, "delete-topic") || !contains(rootCommands, "recent") {
+	if !contains(rootCommands, "show") || !contains(rootCommands, "delete-thread") || !contains(rootCommands, "recent") {
 		t.Fatalf("root command list is missing global navigation, recent activity, or ID-based deletion: %s", rootNames)
 	}
 
@@ -69,37 +69,37 @@ func TestCommandAvailabilityFollowsLocation(t *testing.T) {
 			t.Fatalf("board command list is missing %q: %s", available, boardNames)
 		}
 	}
-	if contains(boardCommandsForUser, "topics") || contains(boardCommandsForUser, "reply") || contains(boardCommandsForUser, "delete-reply") {
-		t.Fatalf("board command list includes topic-only commands: %s", boardNames)
+	if contains(boardCommandsForUser, "threads") || contains(boardCommandsForUser, "reply") || contains(boardCommandsForUser, "delete-reply") {
+		t.Fatalf("board command list includes thread-only commands: %s", boardNames)
 	}
 
-	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
+	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
 	threadCommandsForUser := commandNamesForContext(member)
 	threadNames := strings.Join(threadCommandsForUser, " ")
-	for _, available := range []string{"reply", "delete-topic", "delete-reply"} {
+	for _, available := range []string{"reply", "delete-thread", "delete-reply"} {
 		if !contains(threadCommandsForUser, available) {
-			t.Fatalf("topic command list is missing %q: %s", available, threadNames)
+			t.Fatalf("thread command list is missing %q: %s", available, threadNames)
 		}
 	}
-	if contains(threadCommandsForUser, "new") || contains(threadCommandsForUser, "topics") {
-		t.Fatalf("topic command list includes board-only commands: %s", threadNames)
+	if contains(threadCommandsForUser, "new") || contains(threadCommandsForUser, "threads") {
+		t.Fatalf("thread command list includes board-only commands: %s", threadNames)
 	}
 }
 
-func TestContextualDeleteTopicShadowsGlobalCommand(t *testing.T) {
+func TestContextualDeleteThreadShadowsGlobalCommand(t *testing.T) {
 	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	rootCommand, ok := member.lookupAvailableCommand("delete-topic")
+	rootCommand, ok := member.lookupAvailableCommand("delete-thread")
 	if !ok || rootCommand.validateArgs([]string{"12"}) != nil || rootCommand.validateArgs(nil) == nil {
-		t.Fatalf("global delete-topic should require exactly one explicit ID: %+v, %t", rootCommand, ok)
+		t.Fatalf("global delete-thread should require exactly one explicit ID: %+v, %t", rootCommand, ok)
 	}
 
-	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
-	threadCommand, ok := member.lookupAvailableCommand("delete-topic")
+	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
+	threadCommand, ok := member.lookupAvailableCommand("delete-thread")
 	if !ok || threadCommand.validateArgs(nil) != nil || threadCommand.validateArgs([]string{"12"}) != nil || threadCommand.validateArgs([]string{"12", "13"}) == nil {
-		t.Fatalf("topic-local delete-topic should accept zero or one ID: %+v, %t", threadCommand, ok)
+		t.Fatalf("thread-local delete-thread should accept zero or one ID: %+v, %t", threadCommand, ok)
 	}
 	if threadCommand.Arguments[0].Completer == nil {
-		t.Fatal("topic-local delete-topic should offer topic ID completion")
+		t.Fatal("thread-local delete-thread should offer thread ID completion")
 	}
 }
 
@@ -110,7 +110,7 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 	if !strings.Contains(rootHelp, "cd [path]") || !helpHasCommand(rootHelp, "show") {
 		t.Fatalf("root help is missing global commands:\n%s", rootHelp)
 	}
-	for _, unavailable := range []string{"topics", "new", "reply", "delete-reply"} {
+	for _, unavailable := range []string{"threads", "new", "reply", "delete-reply"} {
 		if helpHasCommand(rootHelp, unavailable) {
 			t.Fatalf("root help exposes location-specific command %q:\n%s", unavailable, rootHelp)
 		}
@@ -120,19 +120,19 @@ func TestHelpUsesCommandsAvailableAtCurrentLocation(t *testing.T) {
 	member.location = boardNode(service.Board{ID: 1, Slug: "general"})
 	member.help(nil)
 	boardHelp := strings.Join(member.output, "\n")
-	if !helpHasCommand(boardHelp, "new") || helpHasCommand(boardHelp, "topics") || helpHasCommand(boardHelp, "reply") {
+	if !helpHasCommand(boardHelp, "new") || helpHasCommand(boardHelp, "threads") || helpHasCommand(boardHelp, "reply") {
 		t.Fatalf("board help has incorrect commands:\n%s", boardHelp)
 	}
 
 	member.output = nil
-	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
+	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
 	member.help(nil)
 	threadHelp := strings.Join(member.output, "\n")
-	if !strings.Contains(threadHelp, "reply") || !strings.Contains(threadHelp, "delete-reply") || !strings.Contains(threadHelp, "delete-topic") {
-		t.Fatalf("topic help is missing topic commands:\n%s", threadHelp)
+	if !strings.Contains(threadHelp, "reply") || !strings.Contains(threadHelp, "delete-reply") || !strings.Contains(threadHelp, "delete-thread") {
+		t.Fatalf("thread help is missing thread commands:\n%s", threadHelp)
 	}
-	if helpHasCommand(threadHelp, "new") || helpHasCommand(threadHelp, "topics") {
-		t.Fatalf("topic help exposes board-only commands:\n%s", threadHelp)
+	if helpHasCommand(threadHelp, "new") || helpHasCommand(threadHelp, "threads") {
+		t.Fatalf("thread help exposes board-only commands:\n%s", threadHelp)
 	}
 
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
@@ -149,7 +149,7 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
 
 	board := boardNode(service.Board{ID: 1, Slug: "general"})
-	topic := topicNode(service.Board{ID: 1, Slug: "general"}, 12)
+	thread := threadNode(service.Board{ID: 1, Slug: "general"}, 12)
 
 	for _, test := range []struct {
 		name     string
@@ -160,7 +160,7 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 		{name: "room location", location: room, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions"}},
 		{name: "inherited room commands", location: items, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions"}},
 		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Messages", "Posting", "Permissions"}},
-		{name: "topic location shadows global posting command", location: topic, role: service.RoleMember, want: []string{"Topic", "General", "Navigation", "Messages", "Permissions"}},
+		{name: "thread location shadows global posting command", location: thread, role: service.RoleMember, want: []string{"Thread", "General", "Navigation", "Messages", "Permissions"}},
 		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Messages", "Posting", "Permissions", "Administration"}},
 		{name: "administrator in a room", location: room, role: service.RoleAdmin, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions", "Administration"}},
 	} {
@@ -249,8 +249,8 @@ func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
 
 func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
-	_, topicID := addBoard(t, f, 1, 1)
-	topic := strconv.Itoa(topicID)
+	_, threadID := addBoard(t, f, 1, 1)
+	thread := strconv.Itoa(threadID)
 	member := f.model("bob")
 
 	if got := run(member, "show"); got != "Nothing to show at /." {
@@ -270,7 +270,7 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("ls /boards = %q, want general/", got)
 	}
 	boardsContent := run(member, "show")
-	for _, want := range []string{"SLUG", "general", "General Discussion", "active", "A place for general topics."} {
+	for _, want := range []string{"SLUG", "general", "General Discussion", "active", "A place for general threads."} {
 		if !strings.Contains(boardsContent, want) {
 			t.Errorf("show at /boards is missing %q:\n%s", want, boardsContent)
 		}
@@ -280,26 +280,26 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
 	}
 	boardContent := run(member, "show")
-	for _, want := range []string{"General Discussion — A place for general topics.", "Board status: active", "ID    TOPIC", topic, "Topic 001"} {
+	for _, want := range []string{"General Discussion — A place for general threads.", "Board status: active", "ID    THREAD", thread, "Thread 001"} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("show on a board is missing %q:\n%s", want, boardContent)
 		}
 	}
-	if got := run(member, "ls"); got != topic {
-		t.Fatalf("ls in board = %q, want topic entry %s", got, topic)
+	if got := run(member, "ls"); got != thread {
+		t.Fatalf("ls in board = %q, want thread entry %s", got, thread)
 	}
 
-	if got := run(member, "cd "+topic); got != "" || member.currentLocation().Path() != "/boards/general/"+topic {
-		t.Fatalf("cd into topic should only change location: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd "+thread); got != "" || member.currentLocation().Path() != "/boards/general/"+thread {
+		t.Fatalf("cd into thread should only change location: output=%q path=%q", got, member.currentLocation().Path())
 	}
 	boardsContent = run(member, "show /boards/")
 	if !strings.Contains(boardsContent, "SLUG") || !strings.Contains(boardsContent, "general") {
-		t.Fatalf("show /boards/ from a topic should display the board listing:\n%s", boardsContent)
+		t.Fatalf("show /boards/ from a thread should display the board listing:\n%s", boardsContent)
 	}
-	topicContent := run(member, "show")
-	for _, want := range []string{"Topic 001", "Opening post", "Reply 001"} {
-		if !strings.Contains(topicContent, want) {
-			t.Errorf("show on a topic is missing %q:\n%s", want, topicContent)
+	threadContent := run(member, "show")
+	for _, want := range []string{"Thread 001", "Opening post", "Reply 001"} {
+		if !strings.Contains(threadContent, want) {
+			t.Errorf("show on a thread is missing %q:\n%s", want, threadContent)
 		}
 	}
 }
@@ -328,14 +328,14 @@ func TestCompletionUsesAvailableCommands(t *testing.T) {
 
 	member.location = boardNode(service.Board{ID: 1, Slug: "general"})
 	boardCommandsForUser := displayCompletionCandidates(member.completionOptions(nil, ""))
-	if !contains(boardCommandsForUser, "new") || contains(boardCommandsForUser, "topics") || contains(boardCommandsForUser, "reply") {
+	if !contains(boardCommandsForUser, "new") || contains(boardCommandsForUser, "threads") || contains(boardCommandsForUser, "reply") {
 		t.Fatalf("board completion has incorrect commands: %v", boardCommandsForUser)
 	}
 
-	member.location = topicNode(service.Board{ID: 1, Slug: "general"}, 12)
+	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
 	threadCommandsForUser := displayCompletionCandidates(member.completionOptions(nil, ""))
 	if !contains(threadCommandsForUser, "reply") || !contains(threadCommandsForUser, "delete-reply") || contains(threadCommandsForUser, "new") {
-		t.Fatalf("topic completion has incorrect commands: %v", threadCommandsForUser)
+		t.Fatalf("thread completion has incorrect commands: %v", threadCommandsForUser)
 	}
 
 	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
@@ -353,16 +353,16 @@ func TestFilesystemPathTreeBuildsCanonicalPaths(t *testing.T) {
 	root := rootNode()
 	boards := boardsListNode()
 	board := boardNode(service.Board{ID: 4, Slug: "general"})
-	topic := topicNode(service.Board{ID: 4, Slug: "general"}, 12)
+	thread := threadNode(service.Board{ID: 4, Slug: "general"}, 12)
 
 	if root.Path() != "/" || boards.Path() != "/boards" || board.Path() != "/boards/general" {
 		t.Fatalf("unexpected paths: root=%q boards=%q board=%q", root.Path(), boards.Path(), board.Path())
 	}
-	if topic.Path() != "/boards/general/12" {
-		t.Fatalf("unexpected canonical topic path: %q", topic.Path())
+	if thread.Path() != "/boards/general/12" {
+		t.Fatalf("unexpected canonical thread path: %q", thread.Path())
 	}
-	if topic.Parent().Path() != board.Path() {
-		t.Fatal("topic parent was not preserved")
+	if thread.Parent().Path() != board.Path() {
+		t.Fatal("thread parent was not preserved")
 	}
 	if board.Parent().Path() != "/boards" || boards.Parent().Path() != "/" {
 		t.Fatal("path-node ancestry was not preserved")
@@ -392,9 +392,9 @@ func boardNode(board service.Board) *pathNode {
 	return &pathNode{name: board.Slug, object: boardObject{id: board.ID}, parent: boards}
 }
 
-func topicNode(board service.Board, id int) *pathNode {
+func threadNode(board service.Board, id int) *pathNode {
 	boardPath := boardNode(board)
-	return &pathNode{name: strconv.Itoa(id), object: topicObject{id: id}, parent: boardPath}
+	return &pathNode{name: strconv.Itoa(id), object: threadObject{id: id}, parent: boardPath}
 }
 
 func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {

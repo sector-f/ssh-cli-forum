@@ -32,10 +32,10 @@ func (r WorldRoom) CanManage(user User) bool { return r.OwnerID == user.ID || us
 // CanManage reports whether user may change the board's permissions.
 func (Board) CanManage(user User) bool { return user.IsAdmin() }
 
-// CanManage reports whether user may change the topic's permissions.
+// CanManage reports whether user may change the thread's permissions.
 func (Thread) CanManage(user User) bool { return user.IsAdmin() }
 
-// CanDelete reports whether user may delete the topic: its author or an
+// CanDelete reports whether user may delete the thread: its author or an
 // administrator.
 func (t Thread) CanDelete(user User) bool { return user.IsAdmin() || user.ID == t.Author.ID }
 
