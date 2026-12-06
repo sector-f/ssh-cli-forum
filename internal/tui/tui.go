@@ -219,6 +219,19 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 		return nil
 	}
 	if !msg.ok {
+		// A subscription this terminal ended itself (syncWorldPresence) arrives
+		// with a stale generation and was dropped above. One that closes at the
+		// current generation while we are in a room means the room dropped us:
+		// we may no longer enter it. Session shutdown also lands here; moving a
+		// terminal that is going away is harmless.
+		if m.worldRoomID != 0 {
+			if node, ok := m.currentWorldRoomNode(); ok && node.Parent() != nil {
+				m.location = node.Parent()
+			}
+			m.addOutput("You can no longer enter this room; you have been moved out.")
+			m.input.Prompt = m.currentPrompt()
+		}
+		m.worldRoomID = 0
 		m.worldEvents = nil
 		m.worldCancel = nil
 		return nil
