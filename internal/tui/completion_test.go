@@ -189,3 +189,30 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 		t.Errorf("alias completion = %v, want %v", got, want)
 	}
 }
+
+func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
+	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
+	got := admin.completionCandidates([]string{"help", "board"}, "")
+	for _, want := range []string{"list", "create", "archive"} {
+		if !contains(got, want) {
+			t.Errorf("admin help board completion is missing %q: %v", want, got)
+		}
+	}
+	if contains(got, "restore") {
+		t.Errorf("help board completion offers a subcommand board does not define: %v", got)
+	}
+	if got, want := admin.completionCandidates([]string{"help", "board"}, "arc"), []string{"archive"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("prefix completion = %v, want %v", got, want)
+	}
+	if got := admin.completionCandidates([]string{"help", "ls"}, ""); len(got) != 0 {
+		t.Errorf("command without subcommands completed %v", got)
+	}
+	if got := admin.completionCandidates([]string{"help", "not-a-command"}, ""); len(got) != 0 {
+		t.Errorf("unknown command completed %v", got)
+	}
+
+	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	if got := member.completionCandidates([]string{"help", "board"}, ""); len(got) != 0 {
+		t.Errorf("member completed admin-only subcommands %v", got)
+	}
+}

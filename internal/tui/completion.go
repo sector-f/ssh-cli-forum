@@ -14,7 +14,7 @@ type completionCandidate struct {
 	IsDirectory bool
 }
 
-type completionProvider func(*sessionModel, string) ([]completionCandidate, error)
+type completionProvider func(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error)
 
 type commandToken struct {
 	Value     string
@@ -225,7 +225,7 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 	if arg.Completer == nil || (arg.CompleteIf != nil && !arg.CompleteIf(precedingArgs)) {
 		return nil
 	}
-	options, err := arg.Completer(m, prefix)
+	options, err := arg.Completer(m, precedingArgs, prefix)
 	if err != nil {
 		return nil
 	}
@@ -261,7 +261,7 @@ func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
 	return commandArgument{}, false
 }
 
-func completeFilesystemPaths(m *sessionModel, prefix string) ([]completionCandidate, error) {
+func completeFilesystemPaths(m *sessionModel, _ []string, prefix string) ([]completionCandidate, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -303,7 +303,7 @@ func completeFilesystemPaths(m *sessionModel, prefix string) ([]completionCandid
 
 // completeCommandNames offers the commands available in the current context
 // and to the current account — the same set the command prompt completes.
-func completeCommandNames(m *sessionModel, _ string) ([]completionCandidate, error) {
+func completeCommandNames(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -315,8 +315,27 @@ func completeCommandNames(m *sessionModel, _ string) ([]completionCandidate, err
 	return options, nil
 }
 
+// completeHelpSubcommands offers the subcommands of the command named by the
+// help argument before it, limited to those the account may run.
+func completeHelpSubcommands(m *sessionModel, preceding []string, _ string) ([]completionCandidate, error) {
+	if m == nil || len(preceding) == 0 {
+		return nil, nil
+	}
+	cmd, ok := m.lookupAvailableCommand(preceding[0])
+	if !ok || len(cmd.Subcommands) == 0 {
+		return nil, nil
+	}
+	options := make([]completionCandidate, 0, len(cmd.Subcommands))
+	for _, subcommand := range cmd.Subcommands {
+		if m.commandAllowed(cmd, subcommand) {
+			options = append(options, completionCandidate{Value: subcommand.Name})
+		}
+	}
+	return options, nil
+}
+
 func completeDirectory(directoryPath string) completionProvider {
-	return func(m *sessionModel, _ string) ([]completionCandidate, error) {
+	return func(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
 		if m == nil {
 			return nil, nil
 		}
@@ -339,7 +358,7 @@ func completeDirectory(directoryPath string) completionProvider {
 }
 
 func completeCurrentRoomDirectory(directoryName string) completionProvider {
-	return func(m *sessionModel, prefix string) ([]completionCandidate, error) {
+	return func(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error) {
 		if m == nil {
 			return nil, nil
 		}
@@ -347,11 +366,11 @@ func completeCurrentRoomDirectory(directoryName string) completionProvider {
 		if !ok {
 			return nil, nil
 		}
-		return completeDirectory(node.Path()+"/"+directoryName)(m, prefix)
+		return completeDirectory(node.Path()+"/"+directoryName)(m, preceding, prefix)
 	}
 }
 
-func completeRecentTopicIDs(m *sessionModel, _ string) ([]completionCandidate, error) {
+func completeRecentTopicIDs(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
 	if m == nil || m.boards == nil {
 		return nil, nil
 	}
@@ -366,7 +385,7 @@ func completeRecentTopicIDs(m *sessionModel, _ string) ([]completionCandidate, e
 	return options, nil
 }
 
-func completeActiveInviteCodes(m *sessionModel, _ string) ([]completionCandidate, error) {
+func completeActiveInviteCodes(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
 	if m == nil || m.users == nil {
 		return nil, nil
 	}
@@ -504,7 +523,7 @@ func longestCommonPrefix(values []string) string {
 
 // completePermissionKeys offers the permissions of the current location, if it
 // has any.
-func completePermissionKeys(m *sessionModel, _ string) ([]completionCandidate, error) {
+func completePermissionKeys(m *sessionModel, _ []string, _ string) ([]completionCandidate, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -523,7 +542,7 @@ func completePermissionKeys(m *sessionModel, _ string) ([]completionCandidate, e
 	return options, nil
 }
 
-func completeAudienceWords(*sessionModel, string) ([]completionCandidate, error) {
+func completeAudienceWords(*sessionModel, []string, string) ([]completionCandidate, error) {
 	return []completionCandidate{
 		{Value: "everyone"}, {Value: "nobody"}, {Value: "only"}, {Value: "everyone-except"},
 	}, nil
