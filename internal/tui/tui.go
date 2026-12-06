@@ -695,7 +695,7 @@ func (m *sessionModel) startNewTopic() {
 	}
 	// Refuse before the member writes anything; the service checks again on save.
 	if board.Status == service.BoardArchived {
-		m.fail(service.ErrReadOnly)
+		m.fail(service.ErrBoardArchived)
 		return
 	}
 	if err := board.CanPost(m.user); err != nil {

@@ -63,8 +63,8 @@ func TestPostingRules(t *testing.T) {
 
 	// A closed board is admins-only, for new topics and for replies.
 	setRule("board", board.ID, nobody)
-	check("member topic on closed board", post(member, 1), service.ErrReadOnly)
-	check("member reply on closed board", member.CreateComment(ctx, open, 1, "Reply"), service.ErrReadOnly)
+	check("member topic on closed board", post(member, 1), service.ErrBoardClosed)
+	check("member reply on closed board", member.CreateComment(ctx, open, 1, "Reply"), service.ErrBoardClosed)
 	check("admin topic on closed board", post(admin, 3), nil)
 	check("admin reply on closed board", admin.CreateComment(ctx, open, 3, "Reply"), nil)
 	setRule("board", board.ID, service.AudienceRule{})
@@ -73,9 +73,9 @@ func TestPostingRules(t *testing.T) {
 	if err := store.SetBoardStatus(ctx, "general", service.BoardArchived); err != nil {
 		t.Fatal(err)
 	}
-	check("member topic on archived board", post(member, 1), service.ErrReadOnly)
-	check("admin topic on archived board", post(admin, 3), service.ErrReadOnly)
-	check("admin reply on archived board", admin.CreateComment(ctx, open, 3, "Reply"), service.ErrReadOnly)
+	check("member topic on archived board", post(member, 1), service.ErrBoardArchived)
+	check("admin topic on archived board", post(admin, 3), service.ErrBoardArchived)
+	check("admin reply on archived board", admin.CreateComment(ctx, open, 3, "Reply"), service.ErrBoardArchived)
 
 	// Deleting a topic removes its rules.
 	if err := admin.DeleteThread(ctx, locked); err != nil {

@@ -134,7 +134,7 @@ type Comment struct {
 var boardPost = Permission[Board]{
 	Key:   "post",
 	Label: "Who may post here",
-	Deny:  ErrReadOnly, // no Privileged: a closed board is admins-only
+	Deny:  ErrBoardClosed, // no Privileged: a closed board is admins-only
 }
 
 var boardPermissions = PermissionSet[Board]{

@@ -109,7 +109,7 @@ func TestAccessClosesABoard(t *testing.T) {
 	// Anyone can see the rule.
 	expectOutput(t, "member's access", run(bob, "access"), "Who may post here: closed.")
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post here: closed.")
-	expectOutput(t, "member's new", run(bob, "new"), service.ErrReadOnly.Error())
+	expectOutput(t, "member's new", run(bob, "new"), service.ErrBoardClosed.Error())
 	if bob.compose != composeNone {
 		t.Error("a refused 'new' still started composing")
 	}
@@ -301,7 +301,7 @@ func TestAccessOnly(t *testing.T) {
 
 	expectOutput(t, "listed member", run(alice, "new"), "Creating a topic")
 	expectOutput(t, "administrator", run(admin, "new"), "Creating a topic")
-	expectOutput(t, "other member", run(bob, "new"), service.ErrReadOnly.Error())
+	expectOutput(t, "other member", run(bob, "new"), service.ErrBoardClosed.Error())
 }
 
 func TestAccessCompletesNamesOnlyForLists(t *testing.T) {

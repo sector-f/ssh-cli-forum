@@ -174,7 +174,7 @@ func (s *Session) CreateThreadWithBody(ctx context.Context, title, body string, 
 		return 0, err
 	}
 	if board.Status == BoardArchived {
-		return 0, ErrReadOnly // archived boards accept nothing
+		return 0, ErrBoardArchived // archived boards accept nothing
 	}
 	if err := board.CanPost(user); err != nil {
 		return 0, err
@@ -200,7 +200,7 @@ func (s *Session) CreateComment(ctx context.Context, threadID, authorID int, bod
 		return err
 	}
 	if board.Status == BoardArchived {
-		return ErrReadOnly
+		return ErrBoardArchived
 	}
 	if err := board.CanPost(user); err != nil {
 		return err

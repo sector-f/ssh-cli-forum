@@ -15,7 +15,7 @@ var (
 	ErrRoomNotFound           = errors.New("room not found")
 	ErrRoomDescriptionTooLong = errors.New("room description is too long")
 	ErrRoomFull               = errors.New("this room is full")
-	ErrRoomClosed             = errors.New("only the room's owner can place items here")
+	ErrRoomClosed             = errors.New("you may not place items in this room")
 	ErrRoomEntryDenied        = errors.New("you may not enter this room")
 	ErrItemNotFound           = errors.New("item not found")
 	ErrItemExists             = errors.New("an item with that name already exists")
