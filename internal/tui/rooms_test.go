@@ -43,7 +43,7 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 	chat, err := fs.Resolve(fs.root, "/chat")
 	check(t, err)
 	if room, ok := chat.object.(roomObject); !ok || room.id != service.ChatRoomID {
-		t.Fatalf("/chat resolved to %#v, want the commons", chat.object)
+		t.Fatalf("/chat resolved to %#v, want the chat room", chat.object)
 	}
 
 	personal, err := fs.Resolve(fs.root, "/users/alice/room")

@@ -8,7 +8,7 @@ import (
 
 // A new member's room starts closed to other people's items (CreateUser writes
 // that rule); the shared room has no rule, which means open to everyone.
-func TestNewRoomsAreClosedToItemsAndTheCommonsIsOpen(t *testing.T) {
+func TestNewRoomsAreClosedToItemsAndTheChatRoomIsOpen(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -37,8 +37,8 @@ func TestNewRoomsAreClosedToItemsAndTheCommonsIsOpen(t *testing.T) {
 	if rule.Allows(stranger) {
 		t.Error("a new member's room accepts other people's items, want closed")
 	}
-	commons, err := store.Rule(ctx, "room", 1, "place")
-	if err != nil || !commons.Allows(stranger) {
-		t.Errorf("commons rule = %+v, %v, want open to placement", commons, err)
+	chat, err := store.Rule(ctx, "room", 1, "place")
+	if err != nil || !chat.Allows(stranger) {
+		t.Errorf("chat rule = %+v, %v, want open to placement", chat, err)
 	}
 }

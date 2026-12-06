@@ -118,7 +118,7 @@ The forum is organized as a browsable path tree:
 - `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
 - `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
-- `/chat` is the commons, a room everyone can talk and build in.
+- `/chat` is the chat room, a room everyone can talk and build in.
 - `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
 - A room's `items/` directory exposes the things in it.
 
@@ -156,7 +156,7 @@ reply
 
 ### Rooms
 
-Every member has a personal room at `/users/<username>/room`, and everyone shares the commons at `/chat`. Rooms hold items (a name and a description), and rooms and items persist across sessions and server restarts. A room holds at most 50 items.
+Every member has a personal room at `/users/<username>/room`, and everyone shares the chat room at `/chat`. Rooms hold items (a name and a description), and rooms and items persist across sessions and server restarts. A room holds at most 50 items.
 
 Use `cd` to move between rooms, then explore:
 
@@ -172,7 +172,7 @@ say Hello, everyone.
 
 - `look` shows the room's title, description, items, and the people in it.
 - `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
-- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the commons everyone can place items, and an item's creator can remove it. Only administrators can `describe` the commons or remove other people's items there.
+- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the chat room everyone can place items, and an item's creator can remove it. Only administrators can `describe` the chat room or remove other people's items there.
 - `examine` reads an item's description.
 
 ### Permissions

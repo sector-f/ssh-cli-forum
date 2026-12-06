@@ -25,7 +25,7 @@ func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
 // The policies below are fixed, not configurable permissions.
 
 // CanManage reports whether user may manage the room: describe it and change its
-// permissions. The owner and administrators may. The commons has no owner
+// permissions. The owner and administrators may. The chat room has no owner
 // (OwnerID 0, real user ids start at 1), so only administrators manage it.
 func (r Room) CanManage(user User) bool { return r.OwnerID == user.ID || user.IsAdmin() }
 

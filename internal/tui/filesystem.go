@@ -320,7 +320,7 @@ func (r rootDirectory) Children() []filesystemEntry {
 	}
 }
 
-// roomObject is a member's personal room or the commons; they are the same kind of
+// roomObject is a member's personal room or the chat room; they are the same kind of
 // thing and differ only in their data.
 type roomObject struct {
 	id int

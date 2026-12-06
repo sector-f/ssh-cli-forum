@@ -50,7 +50,7 @@ func TestSuspendedMemberCannotUseRooms(t *testing.T) {
 }
 
 // TestRoomBuildingPermissions checks the permission table for items and descriptions
-// in a personal room (alice's, closed) and in the commons (open, no owner).
+// in a personal room (alice's, closed) and in the chat room (open, no owner).
 func TestRoomBuildingPermissions(t *testing.T) {
 	store := openTestStore(t)
 	defer store.Close()
@@ -64,13 +64,13 @@ func TestRoomBuildingPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rooms := map[string]int{"personal": aliceRoom.ID, "commons": service.ChatRoomID}
+	rooms := map[string]int{"personal": aliceRoom.ID, "chat": service.ChatRoomID}
 
 	// want[room][actor] = {place, remove someone else's item, describe}
 	type allowed struct{ place, removeOthers, describe bool }
 	want := map[string]map[string]allowed{
 		"personal": {"owner": {true, true, true}, "stranger": {false, false, false}, "admin": {true, true, true}},
-		"commons":  {"owner": {true, false, false}, "stranger": {true, false, false}, "admin": {true, true, true}},
+		"chat":     {"owner": {true, false, false}, "stranger": {true, false, false}, "admin": {true, true, true}},
 	}
 	check := func(t *testing.T, what string, err error, ok bool) {
 		t.Helper()

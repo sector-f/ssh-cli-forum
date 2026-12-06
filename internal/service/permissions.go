@@ -94,7 +94,7 @@ func (s *Session) check(ctx context.Context, p Permission, objectID int, user Us
 
 // The only callers of check: one wrapper per permission.
 
-// canEnter reports whether user may step into the room. The commons has no owner
+// canEnter reports whether user may step into the room. The chat room has no owner
 // (OwnerID 0), which no real user has.
 func (s *Session) canEnter(ctx context.Context, user User, room Room) error {
 	return s.check(ctx, RoomEnter, room.ID, user, user.ID == room.OwnerID, ErrRoomEntryDenied)

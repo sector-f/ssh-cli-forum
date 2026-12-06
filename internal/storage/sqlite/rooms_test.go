@@ -125,7 +125,7 @@ func TestRoomDataSurvivesStoreReopen(t *testing.T) {
 	}
 }
 
-func TestEveryMemberGetsARoomAndTheCommonsExists(t *testing.T) {
+func TestEveryMemberGetsARoomAndTheChatRoomExists(t *testing.T) {
 	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
@@ -135,9 +135,9 @@ func TestEveryMemberGetsARoomAndTheCommonsExists(t *testing.T) {
 	if err != nil || room.Owner != "bob" || room.OwnerID != 2 {
 		t.Fatalf("bob's room = %+v, error = %v", room, err)
 	}
-	commons, err := store.GetRoomByID(ctx, service.ChatRoomID)
-	if err != nil || commons.OwnerID != 0 || commons.Owner != "" {
-		t.Fatalf("commons = %+v, error = %v", commons, err)
+	chat, err := store.GetRoomByID(ctx, service.ChatRoomID)
+	if err != nil || chat.OwnerID != 0 || chat.Owner != "" {
+		t.Fatalf("chat = %+v, error = %v", chat, err)
 	}
 	if _, err := store.GetUserRoom(ctx, "nobody"); !errors.Is(err, service.ErrRoomNotFound) {
 		t.Fatalf("unknown member's room error = %v, want %v", err, service.ErrRoomNotFound)

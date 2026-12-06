@@ -39,7 +39,7 @@ const (
 	eventBuffer          = 128
 )
 
-// Room is a member's personal room (OwnerID set) or the commons (OwnerID 0).
+// Room is a member's personal room (OwnerID set) or the chat room (OwnerID 0).
 type Room struct {
 	ID          int
 	OwnerID     int
@@ -48,10 +48,10 @@ type Room struct {
 	CreatedAt   time.Time
 }
 
-// Title is the heading shown for the room: the commons' name, or the owner's name.
+// Title is the heading shown for the room: the chat room's name, or the owner's name.
 func (r Room) Title() string {
 	if r.ID == ChatRoomID {
-		return "The Commons"
+		return "Chat"
 	}
 	return r.Owner + "'s room"
 }

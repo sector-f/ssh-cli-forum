@@ -165,13 +165,13 @@ func TestAccessClosesARoom(t *testing.T) {
 	expectOutput(t, "visitor setting a rule", run(bob, "access enter nobody"), service.ErrPermissionDenied.Error())
 }
 
-// The commons has no owner (OwnerID 0), so nobody may pass its rule as owner.
-func TestCommonsEntry(t *testing.T) {
+// The chat room has no owner (OwnerID 0), so nobody may pass its rule as owner.
+func TestChatRoomEntry(t *testing.T) {
 	f := newPermissionsFixture(t)
 	bob, admin := f.model("bob"), f.model("admin")
 
 	if err := bob.session.CanEnterRoom(bob.ctx, service.ChatRoomID); err != nil {
-		t.Fatalf("commons is closed by default: %v", err)
+		t.Fatalf("chat is closed by default: %v", err)
 	}
 	run(admin, "cd /chat")
 	run(admin, "access enter nobody")
