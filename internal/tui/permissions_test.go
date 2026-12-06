@@ -14,8 +14,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
 )
 
-// permissionsFixture is a real store with an administrator, the members alice
-// and bob, and a board "general" holding one topic by alice.
+// permissionsFixture is a real store with an administrator, the members alice,
+// bob and carol, and a board "general" holding one topic by alice.
 type permissionsFixture struct {
 	t       *testing.T
 	store   *sqlite.Store
@@ -39,7 +39,7 @@ func newPermissionsFixture(t *testing.T) permissionsFixture {
 	ctx := context.Background()
 	must(store.Migrate())
 	must(store.BootstrapAdmin(ctx, "admin", []byte("admin-key")))
-	for _, name := range []string{"alice", "bob"} {
+	for _, name := range []string{"alice", "bob", "carol"} {
 		must(store.CreateInvite(ctx, name+"-invite", time.Now().Add(time.Hour)))
 		must(store.CreateUser(ctx, name, []byte(name+"-key"), name+"-invite", service.RoleMember))
 	}
@@ -152,7 +152,7 @@ func TestAccessRefusals(t *testing.T) {
 	expectOutput(t, "unknown audience", run(admin, "access post martians"), "Unknown audience martians")
 	expectOutput(t, "missing audience", run(admin, "access post"), "Usage:")
 	expectOutput(t, "stray user name", run(admin, "access post nobody bob"), "does not take user names")
-	expectOutput(t, "list audience", run(admin, "access post only bob"), "not supported yet")
+	expectOutput(t, "list without names", run(admin, "access post only"), "needs at least one user name")
 	expectOutput(t, "rule after refusals", run(admin, "access"), "Who may post here: anyone.")
 
 	run(bob, "cd /boards/general/"+f.topicID)
@@ -259,4 +259,67 @@ func TestAccessControlsItemPlacement(t *testing.T) {
 
 	run(alice, "access place nobody")
 	expectOutput(t, "visitor after closing", run(bob, "place-item leaf A leaf."), service.ErrRoomClosed.Error())
+}
+
+func TestAccessEveryoneExcept(t *testing.T) {
+	f := newPermissionsFixture(t)
+	alice, bob, carol, admin := f.login("alice"), f.login("bob"), f.login("carol"), f.login("admin")
+	const room = "/users/alice/room"
+
+	run(alice, "cd /self/room")
+	want := "Who may enter this room: anyone except bob."
+	if got := run(alice, "access enter everyone-except bob"); got != want {
+		t.Errorf("access enter everyone-except bob = %q, want %q", got, want)
+	}
+	expectOutput(t, "access afterwards", run(alice, "access"), want)
+
+	for _, line := range []string{"cd " + room, "show " + room} {
+		expectOutput(t, "bob's "+line, run(bob, line), service.ErrRoomEntryDenied.Error())
+	}
+	for name, model := range map[string]*sessionModel{"owner": alice, "another member": carol, "administrator": admin} {
+		expectOutput(t, name+"'s show", run(model, "show "+room), want)
+	}
+}
+
+func TestAccessOnly(t *testing.T) {
+	f := newPermissionsFixture(t)
+	alice, bob, admin := f.login("alice"), f.login("bob"), f.login("admin")
+	for _, model := range []*sessionModel{alice, bob, admin} {
+		run(model, "cd /boards/general")
+	}
+
+	// Names are listed in order and as registered, however they were typed.
+	want := "Who may post here: only alice, carol."
+	if got := run(admin, "access post only Carol ALICE carol"); got != want {
+		t.Errorf("access post only = %q, want %q", got, want)
+	}
+	// One unknown name rejects the whole change.
+	expectOutput(t, "unknown name", run(admin, "access post only bob mallory"), "mallory: "+service.ErrUserNotFound.Error())
+	if got := run(admin, "access"); got != want {
+		t.Errorf("rule after a rejected change = %q, want %q", got, want)
+	}
+
+	expectOutput(t, "listed member", run(alice, "new"), "Creating a topic")
+	expectOutput(t, "administrator", run(admin, "new"), "Creating a topic")
+	expectOutput(t, "other member", run(bob, "new"), service.ErrReadOnly.Error())
+}
+
+func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
+	f := newPermissionsFixture(t)
+	admin := f.login("admin")
+	run(admin, "cd /boards/general")
+
+	for _, before := range [][]string{
+		{"access", "post", "only"},
+		{"access", "post", "everyone-except", "alice"},
+	} {
+		if got := strings.Join(admin.completionCandidates(before, "b"), " "); got != "bob" {
+			t.Errorf("completion after %v = %q, want %q", before, got, "bob")
+		}
+	}
+	for _, word := range []string{"everyone", "nobody"} {
+		if got := admin.completionCandidates([]string{"access", "post", word}, ""); len(got) != 0 {
+			t.Errorf("completion after %q = %v, want none", word, got)
+		}
+	}
 }

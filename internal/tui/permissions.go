@@ -20,33 +20,45 @@ func (m *sessionModel) access(args []string) {
 		m.showPermissions(object, "")
 		return
 	case 1:
-		m.addOutput("Usage: access <permission> everyone|nobody")
+		m.addOutput("Usage: access <permission> everyone|nobody|only <user>...|everyone-except <user>...")
 		return
 	}
 
 	key, word, users := args[0], strings.ToLower(args[1]), args[2:]
 	var base service.DefaultAudience
 	switch word {
-	case "everyone":
+	case "everyone", "everyone-except":
 		base = service.AudienceEveryone
-	case "nobody":
+	case "nobody", "only":
 		base = service.AudienceNobody
-	case "only", "everyone-except":
-		m.addOutput("Lists of users are not supported yet; use everyone or nobody.")
-		return
 	default:
-		m.addOutput("Unknown audience " + word + "; use everyone or nobody.")
+		m.addOutput("Unknown audience " + word + "; use everyone, nobody, only, or everyone-except.")
 		return
 	}
-	if len(users) > 0 {
+	switch {
+	case isListAudience(word) && len(users) == 0:
+		m.addOutput("'" + word + "' needs at least one user name.")
+		return
+	case !isListAudience(word) && len(users) > 0:
 		m.addOutput("'" + word + "' does not take user names.")
 		return
 	}
-	if err := object.SetPermission(m.filesystem(), key, base, nil); err != nil {
+	if err := object.SetPermission(m.filesystem(), key, base, users); err != nil {
 		m.fail(err)
 		return
 	}
 	m.showPermissions(object, key)
+}
+
+// isListAudience reports whether an audience word is followed by user names.
+func isListAudience(word string) bool {
+	return strings.EqualFold(word, "only") || strings.EqualFold(word, "everyone-except")
+}
+
+// followsListAudience reports whether the arguments before a user name, which
+// are the permission, the audience word and any earlier names, call for names.
+func followsListAudience(preceding []string) bool {
+	return len(preceding) >= 2 && isListAudience(preceding[1])
 }
 
 // showPermissions prints the object's permission with the given key, or all of
@@ -66,9 +78,17 @@ func (m *sessionModel) showPermissions(object permissioned, key string) {
 
 // permissionSentence describes one rule in prose.
 func permissionSentence(setting service.PermissionSetting) string {
-	audience := "anyone"
-	if setting.Base == service.AudienceNobody {
+	names := strings.Join(setting.Except, ", ")
+	var audience string
+	switch {
+	case setting.Base == service.AudienceNobody && names == "":
 		audience = "closed"
+	case setting.Base == service.AudienceNobody:
+		audience = "only " + names
+	case names == "":
+		audience = "anyone"
+	default:
+		audience = "anyone except " + names
 	}
 	return fmt.Sprintf("%s: %s.", setting.Label, audience)
 }

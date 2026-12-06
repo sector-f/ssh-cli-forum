@@ -19,6 +19,15 @@ type commandArgument struct {
 	Optional    bool
 	Variadic    bool
 	Completer   completionProvider
+	// CompleteIf, when set, limits completion to lines whose earlier arguments
+	// satisfy it.
+	CompleteIf func(preceding []string) bool
+}
+
+// completedOnlyIf restricts an argument's completion; see CompleteIf.
+func (a commandArgument) completedOnlyIf(condition func(preceding []string) bool) commandArgument {
+	a.CompleteIf = condition
+	return a
 }
 
 type commandHandler func(*sessionModel, []string) (bool, tea.Cmd)
@@ -134,7 +143,7 @@ func commandRegistry() []command {
 			Arguments: []commandArgument{
 				optionalArgument("permission", "Permission to change; omit to show all.").completedBy(completePermissionKeys),
 				optionalArgument("audience", "everyone | nobody | only | everyone-except").completedBy(completeAudienceWords),
-				optionalVariadicArgument("users", "Members, for only / everyone-except.").completedBy(completeDirectory("/users")),
+				optionalVariadicArgument("users", "Members, for only / everyone-except.").completedBy(completeDirectory("/users")).completedOnlyIf(followsListAudience),
 			},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.access(args) }),
 		},

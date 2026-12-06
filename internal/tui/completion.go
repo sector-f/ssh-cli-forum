@@ -222,7 +222,7 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 	if !ok {
 		return nil
 	}
-	if arg.Completer == nil {
+	if arg.Completer == nil || (arg.CompleteIf != nil && !arg.CompleteIf(precedingArgs)) {
 		return nil
 	}
 	options, err := arg.Completer(m, prefix)
