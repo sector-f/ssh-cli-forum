@@ -5,19 +5,12 @@ import (
 	"fmt"
 )
 
-// ActorLoader loads an account by its ID. Both the persistence UserService and
-// the session-facing UserSession satisfy it, so ResolveActor can serve every
-// session type without depending on a particular one.
-type ActorLoader interface {
-	GetUserByID(ctx context.Context, id int) (User, error)
-}
-
 // ResolveActor is the single definition of "load the acting user and confirm the
 // account may act in a session." The session facades and the terminal's
 // per-input account refresh all go through it, so the policy for who may act
 // lives in exactly one place. A nil loader or a non-positive actorID is treated
 // as an unauthenticated caller.
-func ResolveActor(ctx context.Context, users ActorLoader, actorID int) (User, error) {
+func ResolveActor(ctx context.Context, users Store, actorID int) (User, error) {
 	if users == nil || actorID <= 0 {
 		return User{}, ErrPermissionDenied
 	}

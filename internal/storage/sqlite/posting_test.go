@@ -21,8 +21,8 @@ func TestPostingRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := service.NewSession(1, store, store, store)
-	admin := service.NewSession(3, store, store, store)
+	member := service.NewSession(1, store)
+	admin := service.NewSession(3, store)
 
 	post := func(session *service.Session, actorID int) error {
 		_, err := session.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, actorID)

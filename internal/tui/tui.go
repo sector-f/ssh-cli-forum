@@ -63,29 +63,29 @@ type sessionModel struct {
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
-	user, err := userService.GetUserByUsername(sess.Context(), sess.User())
+func NewProgram(sess ssh.Session, store service.Store, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
+	user, err := store.GetUserByUsername(sess.Context(), sess.User())
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
 	}
 	if err := service.ValidateAccountAccess(user.Status); err != nil {
 		return nil, err
 	}
-	m := newSessionModel(sess.Context(), user, userService, boardService, permissionStore, worldService, conversationService)
+	m := newSessionModel(sess.Context(), user, store, worldService, conversationService)
 	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
 // newSessionModel builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newSessionModel(ctx context.Context, user service.User, userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) *sessionModel {
+func newSessionModel(ctx context.Context, user service.User, store service.Store, worldService *service.WorldService, conversationService *service.ConversationService) *sessionModel {
 	input := textinput.New()
 	input.Prompt = user.Username + "@community:/> "
 	input.Focus()
 	input.CharLimit = 4096
 	input.Width = 100
 
-	appSession := service.NewSession(user.ID, userService, boardService, permissionStore)
+	appSession := service.NewSession(user.ID, store)
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &sessionModel{
 		ctx: ctx, users: appSession, boards: appSession, world: worldService.NewSession(user.ID), conversations: conversationService.NewSession(user.ID), user: user,
@@ -102,9 +102,9 @@ func newSessionModel(ctx context.Context, user service.User, userService service
 	}
 }
 
-func Handler(userService service.UserService, boardService service.BoardService, permissionStore service.PermissionStore, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
+func Handler(store service.Store, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, userService, boardService, permissionStore, worldService, conversationService)
+		program, err := NewProgram(sess, store, worldService, conversationService)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil

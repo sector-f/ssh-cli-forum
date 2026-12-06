@@ -12,6 +12,7 @@ import (
 )
 
 type authTestUserAuthenticator struct {
+	service.Store
 	user                service.User
 	authenticated       bool
 	authenticateErr     error

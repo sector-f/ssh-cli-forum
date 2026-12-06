@@ -19,9 +19,9 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alice := service.NewSession(1, store, store, store)
-	bob := service.NewSession(2, store, store, store)
-	admin := service.NewSession(3, store, store, store)
+	alice := service.NewSession(1, store)
+	bob := service.NewSession(2, store)
+	admin := service.NewSession(3, store)
 
 	for _, test := range []struct {
 		name    string

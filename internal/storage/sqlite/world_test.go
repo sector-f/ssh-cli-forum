@@ -22,7 +22,7 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	addTestUser(t, store, "alice", service.RoleMember)
 	addTestUser(t, store, "bob", service.RoleMember)
 
-	world := service.NewWorldService(store, store, store)
+	world := service.NewWorldService(store)
 	alice := world.NewSession(1)
 	bob := world.NewSession(2)
 	workshop, err := alice.UserRoom(ctx, "alice")
@@ -84,7 +84,7 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	}
 	ctx := context.Background()
 	addTestUser(t, store, "alice", service.RoleMember)
-	world := service.NewWorldService(store, store, store)
+	world := service.NewWorldService(store)
 	alice := world.NewSession(1)
 	room, err := alice.UserRoom(ctx, "alice")
 	if err != nil {

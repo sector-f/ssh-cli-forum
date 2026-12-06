@@ -113,24 +113,9 @@ type PermissionSetting struct {
 	Except []string
 }
 
-// PermissionStore persists the rules of every permissioned object.
-type PermissionStore interface {
-	// RulesFor returns every stored rule for one object, keyed by permission. A
-	// permission with no row is simply absent from the map; the loader defaults it
-	// to the zero AudienceRule (everyone). This is the read path the object loaders
-	// use to fill their holders — enforcement never calls the store.
-	RulesFor(ctx context.Context, objectType string, objectID int) (map[string]AudienceRule, error)
-	// SetRule replaces the rule for one (objectType, objectID, permission). It is
-	// the only write path.
-	SetRule(ctx context.Context, objectType string, objectID int, permission string, rule AudienceRule) error
-	// DeleteRules removes every rule for an object (call when the object is
-	// deleted, so rows do not orphan — there are no cross-table foreign keys).
-	DeleteRules(ctx context.Context, objectType string, objectID int) error
-}
-
 // permissionSettings resolves each of obj's permissions and its current rule into
 // the form the terminal shows.
-func permissionSettings[T permHolder](ctx context.Context, users UserService, set PermissionSet[T], obj T) ([]PermissionSetting, error) {
+func permissionSettings[T permHolder](ctx context.Context, users Store, set PermissionSet[T], obj T) ([]PermissionSetting, error) {
 	settings := make([]PermissionSetting, 0, len(set.Perms))
 	for _, p := range set.Perms {
 		rule := obj.ruleFor(p.Key)
@@ -151,7 +136,7 @@ func permissionSettings[T permHolder](ctx context.Context, users UserService, se
 // setPermission stores a new rule for one permission of an object, after checking
 // that the type has that permission and that every named user exists. The caller
 // must already have checked the actor's manage right.
-func setPermission[T permHolder](ctx context.Context, store PermissionStore, users UserService, set PermissionSet[T], objectID int, key string, base DefaultAudience, except []string) error {
+func setPermission[T permHolder](ctx context.Context, store Store, set PermissionSet[T], objectID int, key string, base DefaultAudience, except []string) error {
 	keys := make([]string, len(set.Perms))
 	for i, p := range set.Perms {
 		keys[i] = p.Key
@@ -161,7 +146,7 @@ func setPermission[T permHolder](ctx context.Context, store PermissionStore, use
 	}
 	rule := AudienceRule{Base: base}
 	for _, name := range except {
-		user, err := users.GetUserByUsername(ctx, name)
+		user, err := store.GetUserByUsername(ctx, name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}

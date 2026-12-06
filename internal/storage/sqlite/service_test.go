@@ -82,7 +82,7 @@ func TestForumWriteOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	appSession := service.NewSession(1, store, store, store)
+	appSession := service.NewSession(1, store)
 	threadID, err := appSession.CreateThreadWithBody(ctx, "Test topic", "Initial post", board.ID, 1)
 	if err != nil {
 		t.Fatal(err)

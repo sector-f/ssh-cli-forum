@@ -13,7 +13,7 @@ func TestConversationsUseTheirRealIDAndAlwaysStartNew(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	conversations := service.NewConversationService(store, store)
+	conversations := service.NewConversationService(store)
 	alice, bob := conversations.NewSession(1), conversations.NewSession(2)
 
 	other, err := bob.StartConversation(ctx, "admin", "Unrelated", "hi admin")
@@ -55,7 +55,7 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	conversations := service.NewConversationService(store, store)
+	conversations := service.NewConversationService(store)
 	alice, bob, admin := conversations.NewSession(1), conversations.NewSession(2), conversations.NewSession(3)
 
 	id, err := alice.StartConversation(ctx, "bob", "Secret", "first")
@@ -105,7 +105,7 @@ func TestConversationInputValidation(t *testing.T) {
 	store := openWorldAuthorizationStore(t)
 	defer store.Close()
 	ctx := context.Background()
-	alice := service.NewConversationService(store, store).NewSession(1)
+	alice := service.NewConversationService(store).NewSession(1)
 
 	if _, err := alice.StartConversation(ctx, "alice", "Notes", "hi"); !errors.Is(err, service.ErrConversationWithSelf) {
 		t.Errorf("self conversation error = %v", err)

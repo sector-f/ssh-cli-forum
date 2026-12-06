@@ -42,8 +42,8 @@ func newTestForum(t *testing.T, members ...string) testForum {
 	}
 	return testForum{
 		t: t, store: store,
-		world:         service.NewWorldService(store, store, store),
-		conversations: service.NewConversationService(store, store),
+		world:         service.NewWorldService(store),
+		conversations: service.NewConversationService(store),
 	}
 }
 
@@ -55,7 +55,7 @@ func (f testForum) model(username string) *sessionModel {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return newSessionModel(ctx, user, f.store, f.store, f.store, f.world, f.conversations)
+	return newSessionModel(ctx, user, f.store, f.world, f.conversations)
 }
 
 // run executes one command line and returns what it printed.

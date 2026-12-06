@@ -55,8 +55,8 @@ func Run(cfg Config) error {
 		}
 	}()
 
-	world := service.NewWorldService(store, store, store)
-	conversations := service.NewConversationService(store, store)
+	world := service.NewWorldService(store)
+	conversations := service.NewConversationService(store)
 	accounts := service.NewAccountService(store)
 
 	server, err := wish.NewServer(
@@ -64,7 +64,7 @@ func Run(cfg Config) error {
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, store)),
 		wish.WithMiddleware(
-			bubbletea.MiddlewareWithProgramHandler(tui.Handler(store, store, store, world, conversations), termenv.Ascii),
+			bubbletea.MiddlewareWithProgramHandler(tui.Handler(store, world, conversations), termenv.Ascii),
 			signupMiddleware(logger, accounts),
 			loggingMiddleware(logger),
 			activeterm.Middleware(),
@@ -82,7 +82,7 @@ func Run(cfg Config) error {
 	return nil
 }
 
-func authHandler(logger *zap.Logger, users service.UserAuthenticator) ssh.PublicKeyHandler {
+func authHandler(logger *zap.Logger, users service.Store) ssh.PublicKeyHandler {
 	return func(ctx ssh.Context, key ssh.PublicKey) bool {
 		username := ctx.User()
 		logger.With(

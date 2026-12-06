@@ -20,10 +20,10 @@ var validUsername = regexp.MustCompile("^[A-Za-z0-9_-]+$")
 // administrator) are enforced by the store inside a transaction; see
 // AccountStore.
 type AccountService struct {
-	users AccountStore
+	users Store
 }
 
-func NewAccountService(users AccountStore) *AccountService {
+func NewAccountService(users Store) *AccountService {
 	return &AccountService{users: users}
 }
 

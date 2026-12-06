@@ -39,17 +39,6 @@ type ConversationMessage struct {
 	PostedAt time.Time
 }
 
-type ConversationStore interface {
-	// CreateConversation stores the conversation, both members and the first
-	// message in one transaction and returns the conversation's ID.
-	CreateConversation(ctx context.Context, subject, body string, startedBy, otherUserID int) (int, error)
-	ListUserConversations(ctx context.Context, userID int) ([]ConversationListing, error)
-	// GetConversation returns ErrConversationNotFound if the user is not a member.
-	GetConversation(ctx context.Context, userID, conversationID int) (Conversation, error)
-	CreateConversationMessage(ctx context.Context, conversationID, authorID int, body string) error
-	ListConversationMessages(ctx context.Context, conversationID int) ([]ConversationMessage, error)
-}
-
 // ConversationAccess is the authenticated interface used by a terminal session.
 type ConversationAccess interface {
 	StartConversation(ctx context.Context, otherUsername, subject, body string) (conversationID int, err error)
@@ -60,16 +49,15 @@ type ConversationAccess interface {
 }
 
 type ConversationService struct {
-	store ConversationStore
-	users UserService
+	store Store
 }
 
-func NewConversationService(store ConversationStore, users UserService) *ConversationService {
-	return &ConversationService{store: store, users: users}
+func NewConversationService(store Store) *ConversationService {
+	return &ConversationService{store: store}
 }
 
 func (s *ConversationService) NewSession(actorID int) *ConversationSession {
-	return &ConversationSession{store: s.store, users: s.users, actorID: actorID}
+	return &ConversationSession{store: s.store, actorID: actorID}
 }
 
 // ConversationSession is scoped to one actor. Every method resolves the actor,
@@ -77,15 +65,14 @@ func (s *ConversationService) NewSession(actorID int) *ConversationSession {
 // so a conversation the actor is not in simply does not exist for them. There is
 // deliberately no administrator override.
 type ConversationSession struct {
-	store   ConversationStore
-	users   UserService
+	store   Store
 	actorID int
 }
 
 var _ ConversationAccess = (*ConversationSession)(nil)
 
 func (s *ConversationSession) actor(ctx context.Context) (User, error) {
-	return ResolveActor(ctx, s.users, s.actorID)
+	return ResolveActor(ctx, s.store, s.actorID)
 }
 
 // StartConversation always creates a new conversation with the named member,
@@ -95,7 +82,7 @@ func (s *ConversationSession) StartConversation(ctx context.Context, otherUserna
 	if err != nil {
 		return 0, err
 	}
-	other, err := s.users.GetUserByUsername(ctx, otherUsername)
+	other, err := s.store.GetUserByUsername(ctx, otherUsername)
 	if err != nil {
 		return 0, err
 	}

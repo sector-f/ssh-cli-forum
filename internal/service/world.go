@@ -100,16 +100,6 @@ type WorldItem struct {
 	CreatedAt   time.Time
 }
 
-type WorldStore interface {
-	GetWorldUserRoom(ctx context.Context, username string) (WorldRoom, error)
-	GetWorldRoomByID(ctx context.Context, id int) (WorldRoom, error)
-	UpdateWorldRoomDescription(ctx context.Context, roomID int, description string) error
-	CreateWorldItem(ctx context.Context, roomID, creatorID int, name, slug, description string) error
-	ListWorldItems(ctx context.Context, roomID int) ([]WorldItem, error)
-	GetWorldItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
-	DeleteWorldItem(ctx context.Context, roomID int, slug string) error
-}
-
 // WorldAccess is the authenticated interface used by a terminal session.
 type WorldAccess interface {
 	Room(ctx context.Context, roomID int) (WorldRoom, error)
@@ -129,10 +119,8 @@ type WorldAccess interface {
 
 // WorldService composes persistent world storage with live, process-local presence.
 type WorldService struct {
-	store       WorldStore
-	users       UserService
-	permissions PermissionStore
-	hub         *WorldHub
+	store Store
+	hub   *WorldHub
 	// admission makes "check a room's enter rule, then change who is inside"
 	// atomic. JoinRoom holds it from reading the rule through joining the hub;
 	// SetRoomPermission holds it from writing the rule through evicting. Without
@@ -143,29 +131,27 @@ type WorldService struct {
 	admission sync.Mutex
 }
 
-func NewWorldService(store WorldStore, users UserService, permissions PermissionStore) *WorldService {
-	return &WorldService{store: store, users: users, permissions: permissions, hub: NewWorldHub()}
+func NewWorldService(store Store) *WorldService {
+	return &WorldService{store: store, hub: NewWorldHub()}
 }
 
 func (s *WorldService) NewSession(actorID int) *WorldSession {
 	return &WorldSession{
-		store: s.store, users: s.users, permissions: s.permissions, hub: s.hub, admission: &s.admission,
+		store: s.store, hub: s.hub, admission: &s.admission,
 		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
 	}
 }
 
 type WorldSession struct {
-	store       WorldStore
-	users       UserService
-	permissions PermissionStore
-	hub         *WorldHub
-	admission   *sync.Mutex
-	actorID     int
-	sessionID   uint64
+	store     Store
+	hub       *WorldHub
+	admission *sync.Mutex
+	actorID   int
+	sessionID uint64
 }
 
 func (s *WorldSession) actor(ctx context.Context) (User, error) {
-	return ResolveActor(ctx, s.users, s.actorID)
+	return ResolveActor(ctx, s.store, s.actorID)
 }
 
 func (s *WorldSession) Room(ctx context.Context, roomID int) (WorldRoom, error) {
@@ -208,7 +194,7 @@ func (s *WorldSession) roomByID(ctx context.Context, roomID int) (WorldRoom, err
 	if err != nil {
 		return WorldRoom{}, err
 	}
-	room.rules, err = s.permissions.RulesFor(ctx, roomPermissions.ObjectType, roomID)
+	room.rules, err = s.store.RulesFor(ctx, roomPermissions.ObjectType, roomID)
 	if err != nil {
 		return WorldRoom{}, err
 	}
@@ -238,7 +224,7 @@ func (s *WorldSession) RoomPermissions(ctx context.Context, roomID int) ([]Permi
 	if err != nil {
 		return nil, err
 	}
-	return permissionSettings(ctx, s.users, room.Permissions(), room)
+	return permissionSettings(ctx, s.store, room.Permissions(), room)
 }
 
 // SetRoomPermission changes one of a room's rules.
@@ -256,7 +242,7 @@ func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key st
 	}
 	s.admission.Lock()
 	defer s.admission.Unlock()
-	if err := setPermission(ctx, s.permissions, s.users, room.Permissions(), roomID, key, base, except); err != nil {
+	if err := setPermission(ctx, s.store, room.Permissions(), roomID, key, base, except); err != nil {
 		return err
 	}
 	// Presence must stay honest: anyone inside who the new rule keeps out is
@@ -272,7 +258,7 @@ func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key st
 	}
 	var evict []int
 	for _, occupant := range s.hub.Occupants(roomID) {
-		occupantUser, err := s.users.GetUserByID(ctx, occupant.UserID)
+		occupantUser, err := s.store.GetUserByID(ctx, occupant.UserID)
 		if err != nil {
 			return err
 		}

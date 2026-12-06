@@ -235,7 +235,10 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 // per command inspected. A failed refresh clears the cached role and status so
 // every subsequent admin check fails closed; the actor's ID is preserved.
 func (m *sessionModel) refreshActor() {
-	current, err := service.ResolveActor(m.ctx, m.users, m.user.ID)
+	current, err := m.users.GetUserByID(m.ctx, m.user.ID)
+	if err == nil {
+		err = service.ValidateAccountAccess(current.Status)
+	}
 	if err != nil {
 		m.user.Role = ""
 		m.user.Status = ""

@@ -94,5 +94,3 @@ func (s *Store) DeleteRules(ctx context.Context, objectType string, objectID int
 	}
 	return tx.Commit()
 }
-
-var _ service.PermissionStore = (*Store)(nil)
