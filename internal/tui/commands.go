@@ -93,7 +93,7 @@ func commandRegistry() []command {
 			Name: "help", Aliases: []string{"?"}, Group: "General",
 			Description: "Show available commands or detailed help for a command.",
 			Arguments: []commandArgument{
-				optionalArgument("command", "Command to describe."),
+				optionalArgument("command", "Command to describe.").completedBy(completeCommandNames),
 				optionalArgument("subcommand", "Subcommand to describe."),
 			},
 			Handler: commandCall(func(m *sessionModel, args []string) { m.help(args) }),

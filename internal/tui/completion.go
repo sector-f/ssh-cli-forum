@@ -301,6 +301,20 @@ func completeFilesystemPaths(m *sessionModel, prefix string) ([]completionCandid
 	return options, nil
 }
 
+// completeCommandNames offers the commands available in the current context
+// and to the current account — the same set the command prompt completes.
+func completeCommandNames(m *sessionModel, _ string) ([]completionCandidate, error) {
+	if m == nil {
+		return nil, nil
+	}
+	names := commandNamesForContext(m)
+	options := make([]completionCandidate, 0, len(names))
+	for _, name := range names {
+		options = append(options, completionCandidate{Value: name})
+	}
+	return options, nil
+}
+
 func completeDirectory(directoryPath string) completionProvider {
 	return func(m *sessionModel, _ string) ([]completionCandidate, error) {
 		if m == nil {

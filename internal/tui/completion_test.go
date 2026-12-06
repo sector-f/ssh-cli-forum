@@ -2,6 +2,7 @@ package tui
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -155,5 +156,36 @@ func TestMatchingCandidatesAndLongestCommonPrefix(t *testing.T) {
 	}
 	if got := longestCommonPrefix([]string{"delete-topic", "delete-reply"}); got != "delete-" {
 		t.Fatalf("longestCommonPrefix() = %q, want %q", got, "delete-")
+	}
+}
+
+func TestHelpCompletesAvailableCommandNames(t *testing.T) {
+	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	got := member.completionCandidates([]string{"help"}, "")
+	for _, want := range []string{"help", "ls", "cd"} {
+		if !contains(got, want) {
+			t.Errorf("member help completion is missing %q: %v", want, got)
+		}
+	}
+	if contains(got, "board") {
+		t.Errorf("member help completion offers admin-only command: %v", got)
+	}
+
+	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
+	if got := admin.completionCandidates([]string{"help"}, ""); !contains(got, "board") {
+		t.Errorf("admin help completion is missing admin-only command: %v", got)
+	}
+
+	for _, name := range member.completionCandidates([]string{"help"}, "c") {
+		if !strings.HasPrefix(name, "c") {
+			t.Errorf("prefix %q completion returned %q", "c", name)
+		}
+	}
+	if got := member.completionCandidates([]string{"help"}, "c"); len(got) == 0 {
+		t.Error("prefix completion returned nothing")
+	}
+
+	if got, want := member.completionCandidates([]string{"?"}, ""), member.completionCandidates([]string{"help"}, ""); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("alias completion = %v, want %v", got, want)
 	}
 }
