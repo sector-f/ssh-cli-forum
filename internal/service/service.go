@@ -142,4 +142,8 @@ type BoardSession interface {
 	DeleteComment(ctx context.Context, id int) error
 	CreateBoardWithDetails(ctx context.Context, slug, name, description string, sortOrder, createdBy int) error
 	SetBoardStatus(ctx context.Context, slug, status string) error
+	BoardPermissions(ctx context.Context, boardID int) ([]PermissionSetting, error)
+	SetBoardPermission(ctx context.Context, boardID int, key string, base DefaultAudience, except []string) error
+	TopicPermissions(ctx context.Context, topicID int) ([]PermissionSetting, error)
+	SetTopicPermission(ctx context.Context, topicID int, key string, base DefaultAudience, except []string) error
 }

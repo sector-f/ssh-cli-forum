@@ -156,12 +156,12 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 		role     string
 		want     []string
 	}{
-		{name: "room location", location: room, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting"}},
-		{name: "inherited room commands", location: items, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting"}},
-		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Messages", "Posting"}},
-		{name: "topic location shadows global posting command", location: topic, role: service.RoleMember, want: []string{"Topic", "General", "Navigation", "Messages"}},
-		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Messages", "Posting", "Administration"}},
-		{name: "administrator in a room", location: room, role: service.RoleAdmin, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Administration"}},
+		{name: "room location", location: room, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions"}},
+		{name: "inherited room commands", location: items, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions"}},
+		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Messages", "Posting", "Permissions"}},
+		{name: "topic location shadows global posting command", location: topic, role: service.RoleMember, want: []string{"Topic", "General", "Navigation", "Messages", "Permissions"}},
+		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Messages", "Posting", "Permissions", "Administration"}},
+		{name: "administrator in a room", location: room, role: service.RoleAdmin, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions", "Administration"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := &sessionModel{

@@ -487,3 +487,30 @@ func longestCommonPrefix(values []string) string {
 	}
 	return prefix
 }
+
+// completePermissionKeys offers the permissions of the current location, if it
+// has any.
+func completePermissionKeys(m *sessionModel, _ string) ([]completionCandidate, error) {
+	if m == nil {
+		return nil, nil
+	}
+	object, ok := m.currentLocation().object.(permissioned)
+	if !ok {
+		return nil, nil
+	}
+	settings, err := object.Permissions(m.filesystem())
+	if err != nil {
+		return nil, err
+	}
+	options := make([]completionCandidate, 0, len(settings))
+	for _, setting := range settings {
+		options = append(options, completionCandidate{Value: setting.Key})
+	}
+	return options, nil
+}
+
+func completeAudienceWords(*sessionModel, string) ([]completionCandidate, error) {
+	return []completionCandidate{
+		{Value: "everyone"}, {Value: "nobody"}, {Value: "only"}, {Value: "everyone-except"},
+	}, nil
+}

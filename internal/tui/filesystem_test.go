@@ -589,3 +589,19 @@ func TestCdToMissingPathReportsENOENT(t *testing.T) {
 		t.Fatalf("cd /nope output = %q, want an ENOENT message", got)
 	}
 }
+
+func (s *testBoardService) BoardPermissions(context.Context, int) ([]service.PermissionSetting, error) {
+	return nil, nil
+}
+
+func (s *testBoardService) TopicPermissions(context.Context, int) ([]service.PermissionSetting, error) {
+	return nil, nil
+}
+
+func (s *testBoardService) SetBoardPermission(context.Context, int, string, service.DefaultAudience, []string) error {
+	return nil
+}
+
+func (s *testBoardService) SetTopicPermission(context.Context, int, string, service.DefaultAudience, []string) error {
+	return nil
+}

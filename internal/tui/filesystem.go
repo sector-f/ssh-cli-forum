@@ -89,6 +89,18 @@ type inheritedCommandProvider interface {
 	InheritedCommands() []command
 }
 
+// permissioned is an optional interface for an object whose permissions the
+// "access" command can show and change.
+type permissioned interface {
+	filesystemObject
+	// Permissions returns this object's configurable permissions with their
+	// current rules, in display order.
+	Permissions(virtualFilesystem) ([]service.PermissionSetting, error)
+	// SetPermission changes one permission, identified by a key the object itself
+	// advertised; the object rejects a key it does not own.
+	SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error
+}
+
 var (
 	_ staticDirectory = (*rootDirectory)(nil)
 
@@ -102,10 +114,12 @@ var (
 	_ directory   = (*boardsDirectory)(nil)
 	_ displayable = (*boardsDirectory)(nil)
 
-	_ directory   = (*boardObject)(nil)
-	_ displayable = (*boardObject)(nil)
+	_ directory    = (*boardObject)(nil)
+	_ displayable  = (*boardObject)(nil)
+	_ permissioned = (*boardObject)(nil)
 
-	_ displayable = (*topicObject)(nil)
+	_ displayable  = (*topicObject)(nil)
+	_ permissioned = (*topicObject)(nil)
 
 	_ directory   = (*messagesDirectory)(nil)
 	_ displayable = (*messagesDirectory)(nil)
@@ -506,6 +520,22 @@ type boardObject struct {
 
 func (boardObject) Commands() []command { return boardCommands() }
 
+func (l boardObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+	forum, err := fs.boardSession()
+	if err != nil {
+		return nil, err
+	}
+	return forum.BoardPermissions(fs.model.ctx, l.id)
+}
+
+func (l boardObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
+	forum, err := fs.boardSession()
+	if err != nil {
+		return err
+	}
+	return forum.SetBoardPermission(fs.model.ctx, l.id, key, base, except)
+}
+
 func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
 	forum, err := fs.boardSession()
 	if err != nil {
@@ -569,6 +599,11 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 		fmt.Fprintf(&content, "%s\n", board.Name)
 	}
 	fmt.Fprintf(&content, "Board status: %s\n", board.Status)
+	settings, err := l.Permissions(fs)
+	if err != nil {
+		return "", err
+	}
+	writePermissions(&content, settings)
 
 	const pageSize = 100
 	var threads []service.ThreadListing
@@ -610,6 +645,22 @@ type topicObject struct {
 
 func (topicObject) Commands() []command { return threadCommands() }
 
+func (l topicObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+	forum, err := fs.boardSession()
+	if err != nil {
+		return nil, err
+	}
+	return forum.TopicPermissions(fs.model.ctx, l.id)
+}
+
+func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
+	forum, err := fs.boardSession()
+	if err != nil {
+		return err
+	}
+	return forum.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
+}
+
 // Display returns the topic's opening post and all replies. Replies are read in
 // bounded pages so a topic's displayed content is not silently truncated.
 func (l topicObject) Display(fs virtualFilesystem) (string, error) {
@@ -646,6 +697,11 @@ func (l topicObject) Display(fs virtualFilesystem) (string, error) {
 	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
 		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), total)
+	settings, err := l.Permissions(fs)
+	if err != nil {
+		return "", err
+	}
+	writePermissions(&content, settings)
 	fmt.Fprintf(&content, "%s\n", separator)
 	fmt.Fprintf(&content, "%s:\n", thread.Author.Username)
 	fmt.Fprintf(&content, "%s\n", thread.Body)

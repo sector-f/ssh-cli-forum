@@ -129,6 +129,16 @@ func commandRegistry() []command {
 			Handler:   commandCall(func(m *sessionModel, args []string) { m.deleteOwnTopic(args) }),
 		},
 		{
+			Name: "access", Group: "Permissions",
+			Description: "Show or change who may do what at this location.",
+			Arguments: []commandArgument{
+				optionalArgument("permission", "Permission to change; omit to show all.").completedBy(completePermissionKeys),
+				optionalArgument("audience", "everyone | nobody | only | everyone-except").completedBy(completeAudienceWords),
+				optionalVariadicArgument("users", "Members, for only / everyone-except.").completedBy(completeDirectory("/users")),
+			},
+			Handler: commandCall(func(m *sessionModel, args []string) { m.access(args) }),
+		},
+		{
 			Name: "board", Group: "Administration", Capabilities: []service.Capability{service.CapabilityAdmin},
 			Description: "Manage forum boards.",
 			Subcommands: []command{

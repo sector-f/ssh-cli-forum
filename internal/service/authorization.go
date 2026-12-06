@@ -129,3 +129,18 @@ func (t Thread) CanDelete(user User) error { return canDelete(user, t.Author) }
 
 // CanDelete reports whether user may delete the reply.
 func (c Comment) CanDelete(user User) error { return canDelete(user, c.Author) }
+
+// The manage right — who may change an object's permissions — is fixed policy
+// too. For boards and topics it is administrators only.
+func requireAdminUser(user User) error {
+	if user.HasCapability(CapabilityAdmin) {
+		return nil
+	}
+	return ErrPermissionDenied
+}
+
+// CanManage reports whether user may change the board's permissions.
+func (Board) CanManage(user User) error { return requireAdminUser(user) }
+
+// CanManage reports whether user may change the topic's permissions.
+func (Thread) CanManage(user User) error { return requireAdminUser(user) }

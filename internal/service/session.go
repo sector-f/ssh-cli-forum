@@ -246,6 +246,63 @@ func (s *Session) DeleteComment(ctx context.Context, id int) error {
 	return s.boards.DeleteComment(ctx, id)
 }
 
+// BoardPermissions lists a board's permissions and their current rules. Any
+// active member may read them; changing them needs the manage right.
+func (s *Session) BoardPermissions(ctx context.Context, boardID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	board, err := s.GetBoardByID(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	return permissionSettings(ctx, s.users, board.Permissions(), board)
+}
+
+// SetBoardPermission changes one of a board's rules.
+func (s *Session) SetBoardPermission(ctx context.Context, boardID int, key string, base DefaultAudience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	board, err := s.GetBoardByID(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if err := board.CanManage(user); err != nil {
+		return err
+	}
+	return setPermission(ctx, s.permissions, s.users, board.Permissions(), boardID, key, base, except)
+}
+
+// TopicPermissions lists a topic's permissions and their current rules.
+func (s *Session) TopicPermissions(ctx context.Context, topicID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	thread, err := s.GetThreadByID(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	return permissionSettings(ctx, s.users, thread.Permissions(), thread)
+}
+
+// SetTopicPermission changes one of a topic's rules.
+func (s *Session) SetTopicPermission(ctx context.Context, topicID int, key string, base DefaultAudience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	thread, err := s.GetThreadByID(ctx, topicID)
+	if err != nil {
+		return err
+	}
+	if err := thread.CanManage(user); err != nil {
+		return err
+	}
+	return setPermission(ctx, s.permissions, s.users, thread.Permissions(), topicID, key, base, except)
+}
+
 // The methods below are read pass-throughs that the session deliberately exposes
 // to any established session without an additional actor check: the SSH layer has
 // already authenticated the connection, and the TUI gates command execution on a

@@ -1,6 +1,14 @@
 package service
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+var ErrUnknownPermission = errors.New("unknown permission")
 
 // DefaultAudience is a rule's stance before its exceptions apply.
 type DefaultAudience int
@@ -118,4 +126,46 @@ type PermissionStore interface {
 	// DeleteRules removes every rule for an object (call when the object is
 	// deleted, so rows do not orphan — there are no cross-table foreign keys).
 	DeleteRules(ctx context.Context, objectType string, objectID int) error
+}
+
+// permissionSettings resolves each of obj's permissions and its current rule into
+// the form the terminal shows.
+func permissionSettings[T permHolder](ctx context.Context, users UserService, set PermissionSet[T], obj T) ([]PermissionSetting, error) {
+	settings := make([]PermissionSetting, 0, len(set.Perms))
+	for _, p := range set.Perms {
+		rule := obj.ruleFor(p.Key)
+		setting := PermissionSetting{Key: p.Key, Label: p.Label, Base: rule.Base}
+		for _, id := range rule.Exceptions {
+			user, err := users.GetUserByID(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			setting.Except = append(setting.Except, user.Username)
+		}
+		slices.Sort(setting.Except)
+		settings = append(settings, setting)
+	}
+	return settings, nil
+}
+
+// setPermission stores a new rule for one permission of an object, after checking
+// that the type has that permission and that every named user exists. The caller
+// must already have checked the actor's manage right.
+func setPermission[T permHolder](ctx context.Context, store PermissionStore, users UserService, set PermissionSet[T], objectID int, key string, base DefaultAudience, except []string) error {
+	keys := make([]string, len(set.Perms))
+	for i, p := range set.Perms {
+		keys[i] = p.Key
+	}
+	if !slices.Contains(keys, key) {
+		return fmt.Errorf("%w %q (expected: %s)", ErrUnknownPermission, key, strings.Join(keys, ", "))
+	}
+	rule := AudienceRule{Base: base}
+	for _, name := range except {
+		user, err := users.GetUserByUsername(ctx, name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		rule.Exceptions = append(rule.Exceptions, user.ID)
+	}
+	return store.SetRule(ctx, set.ObjectType, objectID, key, rule)
 }
