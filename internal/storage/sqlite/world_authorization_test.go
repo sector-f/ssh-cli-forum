@@ -150,7 +150,7 @@ func TestRoomHoldsAtMostFiftyItems(t *testing.T) {
 
 // awaitClosed reports whether a subscription's events channel closes, draining
 // anything buffered first; the timeout only bounds a failure.
-func awaitClosed(sub service.WorldSubscription) bool {
+func awaitClosed(sub *service.Presence) bool {
 	timeout := time.After(2 * time.Second)
 	for {
 		select {
@@ -200,7 +200,7 @@ func TestJoinRacingARoomCloseNeverLeavesTheMemberInside(t *testing.T) {
 
 	// Bob starts to join and pauses just after reading the open rule.
 	type joinResult struct {
-		sub service.WorldSubscription
+		sub *service.Presence
 		err error
 	}
 	joined := make(chan joinResult, 1)
@@ -251,7 +251,7 @@ func TestJoinRacingARoomCloseNeverLeavesTheMemberInside(t *testing.T) {
 
 	// Either way, Bob must not be inside now.
 	if result.err == nil {
-		t.Cleanup(result.sub.Cancel)
+		t.Cleanup(result.sub.Leave)
 		if !awaitClosed(result.sub) {
 			t.Error("bob joined a room he may no longer enter and was never evicted")
 		}
@@ -280,13 +280,13 @@ func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	join := func(name string, s *service.Session) service.WorldSubscription {
+	join := func(name string, s *service.Session) *service.Presence {
 		t.Helper()
 		sub, err := s.JoinRoom(ctx, room.ID)
 		if err != nil {
 			t.Fatalf("%s JoinRoom: %v", name, err)
 		}
-		t.Cleanup(sub.Cancel)
+		t.Cleanup(sub.Leave)
 		return sub
 	}
 	ownerSub, bobSub, adminSub := join("owner", owner), join("bob", bob), join("admin", admin)
@@ -298,7 +298,7 @@ func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
 	if got, err := owner.Occupants(ctx, room.ID); err != nil || len(got) != 3 {
 		t.Fatalf("occupants after closing place = %+v, %v, want all three", got, err)
 	}
-	if err := bob.Say(ctx, room.ID, "still here"); err != nil {
+	if err := bobSub.Say(ctx, "still here"); err != nil {
 		t.Fatalf("bob's Say after closing place: %v", err)
 	}
 
@@ -320,13 +320,16 @@ func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
 	if strings.Join(names, ",") != "admin,alice" {
 		t.Errorf("occupants after closing entry = %v, want [admin alice]", names)
 	}
-	if err := bob.Say(ctx, room.ID, "can you hear me"); !errors.Is(err, service.ErrPermissionDenied) {
+	if err := bobSub.Say(ctx, "can you hear me"); !errors.Is(err, service.ErrPermissionDenied) {
 		t.Errorf("evicted bob's Say error = %v, want %v", err, service.ErrPermissionDenied)
 	}
-	if err := owner.Say(ctx, room.ID, "the owner stays"); err != nil {
+	if !bobSub.Evicted() {
+		t.Error("bob's presence ended by eviction but Evicted() is false")
+	}
+	if err := ownerSub.Say(ctx, "the owner stays"); err != nil {
 		t.Errorf("owner's Say after closing entry: %v", err)
 	}
-	if err := admin.Say(ctx, room.ID, "so does an admin"); err != nil {
+	if err := adminSub.Say(ctx, "so does an admin"); err != nil {
 		t.Errorf("admin's Say after closing entry: %v", err)
 	}
 
@@ -367,12 +370,12 @@ func TestExcludingOneMemberEvictsOnlyThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ownerSub.Cancel()
+	defer ownerSub.Leave()
 	bobSub, err := bob.JoinRoom(ctx, room.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bobSub.Cancel()
+	defer bobSub.Leave()
 
 	if err := owner.SetRoomPermission(ctx, room.ID, "enter", service.AudienceEveryone, []string{"bob"}); err != nil {
 		t.Fatal(err)
@@ -380,7 +383,7 @@ func TestExcludingOneMemberEvictsOnlyThem(t *testing.T) {
 	if !awaitClosed(bobSub) {
 		t.Fatal("bob's subscription was not ended")
 	}
-	if err := owner.Say(ctx, room.ID, "hello"); err != nil {
+	if err := ownerSub.Say(ctx, "hello"); err != nil {
 		t.Errorf("owner's Say: %v", err)
 	}
 }

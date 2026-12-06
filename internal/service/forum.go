@@ -87,5 +87,5 @@ func (f *Forum) SessionFor(ctx context.Context, username string) (*Session, erro
 
 // Session returns one connection's view of the forum, acting as the given user.
 func (f *Forum) Session(actorID int) *Session {
-	return &Session{forum: f, actorID: actorID, sessionID: nextWorldSessionID.Add(1)}
+	return &Session{forum: f, actorID: actorID}
 }

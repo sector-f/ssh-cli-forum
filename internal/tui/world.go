@@ -94,11 +94,11 @@ func (m *sessionModel) lookWorldRoom() {
 }
 
 func (m *sessionModel) sayInWorldRoom(args []string) {
-	room, ok := m.requireWorldRoom()
-	if !ok {
+	if m.presence == nil {
+		m.addOutput("You are not in a room.")
 		return
 	}
-	if err := m.session.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := m.presence.Say(m.ctx, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 	}
 }
@@ -164,23 +164,20 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	if roomID == m.worldRoomID {
 		return nil
 	}
-	if m.worldCancel != nil {
-		m.worldCancel()
-		m.worldCancel = nil
+	if m.presence != nil {
+		m.presence.Leave()
+		m.presence = nil
 	}
-	m.worldGeneration++
-	m.worldEvents = nil
 	m.worldRoomID = roomID
 	if roomID == 0 {
 		return nil
 	}
-	subscription, err := m.session.JoinRoom(m.ctx, roomID)
+	presence, err := m.session.JoinRoom(m.ctx, roomID)
 	if err != nil {
 		m.worldRoomID = 0
 		m.fail(err)
 		return nil
 	}
-	m.worldEvents = subscription.Events
-	m.worldCancel = subscription.Cancel
-	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
+	m.presence = presence
+	return waitForWorldMessage(presence)
 }

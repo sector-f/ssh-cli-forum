@@ -12,9 +12,6 @@ import (
 type Session struct {
 	forum   *Forum
 	actorID int
-	// sessionID tells the hub which terminal is speaking (replaced by a
-	// presence handle in a later step).
-	sessionID uint64
 }
 
 // actor loads the acting user and confirms the account may act.

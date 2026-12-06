@@ -39,8 +39,6 @@ const (
 	worldEventBuffer          = 128
 )
 
-var nextWorldSessionID atomic.Uint64
-
 // WorldRoom is a member's personal room (OwnerID set) or the commons (OwnerID 0).
 type WorldRoom struct {
 	ID          int
@@ -187,21 +185,25 @@ func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error
 	return s.forum.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
 }
 
-func (s *Session) JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error) {
+// JoinRoom puts the actor in the room and returns the handle that holds their
+// place there.
+func (s *Session) JoinRoom(ctx context.Context, roomID int) (*Presence, error) {
 	user, err := s.actor(ctx)
 	if err != nil {
-		return WorldSubscription{}, err
+		return nil, err
 	}
 	s.forum.admission.Lock()
 	defer s.forum.admission.Unlock()
 	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
 	if err != nil {
-		return WorldSubscription{}, err
+		return nil, err
 	}
 	if err := s.canEnter(ctx, user, room); err != nil {
-		return WorldSubscription{}, err
+		return nil, err
 	}
-	return s.forum.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
+	presence := s.forum.hub.Join(ctx, roomID, user.ID, user.Username)
+	presence.session = s
+	return presence, nil
 }
 
 func (s *Session) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
@@ -214,12 +216,29 @@ func (s *Session) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, e
 	return s.forum.hub.Occupants(roomID), nil
 }
 
-func (s *Session) Say(ctx context.Context, roomID int, body string) error {
-	user, err := s.actor(ctx)
+// Presence is one terminal's membership of a room. Holding it means being in the
+// room. It ends when Leave is called, when the context passed to JoinRoom ends,
+// or when the occupant is evicted; Events is then closed.
+type Presence struct {
+	Events    <-chan WorldMessage
+	Occupants []WorldOccupant // who was present on arrival
+
+	session *Session
+	roomID  int
+	hub     *WorldHub
+	subID   uint64
+	cancel  func()
+	left    atomic.Bool
+}
+
+// Say speaks to everyone in the room. It fails with ErrPermissionDenied once the
+// presence has ended.
+func (p *Presence) Say(ctx context.Context, body string) error {
+	user, err := p.session.actor(ctx)
 	if err != nil {
 		return err
 	}
-	if !s.forum.hub.HasSession(roomID, s.sessionID) {
+	if !p.hub.Has(p.roomID, p.subID) {
 		return ErrPermissionDenied
 	}
 	body = strings.TrimSpace(body)
@@ -234,9 +253,19 @@ func (s *Session) Say(ctx context.Context, roomID int, body string) error {
 			return ErrRoomMessageInvalid
 		}
 	}
-	s.forum.hub.Publish(WorldMessage{RoomID: roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
+	p.hub.Publish(WorldMessage{RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
 	return nil
 }
+
+// Leave ends the presence on purpose.
+func (p *Presence) Leave() {
+	p.left.Store(true)
+	p.cancel()
+}
+
+// Evicted reports whether the presence ended for any reason other than Leave. It
+// is meant to be asked once Events has closed.
+func (p *Presence) Evicted() bool { return !p.left.Load() }
 
 type WorldOccupant struct {
 	UserID   int
@@ -261,16 +290,9 @@ type WorldMessage struct {
 	Timestamp time.Time
 }
 
-type WorldSubscription struct {
-	Occupants []WorldOccupant
-	Events    <-chan WorldMessage
-	Cancel    func()
-}
-
 type worldSubscriber struct {
-	sessionID uint64
-	user      WorldOccupant
-	events    chan WorldMessage
+	user   WorldOccupant
+	events chan WorldMessage
 	// cancel ends this subscription. It is the same once-guarded closure
 	// returned to the subscriber, so the hub can end it too.
 	cancel func()
@@ -287,7 +309,7 @@ func NewWorldHub() *WorldHub {
 	return &WorldHub{rooms: make(map[int]map[uint64]worldSubscriber)}
 }
 
-func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userID int, username string) WorldSubscription {
+func (h *WorldHub) Join(ctx context.Context, roomID int, userID int, username string) *Presence {
 	events := make(chan WorldMessage, worldEventBuffer)
 	done := make(chan struct{})
 	var once sync.Once
@@ -318,7 +340,7 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 			close(done)
 		})
 	}
-	h.rooms[roomID][subID] = worldSubscriber{sessionID: sessionID, user: WorldOccupant{UserID: userID, Username: username}, events: events, cancel: cancel}
+	h.rooms[roomID][subID] = worldSubscriber{user: WorldOccupant{UserID: userID, Username: username}, events: events, cancel: cancel}
 	occupants := h.occupantsLocked(roomID)
 	h.mu.Unlock()
 	if !alreadyPresent {
@@ -333,7 +355,7 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, sessionID uint64, userI
 			}
 		}()
 	}
-	return WorldSubscription{Occupants: occupants, Events: events, Cancel: cancel}
+	return &Presence{Events: events, Occupants: occupants, roomID: roomID, hub: h, subID: subID, cancel: cancel}
 }
 
 // EvictUsers removes the given users from a room, as if each had disconnected:
@@ -390,15 +412,12 @@ func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
 	return h.occupantsLocked(roomID)
 }
 
-func (h *WorldHub) HasSession(roomID int, sessionID uint64) bool {
+// Has reports whether the subscription is still in the room.
+func (h *WorldHub) Has(roomID int, subID uint64) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	for _, subscriber := range h.rooms[roomID] {
-		if subscriber.sessionID == sessionID {
-			return true
-		}
-	}
-	return false
+	_, ok := h.rooms[roomID][subID]
+	return ok
 }
 
 func (h *WorldHub) Publish(message WorldMessage) {

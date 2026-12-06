@@ -51,12 +51,10 @@ type sessionModel struct {
 
 	draftConversationID int
 
-	worldRoomID     int
-	worldEvents     <-chan service.WorldMessage
-	worldCancel     func()
-	worldGeneration uint64
-	windowWidth     int
-	windowHeight    int
+	worldRoomID  int
+	presence     *service.Presence
+	windowWidth  int
+	windowHeight int
 }
 
 var _ tea.Model = (*sessionModel)(nil)
@@ -117,19 +115,19 @@ func Handler(forum *service.Forum) bubbletea.ProgramHandler {
 func (m *sessionModel) Init() tea.Cmd { return tea.Batch(textinput.Blink, m.drainOutput()) }
 
 type worldEventMsg struct {
-	generation uint64
-	message    service.WorldMessage
-	ok         bool
+	presence *service.Presence
+	message  service.WorldMessage
+	ok       bool
 }
 
 // outputFlushedMsg reports that the in-flight tea.Println batch has finished, so
 // the next batch of buffered output may be printed. See drainOutput.
 type outputFlushedMsg struct{}
 
-func waitForWorldMessage(generation uint64, events <-chan service.WorldMessage) tea.Cmd {
+func waitForWorldMessage(presence *service.Presence) tea.Cmd {
 	return func() tea.Msg {
-		message, ok := <-events
-		return worldEventMsg{generation: generation, message: message, ok: ok}
+		message, ok := <-presence.Events
+		return worldEventMsg{presence: presence, message: message, ok: ok}
 	}
 }
 
@@ -158,9 +156,9 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cancelComposition()
 				return m.withOutput(nil)
 			}
-			if m.worldCancel != nil {
-				m.worldCancel()
-				m.worldCancel = nil
+			if m.presence != nil {
+				m.presence.Leave()
+				m.presence = nil
 			}
 			return m, tea.Quit
 		case tea.KeyUp:
@@ -213,16 +211,15 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // ended. It is separate from Update so its formatting and sanitisation can be
 // tested directly.
 func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
-	if msg.generation != m.worldGeneration {
-		return nil
+	if msg.presence != m.presence {
+		return nil // a presence this terminal already replaced or left
 	}
 	if !msg.ok {
-		// A subscription this terminal ended itself (syncWorldPresence) arrives
-		// with a stale generation and was dropped above. One that closes at the
-		// current generation while we are in a room means the room dropped us:
-		// we may no longer enter it. Session shutdown also lands here; moving a
-		// terminal that is going away is harmless.
-		if m.worldRoomID != 0 {
+		// A presence that closes while it is still the current one and was not
+		// left on purpose means the room dropped us: we may no longer enter it.
+		// Session shutdown also lands here; moving a terminal that is going
+		// away is harmless.
+		if m.presence.Evicted() {
 			if node, ok := m.currentWorldRoomNode(); ok && node.Parent() != nil {
 				m.location = node.Parent()
 			}
@@ -230,8 +227,7 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 			m.input.Prompt = m.currentPrompt()
 		}
 		m.worldRoomID = 0
-		m.worldEvents = nil
-		m.worldCancel = nil
+		m.presence = nil
 		return nil
 	}
 	// Strip control characters from the event text BEFORE it reaches addOutput.
@@ -252,7 +248,7 @@ func (m *sessionModel) applyWorldEvent(msg worldEventMsg) tea.Cmd {
 	default: // WorldEventSay
 		m.addOutput(fmt.Sprintf("%s: %s", cleanTerminalText(msg.message.Username), cleanTerminalText(msg.message.Body)))
 	}
-	return waitForWorldMessage(m.worldGeneration, m.worldEvents)
+	return waitForWorldMessage(m.presence)
 }
 
 // maxCommandHistory bounds the retained command history. It is the one
