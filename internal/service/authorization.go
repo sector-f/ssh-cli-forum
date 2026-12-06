@@ -114,3 +114,18 @@ func requireCanRemoveItem(user User, room WorldRoom, item WorldItem) error {
 	}
 	return requireRoomOwnerOrAdmin(user, room)
 }
+
+// Deletion is fixed policy, not a configurable Permission: the author or an
+// administrator.
+func canDelete(user User, author User) error {
+	if user.HasCapability(CapabilityAdmin) || user.ID == author.ID {
+		return nil
+	}
+	return ErrPermissionDenied
+}
+
+// CanDelete reports whether user may delete the topic.
+func (t Thread) CanDelete(user User) error { return canDelete(user, t.Author) }
+
+// CanDelete reports whether user may delete the reply.
+func (c Comment) CanDelete(user User) error { return canDelete(user, c.Author) }

@@ -218,8 +218,8 @@ func (s *Session) DeleteThread(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	if item.Author.ID != user.ID {
-		return ErrPermissionDenied
+	if err := item.CanDelete(user); err != nil {
+		return err
 	}
 	return s.boards.DeleteThread(ctx, id)
 }
@@ -232,8 +232,8 @@ func (s *Session) DeleteComment(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	if item.Author.ID != user.ID {
-		return ErrPermissionDenied
+	if err := item.CanDelete(user); err != nil {
+		return err
 	}
 	return s.boards.DeleteComment(ctx, id)
 }
