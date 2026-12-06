@@ -40,28 +40,23 @@ func main() {
 	}
 }
 
-func open() (*sqlite.Store, error) { return sqlite.Open(dbPath) }
-
+// withDB opens the database without migrating it. Only "db migrate" and
+// "admin bootstrap" call Migrate, so that "db status" and "db backup" never
+// change the database they were asked to inspect or copy.
 func withDB(fn func(*sqlite.Store) error) error {
-	return withDBMode(true, fn)
-}
-
-func withDBNoMigrate(fn func(*sqlite.Store) error) error {
-	return withDBMode(false, fn)
-}
-
-func withDBMode(migrate bool, fn func(*sqlite.Store) error) error {
-	s, err := open()
+	s, err := sqlite.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if migrate {
-		if err := s.Migrate(); err != nil {
-			return fmt.Errorf("migrate database: %w", err)
-		}
-	}
 	return fn(s)
+}
+
+func migrate(s *sqlite.Store) error {
+	if err := s.Migrate(); err != nil {
+		return fmt.Errorf("migrate database: %w", err)
+	}
+	return nil
 }
 
 func dbCommand() *cobra.Command {
@@ -70,6 +65,9 @@ func dbCommand() *cobra.Command {
 		Use: "migrate", Short: "Apply pending database migrations",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withDB(func(s *sqlite.Store) error {
+				if err := migrate(s); err != nil {
+					return err
+				}
 				versions, err := s.MigrationVersions()
 				if err != nil {
 					return err
@@ -82,7 +80,7 @@ func dbCommand() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use: "status", Short: "Show database migration status",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return withDBNoMigrate(func(s *sqlite.Store) error {
+			return withDB(func(s *sqlite.Store) error {
 				versions, err := s.MigrationVersions()
 				if err != nil {
 					return err
@@ -126,6 +124,9 @@ func adminCommand() *cobra.Command {
 				return fmt.Errorf("parse public key: %w", err)
 			}
 			return withDB(func(s *sqlite.Store) error {
+				if err := migrate(s); err != nil {
+					return err
+				}
 				if err := service.NewAccountService(s).BootstrapAdmin(cmd.Context(), username, key.Marshal()); err != nil {
 					return err
 				}
