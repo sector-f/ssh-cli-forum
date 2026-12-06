@@ -47,7 +47,7 @@ func TestBootstrapAdminRules(t *testing.T) {
 	})
 
 	// Pins current behaviour: a suspended administrator still counts as "an
-	// administrator exists", matching User.HasCapability (role only).
+	// administrator exists", matching User.IsAdmin (role only).
 	t.Run("only a suspended admin exists", func(t *testing.T) {
 		s := openHandles(t, 1)[0]
 		seedUser(t, s, "alice", service.RoleAdmin, service.StatusSuspended)

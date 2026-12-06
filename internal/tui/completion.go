@@ -196,14 +196,12 @@ func (m *sessionModel) completionOptions(before []string, prefix string) []compl
 		if len(precedingArgs) == 0 {
 			var options []completionCandidate
 			for _, subcommand := range cmd.Subcommands {
-				if m.commandAllowed(cmd, subcommand) {
-					options = append(options, completionCandidate{Value: subcommand.Name})
-				}
+				options = append(options, completionCandidate{Value: subcommand.Name})
 			}
 			return matchingCompletionCandidates(options, prefix)
 		}
 		subcommand, found := lookupSubcommand(cmd, precedingArgs[0])
-		if !found || !m.commandAllowed(cmd, subcommand) {
+		if !found {
 			return nil
 		}
 		cmd = subcommand
@@ -301,9 +299,7 @@ func completeHelpSubcommands(m *sessionModel, preceding []string, _ string) ([]c
 	}
 	options := make([]completionCandidate, 0, len(cmd.Subcommands))
 	for _, subcommand := range cmd.Subcommands {
-		if m.commandAllowed(cmd, subcommand) {
-			options = append(options, completionCandidate{Value: subcommand.Name})
-		}
+		options = append(options, completionCandidate{Value: subcommand.Name})
 	}
 	return options, nil
 }

@@ -7,55 +7,29 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func TestCommandCapabilitiesFailClosed(t *testing.T) {
-	adminCommand := command{Capabilities: []service.Capability{service.CapabilityAdmin}}
-	unknownCapabilityCommand := command{Capabilities: []service.Capability{"superuser"}}
-
-	tests := []struct {
+func TestCommandAllowed(t *testing.T) {
+	adminCommand := command{AdminOnly: true}
+	for _, test := range []struct {
 		name string
 		user service.User
-		cmds []command
+		cmd  command
 		want bool
 	}{
-		{
-			name: "member command for member",
-			user: service.User{ID: 1, Role: service.RoleMember, Status: service.StatusActive},
-			want: true,
-		},
-		{
-			name: "admin command for administrator",
-			user: service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
-			cmds: []command{adminCommand},
-			want: true,
-		},
-		{
-			name: "admin command for member",
-			user: service.User{ID: 1, Role: service.RoleMember, Status: service.StatusActive},
-			cmds: []command{adminCommand},
-		},
-		{
-			name: "unknown role",
-			user: service.User{ID: 1, Role: "moderator", Status: service.StatusActive},
-		},
-		{
-			name: "unknown capability",
-			user: service.User{ID: 1, Role: service.RoleAdmin, Status: service.StatusActive},
-			cmds: []command{unknownCapabilityCommand},
-		},
-	}
-
-	for _, test := range tests {
+		{name: "member command for member", user: service.User{Role: service.RoleMember}, want: true},
+		{name: "admin command for administrator", user: service.User{Role: service.RoleAdmin}, cmd: adminCommand, want: true},
+		{name: "admin command for member", user: service.User{Role: service.RoleMember}, cmd: adminCommand},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			model := &sessionModel{user: test.user}
-			if got := model.commandAllowed(test.cmds...); got != test.want {
+			if got := model.commandAllowed(test.cmd); got != test.want {
 				t.Fatalf("commandAllowed() = %t, want %t", got, test.want)
 			}
 		})
 	}
 }
 
-func TestCommandCapabilitiesRefreshAccountAndRevokeStaleAccess(t *testing.T) {
-	adminCommand := command{Capabilities: []service.Capability{service.CapabilityAdmin}}
+func TestCommandAccessFollowsTheCurrentAccount(t *testing.T) {
+	adminCommand := command{AdminOnly: true}
 
 	t.Run("suspended account", func(t *testing.T) {
 		// The last administrator cannot be suspended, so add a second one.

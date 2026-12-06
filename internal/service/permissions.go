@@ -79,7 +79,7 @@ type Permission[T permHolder] struct {
 // otherwise.
 func (p Permission[T]) Check(obj T, user User) error {
 	switch {
-	case user.HasCapability(CapabilityAdmin):
+	case user.IsAdmin():
 		return nil
 	case p.Privileged != nil && p.Privileged(obj, user):
 		return nil

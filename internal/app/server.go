@@ -102,7 +102,7 @@ func authHandler(logger *zap.Logger, users service.UserAuthenticator) ssh.Public
 		if !authenticated {
 			return false
 		}
-		if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
+		if err := service.ValidateAccountAccess(user.Status); err != nil {
 			return false
 		}
 		if err := users.UpdateLastSeen(ctx, user.ID); err != nil {

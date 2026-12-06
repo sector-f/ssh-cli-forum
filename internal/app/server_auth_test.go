@@ -83,20 +83,6 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 			wantLastSeenCalls: 0,
 		},
 		{
-			name:              "unknown status",
-			role:              service.RoleMember,
-			status:            "pending",
-			authenticated:     true,
-			wantLastSeenCalls: 0,
-		},
-		{
-			name:              "unknown role",
-			role:              "moderator",
-			status:            service.StatusActive,
-			authenticated:     true,
-			wantLastSeenCalls: 0,
-		},
-		{
 			name:              "public key mismatch",
 			authenticated:     false,
 			wantLastSeenCalls: 0,

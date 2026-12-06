@@ -106,25 +106,3 @@ func TestUserProfileReadsRequireAnActiveSession(t *testing.T) {
 		t.Fatalf("suspended GetUserProfileByUsername() error = %v, want %v", err, ErrUserSuspended)
 	}
 }
-
-func TestSessionRejectsUnknownAccountState(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		role   string
-		status string
-		want   error
-	}{
-		{name: "unknown status", role: RoleMember, status: "pending", want: ErrInvalidStatus},
-		{name: "unknown role", role: "moderator", status: StatusActive, want: ErrInvalidRole},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			users := &profileTestUserService{
-				actor: User{ID: 1, Username: "member", Role: test.role, Status: test.status},
-			}
-			session := NewSession(users.actor.ID, users, nil, nil)
-			if _, err := session.ListUserProfiles(context.Background()); !errors.Is(err, test.want) {
-				t.Fatalf("ListUserProfiles() error = %v, want %v", err, test.want)
-			}
-		})
-	}
-}

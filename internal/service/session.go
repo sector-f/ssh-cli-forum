@@ -42,7 +42,7 @@ func (s *Session) requireAdmin(ctx context.Context) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	if !user.HasCapability(CapabilityAdmin) {
+	if !user.IsAdmin() {
 		return User{}, ErrPermissionDenied
 	}
 	return user, nil
@@ -290,7 +290,7 @@ func (s *Session) SetTopicPermission(ctx context.Context, topicID int, key strin
 // The methods below are read pass-throughs that the session deliberately exposes
 // to any established session without an additional actor check: the SSH layer has
 // already authenticated the connection, and the TUI gates command execution on a
-// fresh capability check before these are reached. They are written out
+// fresh account check before these are reached. They are written out
 // explicitly (rather than promoted from an embedded interface) so that the set of
 // unauthenticated reads is visible in one place.
 

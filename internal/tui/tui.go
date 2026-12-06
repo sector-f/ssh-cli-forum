@@ -68,7 +68,7 @@ func NewProgram(sess ssh.Session, userService service.UserService, boardService 
 	if err != nil {
 		return nil, fmt.Errorf("load account: %w", err)
 	}
-	if err := service.ValidateAccountAccess(user.Role, user.Status); err != nil {
+	if err := service.ValidateAccountAccess(user.Status); err != nil {
 		return nil, err
 	}
 	m := newSessionModel(sess.Context(), user, userService, boardService, permissionStore, worldService, conversationService)
@@ -397,8 +397,8 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
-	// Refresh the acting user once for this command so the capability checks
-	// below read a current account without each hitting the database.
+	// Refresh the acting user once for this command so the admin check below
+	// reads a current account without hitting the database again.
 	m.refreshActor()
 
 	cmd, ok := m.lookupContextCommand(args[0])
@@ -407,10 +407,6 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		return false, nil
 	}
 
-	// Authorize the command before inspecting its subcommands or arguments. This
-	// keeps an unauthorized user from distinguishing a real subcommand from a
-	// typo: "board list" and "board frobnicate" both report permission denied
-	// rather than one of them leaking the set of valid subcommands.
 	if !m.commandAllowed(cmd) {
 		m.fail(service.ErrPermissionDenied)
 		return false, nil
@@ -432,13 +428,6 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 		prefix = cmd.Name
 		cmd = subcommand
 		cmdArgs = cmdArgs[1:]
-
-		// A subcommand may require capabilities beyond its parent's; the parent
-		// check above does not cover those.
-		if !m.commandAllowed(cmd) {
-			m.fail(service.ErrPermissionDenied)
-			return false, nil
-		}
 	}
 
 	if err := cmd.validateArgs(cmdArgs); err != nil {
@@ -475,11 +464,7 @@ func (m *sessionModel) help(args []string) {
 			m.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
 			return
 		}
-		if !m.commandAllowed(cmd, subcommand) {
-			m.fail(service.ErrPermissionDenied)
-			return
-		}
-		subcommand.Capabilities = combineCommandCapabilities(cmd, subcommand)
+		subcommand.AdminOnly = cmd.AdminOnly
 		m.writeCommandHelp(subcommand, cmd.Name)
 		return
 	}
@@ -487,14 +472,11 @@ func (m *sessionModel) help(args []string) {
 	if len(cmd.Subcommands) > 0 {
 		m.addOutput(cmd.Name + " — " + cmd.Description)
 		m.addOutput("Usage: " + cmd.Name + " <subcommand>")
-		if len(cmd.Capabilities) > 0 {
-			m.addOutput("Permission: " + strings.Join(commandCapabilityNames(cmd.Capabilities), ", "))
+		if cmd.AdminOnly {
+			m.addOutput("Administrators only.")
 		}
 		m.addOutput("Subcommands:")
 		for _, subcommand := range cmd.Subcommands {
-			if !m.commandAllowed(cmd, subcommand) {
-				continue
-			}
 			m.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
 		}
 		return
@@ -549,9 +531,6 @@ func (m *sessionModel) writeCommandGroups(commands []command) {
 			}
 			if len(cmd.Subcommands) > 0 {
 				for _, subcommand := range cmd.Subcommands {
-					if !m.commandAllowed(cmd, subcommand) {
-						continue
-					}
 					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
 				}
 				continue
@@ -575,8 +554,8 @@ func (m *sessionModel) writeCommandHelp(cmd command, prefix string) {
 	if len(cmd.Aliases) > 0 {
 		m.addOutput("Aliases: " + strings.Join(cmd.Aliases, ", "))
 	}
-	if len(cmd.Capabilities) > 0 {
-		m.addOutput("Permission: " + strings.Join(commandCapabilityNames(cmd.Capabilities), ", "))
+	if cmd.AdminOnly {
+		m.addOutput("Administrators only.")
 	}
 	for _, arg := range cmd.Arguments {
 		m.addOutput(fmt.Sprintf("  %s: %s", arg.Name, arg.Description))
