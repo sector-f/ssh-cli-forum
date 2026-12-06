@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"bytes"
@@ -72,7 +72,7 @@ func (b *syncBuffer) take() string {
 
 // model returns a session model for one user, standing at the root. Its command
 // output and its room events go to separate buffers.
-func (f testForum) model(username string) *sessionModel {
+func (f testForum) model(username string) *shell {
 	f.t.Helper()
 	ctx := context.Background()
 	session, err := f.forum.SessionFor(ctx, username)
@@ -83,7 +83,7 @@ func (f testForum) model(username string) *sessionModel {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	m := newSessionModel(ctx, session, user)
+	m := newShell(ctx, session, user)
 	m.out, m.events = &syncBuffer{}, &syncBuffer{}
 	m.readLine = typing()
 	// A room's event goroutine outlives a test unless it is told to stop.
@@ -105,13 +105,13 @@ func typing(lines ...string) func(string) (string, error) {
 }
 
 // take returns what the model's commands printed since the last call.
-func take(m *sessionModel) string { return m.out.(*syncBuffer).take() }
+func take(m *shell) string { return m.out.(*syncBuffer).take() }
 
 // takeEvents returns what the model's room printed since the last call.
-func takeEvents(m *sessionModel) string { return m.events.(*syncBuffer).take() }
+func takeEvents(m *shell) string { return m.events.(*syncBuffer).take() }
 
 // run executes one command line and returns what it printed.
-func run(m *sessionModel, line string) string {
+func run(m *shell, line string) string {
 	take(m)
 	m.execute(line)
 	return take(m)
@@ -119,7 +119,7 @@ func run(m *sessionModel, line string) string {
 
 // runTyping executes one command line that asks for more input, answers it with
 // the given lines, and returns everything printed.
-func runTyping(m *sessionModel, line string, input ...string) string {
+func runTyping(m *shell, line string, input ...string) string {
 	m.readLine = typing(input...)
 	defer func() { m.readLine = typing() }()
 	return run(m, line)

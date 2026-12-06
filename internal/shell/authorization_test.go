@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"strings"
@@ -20,7 +20,7 @@ func TestCommandAllowed(t *testing.T) {
 		{name: "admin command for member", user: service.User{Role: service.RoleMember}, cmd: adminCommand},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			model := &sessionModel{user: test.user}
+			model := &shell{user: test.user}
 			if got := model.commandAllowed(test.cmd); got != test.want {
 				t.Fatalf("commandAllowed() = %t, want %t", got, test.want)
 			}

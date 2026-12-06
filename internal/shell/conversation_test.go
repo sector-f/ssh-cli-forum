@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"context"
@@ -28,7 +28,7 @@ func newConversationForum(t *testing.T) testForum {
 }
 
 // conversationMessages returns the message bodies of one of alice's conversations.
-func conversationMessages(t *testing.T, m *sessionModel, id int) []string {
+func conversationMessages(t *testing.T, m *shell, id int) []string {
 	t.Helper()
 	messages, err := m.session.ListMessages(m.ctx, id)
 	check(t, err)

@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"strings"
@@ -50,7 +50,7 @@ func TestRoomSayEventRendersNameAndBody(t *testing.T) {
 }
 
 // finished waits for the goroutine reading a model's room events to end.
-func finished(t *testing.T, m *sessionModel) {
+func finished(t *testing.T, m *shell) {
 	t.Helper()
 	select {
 	case <-m.watching:

@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-type sessionModel struct {
+type shell struct {
 	ctx     context.Context
 	session *service.Session
 	user    service.User
@@ -46,9 +46,9 @@ type sessionModel struct {
 
 // Run serves one connection until the member exits or disconnects.
 func Run(ctx context.Context, rl *readline.Instance, session *service.Session, user service.User) error {
-	m := newSessionModel(ctx, session, user)
-	m.out, m.events = rl, rl
-	m.readLine = func(prompt string) (string, error) {
+	sh := newShell(ctx, session, user)
+	sh.out, sh.events = rl, rl
+	sh.readLine = func(prompt string) (string, error) {
 		rl.SetPrompt(prompt)
 		return rl.Readline()
 	}
@@ -56,21 +56,21 @@ func Run(ctx context.Context, rl *readline.Instance, session *service.Session, u
 	// The completer needs the model, and the model needs the readline instance,
 	// so the completer is installed once both exist.
 	cfg := rl.GetConfig()
-	cfg.AutoComplete = completer{m}
+	cfg.AutoComplete = completer{sh}
 	if err := rl.SetConfig(cfg); err != nil {
 		return err
 	}
 
-	defer m.leaveRoom()
-	m.serve(func(line string) { _ = rl.SaveToHistory(line) })
+	defer sh.leaveRoom()
+	sh.serve(func(line string) { _ = rl.SaveToHistory(line) })
 	return nil
 }
 
-// newSessionModel builds the model for one signed-in member. Tests build it the
+// newShell builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newSessionModel(ctx context.Context, session *service.Session, user service.User) *sessionModel {
+func newShell(ctx context.Context, session *service.Session, user service.User) *shell {
 	root := &pathNode{object: rootDirectory{currentUsername: user.Username}}
-	return &sessionModel{
+	return &shell{
 		ctx: ctx, session: session, user: user,
 		out: io.Discard, events: io.Discard,
 		location: root, filesystemRoot: root,
@@ -79,17 +79,17 @@ func newSessionModel(ctx context.Context, session *service.Session, user service
 
 // serve reads and runs commands until the member leaves. It saves each command
 // to history, but never the text of a post being written.
-func (m *sessionModel) serve(saveHistory func(string)) {
-	m.addOutput("SSH Community")
-	m.addOutput("-------------")
-	m.addOutput("Welcome, " + m.user.Username + ".")
-	m.addOutput("Type 'help' for available commands.")
-	m.addOutput("")
-	m.addOutput("Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.")
+func (sh *shell) serve(saveHistory func(string)) {
+	sh.addOutput("SSH Community")
+	sh.addOutput("-------------")
+	sh.addOutput("Welcome, " + sh.user.Username + ".")
+	sh.addOutput("Type 'help' for available commands.")
+	sh.addOutput("")
+	sh.addOutput("Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.")
 
 	for {
-		m.moveOutOfEvictedRoom()
-		line, err := m.readLine(m.prompt())
+		sh.moveOutOfEvictedRoom()
+		line, err := sh.readLine(sh.prompt())
 		if err != nil { // Ctrl-C, Ctrl-D, or the connection ended
 			return
 		}
@@ -98,7 +98,7 @@ func (m *sessionModel) serve(saveHistory func(string)) {
 			continue
 		}
 		saveHistory(line)
-		if m.execute(line) {
+		if sh.execute(line) {
 			return
 		}
 	}
@@ -106,16 +106,16 @@ func (m *sessionModel) serve(saveHistory func(string)) {
 
 // moveOutOfEvictedRoom moves the member out of a room that dropped them. The
 // goroutine that noticed already told them why.
-func (m *sessionModel) moveOutOfEvictedRoom() {
-	evicted := m.evicted.Swap(nil)
-	if evicted == nil || evicted != m.presence {
+func (sh *shell) moveOutOfEvictedRoom() {
+	evicted := sh.evicted.Swap(nil)
+	if evicted == nil || evicted != sh.presence {
 		return
 	}
-	if node, ok := m.currentRoomNode(); ok && node.Parent() != nil {
-		m.location = node.Parent()
+	if node, ok := sh.currentRoomNode(); ok && node.Parent() != nil {
+		sh.location = node.Parent()
 	}
-	m.roomID = 0
-	m.presence = nil
+	sh.roomID = 0
+	sh.presence = nil
 }
 
 func cleanTerminalText(value string) string {
@@ -127,13 +127,13 @@ func cleanTerminalText(value string) string {
 	}, value)
 }
 
-func (m *sessionModel) prompt() string {
-	return m.user.Username + "@community:" + m.currentLocation().Path() + "> "
+func (sh *shell) prompt() string {
+	return sh.user.Username + "@community:" + sh.currentLocation().Path() + "> "
 }
 
 // addOutput prints text, one line at a time.
-func (m *sessionModel) addOutput(value string) {
-	writeLines(m.out, value)
+func (sh *shell) addOutput(value string) {
+	writeLines(sh.out, value)
 }
 
 // writeLines prints each line of value to w.
@@ -145,17 +145,17 @@ func writeLines(w io.Writer, value string) {
 	}
 }
 
-func (m *sessionModel) fail(err error) {
+func (sh *shell) fail(err error) {
 	if err != nil {
-		m.addOutput("Error: " + err.Error())
+		sh.addOutput("Error: " + err.Error())
 	}
 }
 
 // execute runs one command line and reports whether the member asked to leave.
-func (m *sessionModel) execute(line string) bool {
+func (sh *shell) execute(line string) bool {
 	args, err := splitCommand(line)
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return false
 	}
 	if len(args) == 0 {
@@ -165,23 +165,23 @@ func (m *sessionModel) execute(line string) bool {
 	// Refresh the acting user once for this command so the admin check below
 	// reads a current account without hitting the database again. A member who
 	// can no longer act is disconnected.
-	if err := m.refreshActor(); err != nil {
+	if err := sh.refreshActor(); err != nil {
 		if errors.Is(err, service.ErrUserSuspended) {
-			m.addOutput("Your account is suspended.")
+			sh.addOutput("Your account is suspended.")
 		} else {
-			m.fail(err)
+			sh.fail(err)
 		}
 		return true
 	}
 
-	cmd, ok := m.lookupContextCommand(args[0])
+	cmd, ok := sh.lookupContextCommand(args[0])
 	if !ok {
-		m.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
+		sh.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
 		return false
 	}
 
-	if !m.commandAllowed(cmd) {
-		m.fail(service.ErrPermissionDenied)
+	if !sh.commandAllowed(cmd) {
+		sh.fail(service.ErrPermissionDenied)
 		return false
 	}
 
@@ -189,13 +189,13 @@ func (m *sessionModel) execute(line string) bool {
 	prefix := ""
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
-			m.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
+			sh.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
 			return false
 		}
 
 		subcommand, found := lookupSubcommand(cmd, cmdArgs[0])
 		if !found {
-			m.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
+			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
 			return false
 		}
 		prefix = cmd.Name
@@ -204,58 +204,58 @@ func (m *sessionModel) execute(line string) bool {
 	}
 
 	if err := cmd.validateArgs(cmdArgs); err != nil {
-		m.addOutput("Error: " + err.Error())
-		m.addOutput("Usage: " + commandUsage(cmd, prefix))
+		sh.addOutput("Error: " + err.Error())
+		sh.addOutput("Usage: " + commandUsage(cmd, prefix))
 		return false
 	}
 	if cmd.Handler == nil {
-		m.addOutput("Command is not available.")
+		sh.addOutput("Command is not available.")
 		return false
 	}
-	return cmd.Handler(m, cmdArgs)
+	return cmd.Handler(sh, cmdArgs)
 }
 
-func (m *sessionModel) help(args []string) {
+func (sh *shell) help(args []string) {
 	if len(args) == 0 {
-		contextCommands := m.contextSpecificCommands()
+		contextCommands := sh.contextSpecificCommands()
 		globalCommands := withoutShadowedCommands(commandRegistry(), contextCommands)
-		m.writeCommandGroups(contextCommands)
-		m.writeCommandGroups(globalCommands)
-		m.addOutput("Use 'help <command>' for command details.")
+		sh.writeCommandGroups(contextCommands)
+		sh.writeCommandGroups(globalCommands)
+		sh.addOutput("Use 'help <command>' for command details.")
 		return
 	}
 
-	cmd, ok := m.lookupAvailableCommand(args[0])
+	cmd, ok := sh.lookupAvailableCommand(args[0])
 	if !ok {
-		m.addOutput("No help available for '" + args[0] + "'.")
+		sh.addOutput("No help available for '" + args[0] + "'.")
 		return
 	}
 
 	if len(args) == 2 {
 		subcommand, found := lookupSubcommand(cmd, args[1])
 		if !found {
-			m.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
+			sh.addOutput("No help available for '" + cmd.Name + " " + args[1] + "'.")
 			return
 		}
 		subcommand.AdminOnly = cmd.AdminOnly
-		m.writeCommandHelp(subcommand, cmd.Name)
+		sh.writeCommandHelp(subcommand, cmd.Name)
 		return
 	}
 
 	if len(cmd.Subcommands) > 0 {
-		m.addOutput(cmd.Name + " — " + cmd.Description)
-		m.addOutput("Usage: " + cmd.Name + " <subcommand>")
+		sh.addOutput(cmd.Name + " — " + cmd.Description)
+		sh.addOutput("Usage: " + cmd.Name + " <subcommand>")
 		if cmd.AdminOnly {
-			m.addOutput("Administrators only.")
+			sh.addOutput("Administrators only.")
 		}
-		m.addOutput("Subcommands:")
+		sh.addOutput("Subcommands:")
 		for _, subcommand := range cmd.Subcommands {
-			m.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
+			sh.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
 		}
 		return
 	}
 
-	m.writeCommandHelp(cmd, "")
+	sh.writeCommandHelp(cmd, "")
 }
 
 type commandGroup struct {
@@ -295,11 +295,11 @@ func withoutShadowedCommands(commands, scopedCommands []command) []command {
 	return result
 }
 
-func (m *sessionModel) writeCommandGroups(commands []command) {
+func (sh *shell) writeCommandGroups(commands []command) {
 	for _, group := range groupCommands(commands) {
 		var entries []string
 		for _, cmd := range group.commands {
-			if !m.commandAllowed(cmd) {
+			if !sh.commandAllowed(cmd) {
 				continue
 			}
 			if len(cmd.Subcommands) > 0 {
@@ -313,46 +313,46 @@ func (m *sessionModel) writeCommandGroups(commands []command) {
 		if len(entries) == 0 {
 			continue
 		}
-		m.addOutput(group.name + ":")
+		sh.addOutput(group.name + ":")
 		for _, entry := range entries {
-			m.addOutput(entry)
+			sh.addOutput(entry)
 		}
-		m.addOutput("")
+		sh.addOutput("")
 	}
 }
 
-func (m *sessionModel) writeCommandHelp(cmd command, prefix string) {
-	m.addOutput("Usage: " + commandUsage(cmd, prefix))
-	m.addOutput(cmd.Description)
+func (sh *shell) writeCommandHelp(cmd command, prefix string) {
+	sh.addOutput("Usage: " + commandUsage(cmd, prefix))
+	sh.addOutput(cmd.Description)
 	if len(cmd.Aliases) > 0 {
-		m.addOutput("Aliases: " + strings.Join(cmd.Aliases, ", "))
+		sh.addOutput("Aliases: " + strings.Join(cmd.Aliases, ", "))
 	}
 	if cmd.AdminOnly {
-		m.addOutput("Administrators only.")
+		sh.addOutput("Administrators only.")
 	}
 	for _, arg := range cmd.Arguments {
-		m.addOutput(fmt.Sprintf("  %s: %s", arg.Name, arg.Description))
+		sh.addOutput(fmt.Sprintf("  %s: %s", arg.Name, arg.Description))
 	}
 }
 
-func (m *sessionModel) listLocation(args []string) {
-	target := m.currentLocation()
+func (sh *shell) listLocation(args []string) {
+	target := sh.currentLocation()
 	if len(args) == 1 {
-		resolved, err := m.filesystem().Resolve(m.currentLocation(), args[0])
+		resolved, err := sh.filesystem().Resolve(sh.currentLocation(), args[0])
 		if err != nil {
-			m.fail(err)
+			sh.fail(err)
 			return
 		}
 		target = resolved
 	}
 
-	children, err := m.filesystem().Children(target)
+	children, err := sh.filesystem().Children(target)
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
 	if len(children) == 0 {
-		m.addOutput("No entries.")
+		sh.addOutput("No entries.")
 		return
 	}
 	for _, child := range children {
@@ -360,41 +360,41 @@ func (m *sessionModel) listLocation(args []string) {
 		if isDirectory(child.object) {
 			name += "/"
 		}
-		m.addOutput(name)
+		sh.addOutput(name)
 	}
 }
 
 const recentThreadLimit = 100
 
-func (m *sessionModel) listRecentThreads() {
-	threads, err := m.session.RecentThreads(m.ctx, recentThreadLimit)
+func (sh *shell) listRecentThreads() {
+	threads, err := sh.session.RecentThreads(sh.ctx, recentThreadLimit)
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
 	if len(threads) == 0 {
-		m.addOutput("No recent threads.")
+		sh.addOutput("No recent threads.")
 		return
 	}
-	m.addOutput("RECENT ACTIVITY")
-	m.addOutput("ID    THREAD                                         REPLIES  LAST ACTIVITY")
+	sh.addOutput("RECENT ACTIVITY")
+	sh.addOutput("ID    THREAD                                         REPLIES  LAST ACTIVITY")
 	for _, thread := range threads {
-		m.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
-		m.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
+		sh.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
+		sh.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
 	}
-	m.addOutput("Use 'cd <path>' to open a thread.")
+	sh.addOutput("Use 'cd <path>' to open a thread.")
 }
 
-func (m *sessionModel) showCurrent() {
-	m.showLocation(nil)
+func (sh *shell) showCurrent() {
+	sh.showLocation(nil)
 }
 
-func (m *sessionModel) showLocation(args []string) {
-	target := m.currentLocation()
+func (sh *shell) showLocation(args []string) {
+	target := sh.currentLocation()
 	if len(args) == 1 {
-		resolved, err := m.filesystem().Resolve(m.currentLocation(), args[0])
+		resolved, err := sh.filesystem().Resolve(sh.currentLocation(), args[0])
 		if err != nil {
-			m.fail(err)
+			sh.fail(err)
 			return
 		}
 		target = resolved
@@ -402,40 +402,40 @@ func (m *sessionModel) showLocation(args []string) {
 
 	object, ok := target.object.(displayable)
 	if !ok {
-		m.addOutput(fmt.Sprintf("Nothing to show at %s.", target.Path()))
+		sh.addOutput(fmt.Sprintf("Nothing to show at %s.", target.Path()))
 		return
 	}
-	content, err := object.Display(m.filesystem())
+	content, err := object.Display(sh.filesystem())
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
 	if strings.TrimSpace(content) == "" {
-		m.addOutput(fmt.Sprintf("No content to show at %s.", target.Path()))
+		sh.addOutput(fmt.Sprintf("No content to show at %s.", target.Path()))
 		return
 	}
-	m.addOutput(content)
+	sh.addOutput(content)
 }
 
-func (m *sessionModel) changeDirectory(args []string) {
+func (sh *shell) changeDirectory(args []string) {
 	target := "/"
 	if len(args) > 0 {
 		target = args[0]
 	}
-	node, err := m.filesystem().Resolve(m.currentLocation(), target)
+	node, err := sh.filesystem().Resolve(sh.currentLocation(), target)
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
-	m.location = node
-	m.syncPresence()
+	sh.location = node
+	sh.syncPresence()
 }
 
 // ask prompts until the member enters something. ok is false if they cancel
 // with /cancel or Ctrl-C.
-func (m *sessionModel) ask(prompt, required string) (answer string, ok bool) {
+func (sh *shell) ask(prompt, required string) (answer string, ok bool) {
 	for {
-		line, err := m.readLine(prompt)
+		line, err := sh.readLine(prompt)
 		line = strings.TrimSpace(line)
 		if err != nil || line == "/cancel" {
 			return "", false
@@ -443,16 +443,16 @@ func (m *sessionModel) ask(prompt, required string) (answer string, ok bool) {
 		if line != "" {
 			return line, true
 		}
-		m.addOutput(required)
+		sh.addOutput(required)
 	}
 }
 
 // readBody reads lines until "." alone. ".." stands for a literal ".". ok is
 // false if the member entered /cancel or pressed Ctrl-C.
-func (m *sessionModel) readBody() (body string, ok bool) {
+func (sh *shell) readBody() (body string, ok bool) {
 	var lines []string
 	for {
-		line, err := m.readLine("| ")
+		line, err := sh.readLine("| ")
 		if err != nil || strings.TrimSpace(line) == "/cancel" {
 			return "", false
 		}
@@ -466,101 +466,101 @@ func (m *sessionModel) readBody() (body string, ok bool) {
 	}
 }
 
-func (m *sessionModel) startNewThread() {
-	currentBoard, ok := m.currentBoard()
+func (sh *shell) startNewThread() {
+	currentBoard, ok := sh.currentBoard()
 	if !ok {
-		m.addOutput("'new' is only available inside a board.")
+		sh.addOutput("'new' is only available inside a board.")
 		return
 	}
 	// Refuse before the member writes anything; the service checks again on save.
-	if err := m.session.CanCreateThread(m.ctx, currentBoard.id); err != nil {
-		m.fail(err)
+	if err := sh.session.CanCreateThread(sh.ctx, currentBoard.id); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
-	title, ok := m.ask("Thread title: ", "A thread title is required.")
+	sh.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
+	title, ok := sh.ask("Thread title: ", "A thread title is required.")
 	if !ok {
-		m.addOutput("Cancelled.")
+		sh.addOutput("Cancelled.")
 		return
 	}
-	m.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	body, ok := m.readBody()
+	sh.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
+	body, ok := sh.readBody()
 	if !ok {
-		m.addOutput("Cancelled.")
+		sh.addOutput("Cancelled.")
 		return
 	}
-	threadID, err := m.session.CreateThread(m.ctx, currentBoard.id, title, body)
+	threadID, err := sh.session.CreateThread(sh.ctx, currentBoard.id, title, body)
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
-	m.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
-	target, err := m.filesystem().Resolve(m.currentLocation(), strconv.Itoa(threadID))
+	sh.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
+	target, err := sh.filesystem().Resolve(sh.currentLocation(), strconv.Itoa(threadID))
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
-	m.location = target
-	m.showCurrent()
+	sh.location = target
+	sh.showCurrent()
 }
 
-func (m *sessionModel) startReply() {
-	thread, ok := m.currentThread()
+func (sh *shell) startReply() {
+	thread, ok := sh.currentThread()
 	if !ok {
-		m.addOutput("'reply' is only available inside a thread.")
+		sh.addOutput("'reply' is only available inside a thread.")
 		return
 	}
 	// Refuse before the member writes anything; the service checks again on save.
-	if err := m.session.CanReply(m.ctx, thread.id); err != nil {
-		m.fail(err)
+	if err := sh.session.CanReply(sh.ctx, thread.id); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Reply body. Enter a single '.' on a line to post; use /cancel to abort.")
-	body, ok := m.readBody()
+	sh.addOutput("Reply body. Enter a single '.' on a line to post; use /cancel to abort.")
+	body, ok := sh.readBody()
 	if !ok {
-		m.addOutput("Cancelled.")
+		sh.addOutput("Cancelled.")
 		return
 	}
-	if err := m.session.CreateReply(m.ctx, thread.id, body); err != nil {
-		m.fail(err)
+	if err := sh.session.CreateReply(sh.ctx, thread.id, body); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Reply posted.")
-	m.showCurrent()
+	sh.addOutput("Reply posted.")
+	sh.showCurrent()
 }
 
-func (m *sessionModel) deleteOwnThread(args []string) {
-	id, err := m.targetID(args)
+func (sh *shell) deleteOwnThread(args []string) {
+	id, err := sh.targetID(args)
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
-	if err := m.session.DeleteThread(m.ctx, id); err != nil {
-		m.fail(err)
+	if err := sh.session.DeleteThread(sh.ctx, id); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Thread deleted.")
-	if current, ok := m.currentThread(); ok && current.id == id {
-		m.location = m.currentLocation().Parent()
+	sh.addOutput("Thread deleted.")
+	if current, ok := sh.currentThread(); ok && current.id == id {
+		sh.location = sh.currentLocation().Parent()
 	}
 }
 
-func (m *sessionModel) deleteOwnReply(args []string) {
+func (sh *shell) deleteOwnReply(args []string) {
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		m.addOutput("Invalid reply ID.")
+		sh.addOutput("Invalid reply ID.")
 		return
 	}
-	if err := m.session.DeleteReply(m.ctx, id); err != nil {
-		m.fail(err)
+	if err := sh.session.DeleteReply(sh.ctx, id); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Reply deleted.")
+	sh.addOutput("Reply deleted.")
 }
 
-func (m *sessionModel) targetID(args []string) (int, error) {
+func (sh *shell) targetID(args []string) (int, error) {
 	if len(args) == 0 {
-		if current, ok := m.currentThread(); ok {
+		if current, ok := sh.currentThread(); ok {
 			return current.id, nil
 		}
 		return 0, fmt.Errorf("delete-thread requires a thread ID outside a thread location")

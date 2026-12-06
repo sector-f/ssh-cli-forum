@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"context"
@@ -54,7 +54,7 @@ func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
 		"warehouse": testLeafObject{},
 	}}
 	root := &pathNode{object: testDirectoryObject{children: map[string]filesystemObject{"rooms": rooms}}}
-	model := &sessionModel{location: root, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
+	model := &shell{location: root, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
 
 	relative := model.completionOptions([]string{"cd"}, "rooms/w")
 	if got, want := candidateNames(relative), []string{"rooms/warehouse", "rooms/workshop/"}; !reflect.DeepEqual(got, want) {
@@ -85,7 +85,7 @@ func TestPathCompletionOffersParentFromNonDirectoryLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &sessionModel{location: thread, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
+	model := &shell{location: thread, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
 	got := model.completionOptions([]string{"cd"}, "..")
 	if values := candidateNames(got); !reflect.DeepEqual(values, []string{".."}) {
 		t.Fatalf("parent completion from a resource = %v, want [..]", values)
@@ -130,7 +130,7 @@ func candidateNames(candidates []completionCandidate) []string {
 }
 
 func TestHelpCompletesAvailableCommandNames(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	got := candidateNames(member.completionOptions([]string{"help"}, ""))
 	for _, want := range []string{"help", "ls", "cd"} {
 		if !contains(got, want) {
@@ -141,7 +141,7 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 		t.Errorf("member help completion offers admin-only command: %v", got)
 	}
 
-	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
+	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
 	if got := candidateNames(admin.completionOptions([]string{"help"}, "")); !contains(got, "board") {
 		t.Errorf("admin help completion is missing admin-only command: %v", got)
 	}
@@ -161,7 +161,7 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 }
 
 func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
-	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
+	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
 	got := candidateNames(admin.completionOptions([]string{"help", "board"}, ""))
 	for _, want := range []string{"list", "create", "archive"} {
 		if !contains(got, want) {
@@ -181,7 +181,7 @@ func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 		t.Errorf("unknown command completed %v", got)
 	}
 
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	if got := candidateNames(member.completionOptions([]string{"help", "board"}, "")); len(got) != 0 {
 		t.Errorf("member completed admin-only subcommands %v", got)
 	}

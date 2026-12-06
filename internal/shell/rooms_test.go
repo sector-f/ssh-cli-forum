@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"strings"
@@ -13,7 +13,7 @@ func TestRoomCommandScopes(t *testing.T) {
 	items := &pathNode{name: "items", object: itemsDirectory{roomID: service.ChatRoomID}, parent: chat}
 
 	for name, location := range map[string]*pathNode{"room": chat, "items": items} {
-		m := &sessionModel{user: service.User{Role: service.RoleMember}, location: location}
+		m := &shell{user: service.User{Role: service.RoleMember}, location: location}
 		names := commandNamesForContext(m)
 		for _, want := range []string{"look", "say", "place-item", "describe", "examine", "remove-item"} {
 			if !contains(names, want) {
@@ -22,7 +22,7 @@ func TestRoomCommandScopes(t *testing.T) {
 		}
 	}
 
-	atRoot := commandNamesForContext(&sessionModel{user: service.User{Role: service.RoleMember}, location: root})
+	atRoot := commandNamesForContext(&shell{user: service.User{Role: service.RoleMember}, location: root})
 	for _, gone := range []string{"look", "say", "create-room", "go", "create-door"} {
 		if contains(atRoot, gone) {
 			t.Errorf("root unexpectedly exposes %q: %v", gone, atRoot)

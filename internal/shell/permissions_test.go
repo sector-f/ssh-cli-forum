@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"context"
@@ -149,7 +149,7 @@ func TestAccessClosesARoom(t *testing.T) {
 	if _, err := bob.session.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
 		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
 	}
-	for name, model := range map[string]*sessionModel{"owner": alice, "administrator": admin} {
+	for name, model := range map[string]*shell{"owner": alice, "administrator": admin} {
 		expectOutput(t, name+"'s show", run(model, "show "+room), "Who may enter this room: closed.")
 	}
 
@@ -177,9 +177,9 @@ func TestChatRoomEntry(t *testing.T) {
 	}
 }
 
-func (m *sessionModel) roomIDAt(t *testing.T, path string) int {
+func (sh *shell) roomIDAt(t *testing.T, path string) int {
 	t.Helper()
-	node, err := m.filesystem().Resolve(m.currentLocation(), path)
+	node, err := sh.filesystem().Resolve(sh.currentLocation(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestAccessEveryoneExcept(t *testing.T) {
 	for _, line := range []string{"cd " + room, "show " + room} {
 		expectOutput(t, "bob's "+line, run(bob, line), service.ErrRoomEntryDenied.Error())
 	}
-	for name, model := range map[string]*sessionModel{"owner": alice, "another member": carol, "administrator": admin} {
+	for name, model := range map[string]*shell{"owner": alice, "another member": carol, "administrator": admin} {
 		expectOutput(t, name+"'s show", run(model, "show "+room), want)
 	}
 }
@@ -232,7 +232,7 @@ func TestAccessEveryoneExcept(t *testing.T) {
 func TestAccessOnly(t *testing.T) {
 	f := newPermissionsFixture(t)
 	alice, bob, admin := f.model("alice"), f.model("bob"), f.model("admin")
-	for _, model := range []*sessionModel{alice, bob, admin} {
+	for _, model := range []*shell{alice, bob, admin} {
 		run(model, "cd /boards/general")
 	}
 

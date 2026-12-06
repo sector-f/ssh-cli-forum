@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"context"
@@ -17,7 +17,7 @@ func TestCommandRegistryMetadata(t *testing.T) {
 		threadNode(service.Board{ID: 1, Slug: "general"}, 12),
 	}
 	for _, loc := range locations {
-		model := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: loc}
+		model := &shell{user: service.User{Role: service.RoleAdmin}, location: loc}
 		seen := make(map[string]bool)
 		for _, cmd := range model.contextCommands() {
 			if cmd.Name == "" || cmd.Description == "" || cmd.Group == "" {
@@ -46,7 +46,7 @@ func TestCommandRegistryMetadata(t *testing.T) {
 }
 
 func TestCommandAvailabilityFollowsLocation(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	rootCommands := commandNamesForContext(member)
 	rootNames := strings.Join(rootCommands, " ")
 	for _, unavailable := range []string{"threads", "new", "reply", "delete-reply"} {
@@ -87,7 +87,7 @@ func TestCommandAvailabilityFollowsLocation(t *testing.T) {
 }
 
 func TestContextualDeleteThreadShadowsGlobalCommand(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	rootCommand, ok := member.lookupAvailableCommand("delete-thread")
 	if !ok || rootCommand.validateArgs([]string{"12"}) != nil || rootCommand.validateArgs(nil) == nil {
 		t.Fatalf("global delete-thread should require exactly one explicit ID: %+v, %t", rootCommand, ok)
@@ -315,7 +315,7 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 }
 
 func TestCompletionUsesAvailableCommands(t *testing.T) {
-	member := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
 	rootCommands := candidateNames(member.completionOptions(nil, ""))
 	if !contains(rootCommands, "pwd") || !contains(rootCommands, "recent") || contains(rootCommands, "new") || contains(rootCommands, "reply") {
 		t.Fatalf("root completion has incorrect commands: %v", rootCommands)
@@ -333,7 +333,7 @@ func TestCompletionUsesAvailableCommands(t *testing.T) {
 		t.Fatalf("thread completion has incorrect commands: %v", threadCommandsForUser)
 	}
 
-	admin := &sessionModel{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
+	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
 	adminCommands := candidateNames(admin.completionOptions(nil, ""))
 	if !contains(adminCommands, "board") || !contains(adminCommands, "invite") {
 		t.Fatalf("admin completion is missing privileged commands: %v", adminCommands)
@@ -394,7 +394,7 @@ func threadNode(board service.Board, id int) *pathNode {
 
 func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
 	start := boardsListNode() // a node at /boards whose parent is root
-	m := &sessionModel{
+	m := &shell{
 		user:           service.User{Role: service.RoleMember, Status: service.StatusActive},
 		location:       start,
 		filesystemRoot: start.parent,

@@ -10,8 +10,8 @@ import (
 	"github.com/charmbracelet/wish/activeterm"
 	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
+	"github.com/sector-f/ssh-cli-forum/internal/shell"
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
-	"github.com/sector-f/ssh-cli-forum/internal/tui"
 	"go.uber.org/zap"
 )
 
@@ -158,7 +158,7 @@ func runShell(sess ssh.Session, forum *service.Forum) error {
 		return err
 	}
 	rl, err := newReadline(sess, &readline.Config{
-		// Only commands go in history, and only in memory: tui.Run saves them.
+		// Only commands go in history, and only in memory: shell.Run saves them.
 		HistoryLimit:           1000,
 		DisableAutoSaveHistory: true,
 	})
@@ -166,7 +166,7 @@ func runShell(sess ssh.Session, forum *service.Forum) error {
 		return err
 	}
 	defer rl.Close()
-	return tui.Run(sess.Context(), rl, session, user)
+	return shell.Run(sess.Context(), rl, session, user)
 }
 
 func signupMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {

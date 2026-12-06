@@ -1,4 +1,4 @@
-package tui
+package shell
 
 import (
 	"strings"
@@ -11,13 +11,13 @@ func roomCommands() []command {
 		{
 			Name: "look", Group: "Room",
 			Description: "Look around the current room.",
-			Handler:     commandCallNoArgs(func(m *sessionModel) { m.lookRoom() }),
+			Handler:     commandCallNoArgs(func(sh *shell) { sh.lookRoom() }),
 		},
 		{
 			Name: "say", Group: "Room",
 			Description: "Say something to everyone in the current room.",
 			Arguments:   []commandArgument{variadicArgument("message", "Message to send.")},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.sayInRoom(args) }),
+			Handler:     commandCall(func(sh *shell, args []string) { sh.sayInRoom(args) }),
 		},
 		{
 			Name: "place-item", Group: "Room",
@@ -26,33 +26,33 @@ func roomCommands() []command {
 				argument("name", "Item name."),
 				variadicArgument("description", "Item description."),
 			},
-			Handler: commandCall(func(m *sessionModel, args []string) { m.placeItem(args) }),
+			Handler: commandCall(func(sh *shell, args []string) { sh.placeItem(args) }),
 		},
 		{
 			Name: "describe", Group: "Room",
 			Description: "Change the current room's description.",
 			Arguments:   []commandArgument{variadicArgument("description", "New room description.")},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.describeRoom(args) }),
+			Handler:     commandCall(func(sh *shell, args []string) { sh.describeRoom(args) }),
 		},
 		{
 			Name: "examine", Group: "Room",
 			Description: "Read an item's description.",
 			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.examineItem(args) }),
+			Handler:     commandCall(func(sh *shell, args []string) { sh.examineItem(args) }),
 		},
 		{
 			Name: "remove-item", Group: "Room",
 			Description: "Remove an item you placed, or any item in a room you own.",
 			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeCurrentRoomDirectory("items"))},
-			Handler:     commandCall(func(m *sessionModel, args []string) { m.removeItem(args) }),
+			Handler:     commandCall(func(sh *shell, args []string) { sh.removeItem(args) }),
 		},
 	}
 }
 
 // currentRoomNode walks up from the current location to the node of the room
 // the member is in.
-func (m *sessionModel) currentRoomNode() (*pathNode, bool) {
-	for node := m.currentLocation(); node != nil; node = node.Parent() {
+func (sh *shell) currentRoomNode() (*pathNode, bool) {
+	for node := sh.currentLocation(); node != nil; node = node.Parent() {
 		if _, ok := node.object.(roomObject); ok {
 			return node, true
 		}
@@ -60,8 +60,8 @@ func (m *sessionModel) currentRoomNode() (*pathNode, bool) {
 	return nil, false
 }
 
-func (m *sessionModel) currentRoom() (roomObject, bool) {
-	node, ok := m.currentRoomNode()
+func (sh *shell) currentRoom() (roomObject, bool) {
+	node, ok := sh.currentRoomNode()
 	if !ok {
 		return roomObject{}, false
 	}
@@ -70,146 +70,146 @@ func (m *sessionModel) currentRoom() (roomObject, bool) {
 
 // requireRoom returns the current room, or reports why none is usable and
 // returns false.
-func (m *sessionModel) requireRoom() (roomObject, bool) {
-	room, ok := m.currentRoom()
+func (sh *shell) requireRoom() (roomObject, bool) {
+	room, ok := sh.currentRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
+		sh.addOutput("You are not in a room.")
 		return roomObject{}, false
 	}
 	return room, true
 }
 
-func (m *sessionModel) lookRoom() {
-	room, ok := m.currentRoom()
+func (sh *shell) lookRoom() {
+	room, ok := sh.currentRoom()
 	if !ok {
-		m.addOutput("You are not in a room.")
+		sh.addOutput("You are not in a room.")
 		return
 	}
-	content, err := room.Display(m.filesystem())
+	content, err := room.Display(sh.filesystem())
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
-	m.addOutput(content)
+	sh.addOutput(content)
 }
 
-func (m *sessionModel) sayInRoom(args []string) {
-	if m.presence == nil {
-		m.addOutput("You are not in a room.")
+func (sh *shell) sayInRoom(args []string) {
+	if sh.presence == nil {
+		sh.addOutput("You are not in a room.")
 		return
 	}
-	if err := m.presence.Say(m.ctx, strings.Join(args, " ")); err != nil {
-		m.fail(err)
+	if err := sh.presence.Say(sh.ctx, strings.Join(args, " ")); err != nil {
+		sh.fail(err)
 	}
 }
 
-func (m *sessionModel) placeItem(args []string) {
-	room, ok := m.requireRoom()
+func (sh *shell) placeItem(args []string) {
+	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	if err := m.session.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
-		m.fail(err)
+	if err := sh.session.CreateItem(sh.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Placed " + args[0] + ".")
+	sh.addOutput("Placed " + args[0] + ".")
 }
 
-func (m *sessionModel) describeRoom(args []string) {
-	room, ok := m.requireRoom()
+func (sh *shell) describeRoom(args []string) {
+	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	if err := m.session.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
-		m.fail(err)
+	if err := sh.session.SetRoomDescription(sh.ctx, room.id, strings.Join(args, " ")); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Room description updated.")
+	sh.addOutput("Room description updated.")
 }
 
-func (m *sessionModel) examineItem(args []string) {
-	room, ok := m.requireRoom()
+func (sh *shell) examineItem(args []string) {
+	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	item, err := m.session.Item(m.ctx, room.id, args[0])
+	item, err := sh.session.Item(sh.ctx, room.id, args[0])
 	if err != nil {
-		m.fail(err)
+		sh.fail(err)
 		return
 	}
-	m.addOutput(item.Name)
-	m.addOutput(strings.Repeat("-", len([]rune(item.Name))))
-	m.addOutput(item.Description)
-	m.addOutput("Placed by " + item.Creator + ".")
+	sh.addOutput(item.Name)
+	sh.addOutput(strings.Repeat("-", len([]rune(item.Name))))
+	sh.addOutput(item.Description)
+	sh.addOutput("Placed by " + item.Creator + ".")
 }
 
-func (m *sessionModel) removeItem(args []string) {
-	room, ok := m.requireRoom()
+func (sh *shell) removeItem(args []string) {
+	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	if err := m.session.DeleteItem(m.ctx, room.id, args[0]); err != nil {
-		m.fail(err)
+	if err := sh.session.DeleteItem(sh.ctx, room.id, args[0]); err != nil {
+		sh.fail(err)
 		return
 	}
-	m.addOutput("Item removed.")
+	sh.addOutput("Item removed.")
 }
 
 // syncPresence joins the room the member is standing in, and leaves the one they
 // were in before.
-func (m *sessionModel) syncPresence() {
-	room, ok := m.currentRoom()
+func (sh *shell) syncPresence() {
+	room, ok := sh.currentRoom()
 	roomID := 0
 	if ok {
 		roomID = room.id
 	}
-	if roomID == m.roomID {
+	if roomID == sh.roomID {
 		return
 	}
-	m.leaveRoom()
-	m.roomID = roomID
+	sh.leaveRoom()
+	sh.roomID = roomID
 	if roomID == 0 {
 		return
 	}
-	presence, err := m.session.JoinRoom(m.ctx, roomID)
+	presence, err := sh.session.JoinRoom(sh.ctx, roomID)
 	if err != nil {
-		m.roomID = 0
-		m.fail(err)
+		sh.roomID = 0
+		sh.fail(err)
 		return
 	}
-	m.presence = presence
-	m.watching = make(chan struct{})
-	go m.watch(presence, m.user.ID, m.watching)
+	sh.presence = presence
+	sh.watching = make(chan struct{})
+	go sh.watch(presence, sh.user.ID, sh.watching)
 }
 
 // leaveRoom leaves the current room, if any, and waits until its events have
 // been printed.
-func (m *sessionModel) leaveRoom() {
-	if m.presence == nil {
+func (sh *shell) leaveRoom() {
+	if sh.presence == nil {
 		return
 	}
-	m.presence.Leave()
-	<-m.watching
-	m.roomID = 0
-	m.presence = nil
+	sh.presence.Leave()
+	<-sh.watching
+	sh.roomID = 0
+	sh.presence = nil
 }
 
 // watch prints a presence's events until it ends. If the room dropped the member
 // it says so and flags it; it never touches location, which belongs to the main
 // loop.
-func (m *sessionModel) watch(p *service.Presence, self int, done chan<- struct{}) {
+func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 	defer close(done)
 	for event := range p.Events {
-		m.printEvent(event, self)
+		sh.printEvent(event, self)
 	}
 	if p.Evicted() {
-		writeLines(m.events, "You can no longer enter this room; you have been moved out.")
-		m.evicted.Store(p)
+		writeLines(sh.events, "You can no longer enter this room; you have been moved out.")
+		sh.evicted.Store(p)
 	}
 }
 
 // printEvent shows a room event to the member whose ID is self.
-func (m *sessionModel) printEvent(event service.RoomEvent, self int) {
+func (sh *shell) printEvent(event service.RoomEvent, self int) {
 	// Strip control characters from the event text BEFORE it is written.
 	// writeLines splits on newlines, so a newline left in a message would become
 	// a second output line with no "name:" prefix and let one member forge
@@ -223,9 +223,9 @@ func (m *sessionModel) printEvent(event service.RoomEvent, self int) {
 			if event.Kind == service.EventLeave {
 				verb = "leaves"
 			}
-			writeLines(m.events, "* "+cleanTerminalText(event.Username)+" "+verb+".")
+			writeLines(sh.events, "* "+cleanTerminalText(event.Username)+" "+verb+".")
 		}
 	default: // EventSay
-		writeLines(m.events, cleanTerminalText(event.Username)+": "+cleanTerminalText(event.Body))
+		writeLines(sh.events, cleanTerminalText(event.Username)+": "+cleanTerminalText(event.Body))
 	}
 }
