@@ -219,7 +219,7 @@ Administrator accounts have additional commands in the SSH interface:
 | `invite list` | List invitation codes and their status. |
 | `invite revoke <code>` | Revoke an invitation. |
 | `users` | List member accounts. |
-| `user suspend <username>` | Suspend an account. |
+| `user suspend <username>` | Suspend an account. The member is disconnected at their next command. |
 | `user activate <username>` | Reactivate an account. |
 
 ## Manage the database with forumctl

@@ -22,9 +22,9 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	addTestUser(t, store, "alice", service.RoleMember)
 	addTestUser(t, store, "bob", service.RoleMember)
 
-	world := service.NewWorldService(store)
-	alice := world.NewSession(1)
-	bob := world.NewSession(2)
+	forum := service.NewForum(store)
+	alice := forum.Session(1)
+	bob := forum.Session(2)
 	workshop, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	}
 	defer alicePresence.Cancel()
 	<-alicePresence.Events // alice's own enter event
-	otherAliceSession := world.NewSession(1)
+	otherAliceSession := forum.Session(1)
 	if err := otherAliceSession.Say(ctx, workshop.ID, "ghost message"); err != service.ErrPermissionDenied {
 		t.Fatalf("unjoined session Say() error = %v, want permission denied", err)
 	}
@@ -84,8 +84,8 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	}
 	ctx := context.Background()
 	addTestUser(t, store, "alice", service.RoleMember)
-	world := service.NewWorldService(store)
-	alice := world.NewSession(1)
+	forum := service.NewForum(store)
+	alice := forum.Session(1)
 	room, err := alice.UserRoom(ctx, "alice")
 	if err != nil {
 		t.Fatal(err)

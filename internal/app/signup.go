@@ -10,7 +10,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func handleSignup(logger *zap.Logger, s ssh.Session, accounts *service.AccountService) error {
+func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error {
 	rlConfig := &readline.Config{
 		HistoryFile:  "",
 		HistoryLimit: 0,
@@ -60,7 +60,7 @@ func handleSignup(logger *zap.Logger, s ssh.Session, accounts *service.AccountSe
 
 	logger = logger.With(zap.String("username", newUsername))
 
-	err = accounts.RegisterUser(s.Context(), newUsername, s.PublicKey().Marshal(), inviteCode)
+	err = forum.Register(s.Context(), newUsername, s.PublicKey().Marshal(), inviteCode)
 	if err != nil {
 		logger.Warn("Failed to create user", zap.Error(err))
 	}

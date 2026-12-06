@@ -98,7 +98,7 @@ func (m *sessionModel) sayInWorldRoom(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := m.session.Say(m.ctx, room.id, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 	}
 }
@@ -108,7 +108,7 @@ func (m *sessionModel) placeWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
+	if err := m.session.CreateItem(m.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
 		m.fail(err)
 		return
 	}
@@ -120,7 +120,7 @@ func (m *sessionModel) describeWorldRoom(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := m.session.SetRoomDescription(m.ctx, room.id, strings.Join(args, " ")); err != nil {
 		m.fail(err)
 		return
 	}
@@ -132,7 +132,7 @@ func (m *sessionModel) examineWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	item, err := m.world.GetItemBySlug(m.ctx, room.id, args[0])
+	item, err := m.session.Item(m.ctx, room.id, args[0])
 	if err != nil {
 		m.fail(err)
 		return
@@ -148,7 +148,7 @@ func (m *sessionModel) removeWorldItem(args []string) {
 	if !ok {
 		return
 	}
-	if err := m.world.DeleteItem(m.ctx, room.id, args[0]); err != nil {
+	if err := m.session.DeleteItem(m.ctx, room.id, args[0]); err != nil {
 		m.fail(err)
 		return
 	}
@@ -174,7 +174,7 @@ func (m *sessionModel) syncWorldPresence() tea.Cmd {
 	if roomID == 0 {
 		return nil
 	}
-	subscription, err := m.world.JoinRoom(m.ctx, roomID)
+	subscription, err := m.session.JoinRoom(m.ctx, roomID)
 	if err != nil {
 		m.worldRoomID = 0
 		m.fail(err)

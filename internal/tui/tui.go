@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,12 +29,9 @@ const (
 )
 
 type sessionModel struct {
-	ctx           context.Context
-	users         service.UserSession
-	boards        service.BoardSession
-	world         service.WorldAccess
-	conversations service.ConversationAccess
-	user          service.User
+	ctx     context.Context
+	session *service.Session
+	user    service.User
 
 	location       *pathNode
 	filesystemRoot *pathNode
@@ -63,32 +61,35 @@ type sessionModel struct {
 
 var _ tea.Model = (*sessionModel)(nil)
 
-func NewProgram(sess ssh.Session, store service.Store, worldService *service.WorldService, conversationService *service.ConversationService) (*tea.Program, error) {
-	user, err := store.GetUserByUsername(sess.Context(), sess.User())
+func NewProgram(sess ssh.Session, forum *service.Forum) (*tea.Program, error) {
+	session, err := forum.SessionFor(sess.Context(), sess.User())
 	if err != nil {
-		return nil, fmt.Errorf("load account: %w", err)
-	}
-	if err := service.ValidateAccountAccess(user.Status); err != nil {
 		return nil, err
 	}
-	m := newSessionModel(sess.Context(), user, store, worldService, conversationService)
+	m, err := newSessionModel(sess.Context(), session)
+	if err != nil {
+		return nil, err
+	}
 	// Deliberately omit WithAltScreen: this is a command-oriented terminal interface.
 	return tea.NewProgram(m, tea.WithInput(sess), tea.WithOutput(sess)), nil
 }
 
 // newSessionModel builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newSessionModel(ctx context.Context, user service.User, store service.Store, worldService *service.WorldService, conversationService *service.ConversationService) *sessionModel {
+func newSessionModel(ctx context.Context, session *service.Session) (*sessionModel, error) {
+	user, err := session.Me(ctx)
+	if err != nil {
+		return nil, err
+	}
 	input := textinput.New()
 	input.Prompt = user.Username + "@community:/> "
 	input.Focus()
 	input.CharLimit = 4096
 	input.Width = 100
 
-	appSession := service.NewSession(user.ID, store)
 	filesystemRoot := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &sessionModel{
-		ctx: ctx, users: appSession, boards: appSession, world: worldService.NewSession(user.ID), conversations: conversationService.NewSession(user.ID), user: user,
+		ctx: ctx, session: session, user: user,
 		location: filesystemRoot, filesystemRoot: filesystemRoot, input: input,
 		windowWidth: 80, windowHeight: 24,
 		output: []string{
@@ -99,12 +100,12 @@ func newSessionModel(ctx context.Context, user service.User, store service.Store
 			"",
 			"Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.",
 		},
-	}
+	}, nil
 }
 
-func Handler(store service.Store, worldService *service.WorldService, conversationService *service.ConversationService) bubbletea.ProgramHandler {
+func Handler(forum *service.Forum) bubbletea.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
-		program, err := NewProgram(sess, store, worldService, conversationService)
+		program, err := NewProgram(sess, forum)
 		if err != nil {
 			_, _ = fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			return nil
@@ -398,8 +399,16 @@ func (m *sessionModel) execute(line string) (bool, tea.Cmd) {
 	}
 
 	// Refresh the acting user once for this command so the admin check below
-	// reads a current account without hitting the database again.
-	m.refreshActor()
+	// reads a current account without hitting the database again. A member who
+	// can no longer act is disconnected.
+	if err := m.refreshActor(); err != nil {
+		if errors.Is(err, service.ErrUserSuspended) {
+			m.addOutput("Your account is suspended.")
+		} else {
+			m.fail(err)
+		}
+		return true, nil
+	}
 
 	cmd, ok := m.lookupContextCommand(args[0])
 	if !ok {
@@ -594,7 +603,7 @@ func (m *sessionModel) listLocation(args []string) {
 const recentTopicLimit = 100
 
 func (m *sessionModel) listRecentTopics() {
-	threads, err := m.boards.RecentThreads(m.ctx, recentTopicLimit)
+	threads, err := m.session.RecentThreads(m.ctx, recentTopicLimit)
 	if err != nil {
 		m.fail(err)
 		return
@@ -664,17 +673,8 @@ func (m *sessionModel) startNewTopic() {
 		m.addOutput("'new' is only available inside a board.")
 		return
 	}
-	board, err := m.boards.GetBoardByID(m.ctx, currentBoard.id)
-	if err != nil {
-		m.fail(err)
-		return
-	}
 	// Refuse before the member writes anything; the service checks again on save.
-	if board.Status == service.BoardArchived {
-		m.fail(service.ErrBoardArchived)
-		return
-	}
-	if err := board.CanPost(m.user); err != nil {
+	if err := m.session.CanCreateThread(m.ctx, currentBoard.id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -690,7 +690,7 @@ func (m *sessionModel) startReply() {
 		m.addOutput("'reply' is only available inside a topic.")
 		return
 	}
-	if _, err := m.boards.GetThreadByID(m.ctx, thread.id); err != nil {
+	if _, err := m.session.Thread(m.ctx, thread.id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -748,12 +748,12 @@ func (m *sessionModel) finishComposition() {
 			m.fail(fmt.Errorf("new is only available inside a board"))
 			break
 		}
-		threadID, err := m.boards.CreateThreadWithBody(m.ctx, m.draftTitle, body, board.id, m.user.ID)
+		threadID, err := m.session.CreateThread(m.ctx, board.id, m.draftTitle, body)
 		if err != nil {
 			m.fail(err)
 			break
 		}
-		if _, err := m.boards.GetThreadByID(m.ctx, threadID); err != nil {
+		if _, err := m.session.Thread(m.ctx, threadID); err != nil {
 			m.fail(err)
 			break
 		}
@@ -766,7 +766,7 @@ func (m *sessionModel) finishComposition() {
 		m.location = target
 		m.showCurrent()
 	case composeReplyBody:
-		err := m.boards.CreateComment(m.ctx, m.draftThreadID, m.user.ID, body)
+		err := m.session.CreateComment(m.ctx, m.draftThreadID, body)
 		if err != nil {
 			m.fail(err)
 		} else {
@@ -794,7 +794,7 @@ func (m *sessionModel) deleteOwnTopic(args []string) {
 		m.fail(err)
 		return
 	}
-	if err := m.boards.DeleteThread(m.ctx, id); err != nil {
+	if err := m.session.DeleteThread(m.ctx, id); err != nil {
 		m.fail(err)
 		return
 	}
@@ -810,7 +810,7 @@ func (m *sessionModel) deleteOwnReply(args []string) {
 		m.addOutput("Invalid reply ID.")
 		return
 	}
-	if err := m.boards.DeleteComment(m.ctx, id); err != nil {
+	if err := m.session.DeleteComment(m.ctx, id); err != nil {
 		m.fail(err)
 		return
 	}

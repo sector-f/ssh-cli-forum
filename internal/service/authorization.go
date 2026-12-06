@@ -1,29 +1,5 @@
 package service
 
-import (
-	"context"
-	"fmt"
-)
-
-// ResolveActor is the single definition of "load the acting user and confirm the
-// account may act in a session." The session facades and the terminal's
-// per-input account refresh all go through it, so the policy for who may act
-// lives in exactly one place. A nil loader or a non-positive actorID is treated
-// as an unauthenticated caller.
-func ResolveActor(ctx context.Context, users Store, actorID int) (User, error) {
-	if users == nil || actorID <= 0 {
-		return User{}, ErrPermissionDenied
-	}
-	user, err := users.GetUserByID(ctx, actorID)
-	if err != nil {
-		return User{}, fmt.Errorf("load acting user: %w", err)
-	}
-	if err := ValidateAccountAccess(user.Status); err != nil {
-		return User{}, err
-	}
-	return user, nil
-}
-
 // IsAdmin reports whether the user is an administrator.
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
 

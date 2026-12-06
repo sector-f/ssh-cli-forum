@@ -154,3 +154,152 @@ func setPermission[T permHolder](ctx context.Context, store Store, set Permissio
 	}
 	return store.SetRule(ctx, set.ObjectType, objectID, key, rule)
 }
+
+var boardPost = Permission[Board]{
+	Key:   "post",
+	Label: "Who may post here",
+	Deny:  ErrBoardClosed, // no Privileged: a closed board is admins-only
+}
+
+var boardPermissions = PermissionSet[Board]{
+	ObjectType: "board",
+	Perms:      []Permission[Board]{boardPost},
+}
+
+// Permissions returns the permissions every board has.
+func (Board) Permissions() PermissionSet[Board] { return boardPermissions }
+
+// CanPost reports whether the board's rule lets user post in it. It says nothing
+// about whether the board is archived.
+func (b Board) CanPost(user User) error { return boardPost.Check(b, user) }
+
+var topicPost = Permission[Thread]{
+	Key:   "post",
+	Label: "Who may post in this topic",
+	Deny:  ErrTopicLocked, // no Privileged: a locked topic is admins-only
+}
+
+var topicPermissions = PermissionSet[Thread]{
+	ObjectType: "thread",
+	Perms:      []Permission[Thread]{topicPost},
+}
+
+// Permissions returns the permissions every topic has.
+func (Thread) Permissions() PermissionSet[Thread] { return topicPermissions }
+
+// CanPost reports whether the topic's own rule lets user reply to it. The board's
+// rule applies as well.
+func (t Thread) CanPost(user User) error { return topicPost.Check(t, user) }
+
+// RoomPermissions lists a room's permissions and their current rules. Any
+// active member may read them; changing them needs the manage right.
+func (s *Session) RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	room, err := s.room(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	return permissionSettings(ctx, s.forum.store, room.Permissions(), room)
+}
+
+// SetRoomPermission changes one of a room's rules.
+func (s *Session) SetRoomPermission(ctx context.Context, roomID int, key string, base DefaultAudience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.room(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if err := room.CanManage(user); err != nil {
+		return err
+	}
+	s.forum.admission.Lock()
+	defer s.forum.admission.Unlock()
+	if err := setPermission(ctx, s.forum.store, room.Permissions(), roomID, key, base, except); err != nil {
+		return err
+	}
+	// Presence must stay honest: anyone inside who the new rule keeps out is
+	// removed, which ends their subscription so they stop hearing the room and
+	// can no longer say anything in it. Owners and administrators always pass
+	// CanEnter, so they are never evicted. Only the enter rule can evict (place
+	// leaves CanEnter unchanged), so this runs after every rule change. It all
+	// runs under admission, which keeps a concurrent JoinRoom from slipping in
+	// after the occupant snapshot.
+	updated, err := s.room(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	var evict []int
+	for _, occupant := range s.forum.hub.Occupants(roomID) {
+		occupantUser, err := s.forum.store.GetUserByID(ctx, occupant.UserID)
+		if err != nil {
+			return err
+		}
+		if updated.CanEnter(occupantUser) != nil {
+			evict = append(evict, occupant.UserID)
+		}
+	}
+	s.forum.hub.EvictUsers(roomID, evict)
+	return nil
+}
+
+// BoardPermissions lists a board's permissions and their current rules. Any
+// active member may read them; changing them needs the manage right.
+func (s *Session) BoardPermissions(ctx context.Context, boardID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	board, err := s.board(ctx, boardID)
+	if err != nil {
+		return nil, err
+	}
+	return permissionSettings(ctx, s.forum.store, board.Permissions(), board)
+}
+
+// SetBoardPermission changes one of a board's rules.
+func (s *Session) SetBoardPermission(ctx context.Context, boardID int, key string, base DefaultAudience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	board, err := s.board(ctx, boardID)
+	if err != nil {
+		return err
+	}
+	if err := board.CanManage(user); err != nil {
+		return err
+	}
+	return setPermission(ctx, s.forum.store, board.Permissions(), boardID, key, base, except)
+}
+
+// TopicPermissions lists a topic's permissions and their current rules.
+func (s *Session) TopicPermissions(ctx context.Context, topicID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	thread, err := s.thread(ctx, topicID)
+	if err != nil {
+		return nil, err
+	}
+	return permissionSettings(ctx, s.forum.store, thread.Permissions(), thread)
+}
+
+// SetTopicPermission changes one of a topic's rules.
+func (s *Session) SetTopicPermission(ctx context.Context, topicID int, key string, base DefaultAudience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	thread, err := s.thread(ctx, topicID)
+	if err != nil {
+		return err
+	}
+	if err := thread.CanManage(user); err != nil {
+		return err
+	}
+	return setPermission(ctx, s.forum.store, thread.Permissions(), topicID, key, base, except)
+}

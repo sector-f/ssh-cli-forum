@@ -19,9 +19,9 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alice := service.NewSession(1, store)
-	bob := service.NewSession(2, store)
-	admin := service.NewSession(3, store)
+	alice := service.NewForum(store).Session(1)
+	bob := service.NewForum(store).Session(2)
+	admin := service.NewForum(store).Session(3)
 
 	for _, test := range []struct {
 		name    string
@@ -33,11 +33,11 @@ func TestDeletingThreadsAndComments(t *testing.T) {
 		{name: "other member", session: bob, want: service.ErrPermissionDenied},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			threadID, err := alice.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, 1)
+			threadID, err := alice.CreateThread(ctx, board.ID, "Topic", "Body")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := alice.CreateComment(ctx, threadID, 1, "A reply"); err != nil {
+			if err := alice.CreateComment(ctx, threadID, "A reply"); err != nil {
 				t.Fatal(err)
 			}
 			comments, err := store.ListComments(ctx, threadID)

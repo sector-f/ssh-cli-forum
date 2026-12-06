@@ -43,7 +43,7 @@ var nextWorldSessionID atomic.Uint64
 
 // WorldRoom is a member's personal room (OwnerID set) or the commons (OwnerID 0).
 type WorldRoom struct {
-	permissionRules // filled by WorldSession.roomByID
+	permissionRules // filled by Session.room
 
 	ID          int
 	OwnerID     int
@@ -100,80 +100,44 @@ type WorldItem struct {
 	CreatedAt   time.Time
 }
 
-// WorldAccess is the authenticated interface used by a terminal session.
-type WorldAccess interface {
-	Room(ctx context.Context, roomID int) (WorldRoom, error)
-	UserRoom(ctx context.Context, username string) (WorldRoom, error)
-	SetRoomDescription(ctx context.Context, roomID int, description string) error
-	CreateItem(ctx context.Context, roomID int, name, description string) error
-	ListItems(ctx context.Context, roomID int) ([]WorldItem, error)
-	GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
-	DeleteItem(ctx context.Context, roomID int, slug string) error
-	CanEnterRoom(ctx context.Context, roomID int) error
-	RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error)
-	SetRoomPermission(ctx context.Context, roomID int, key string, base DefaultAudience, except []string) error
-	JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error)
-	Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error)
-	Say(ctx context.Context, roomID int, body string) error
-}
-
-// WorldService composes persistent world storage with live, process-local presence.
-type WorldService struct {
-	store Store
-	hub   *WorldHub
-	// admission makes "check a room's enter rule, then change who is inside"
-	// atomic. JoinRoom holds it from reading the rule through joining the hub;
-	// SetRoomPermission holds it from writing the rule through evicting. Without
-	// it a join that read the old rule could land just after an eviction and
-	// leave someone inside a room they may not enter. It is held across SQLite
-	// calls on purpose: the forum is small and one lock is easy to reason about.
-	// Take it before the hub's lock, never while holding it.
-	admission sync.Mutex
-}
-
-func NewWorldService(store Store) *WorldService {
-	return &WorldService{store: store, hub: NewWorldHub()}
-}
-
-func (s *WorldService) NewSession(actorID int) *WorldSession {
-	return &WorldSession{
-		store: s.store, hub: s.hub, admission: &s.admission,
-		actorID: actorID, sessionID: nextWorldSessionID.Add(1),
-	}
-}
-
-type WorldSession struct {
-	store     Store
-	hub       *WorldHub
-	admission *sync.Mutex
-	actorID   int
-	sessionID uint64
-}
-
-func (s *WorldSession) actor(ctx context.Context) (User, error) {
-	return ResolveActor(ctx, s.store, s.actorID)
-}
-
-func (s *WorldSession) Room(ctx context.Context, roomID int) (WorldRoom, error) {
+func (s *Session) Room(ctx context.Context, roomID int) (WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	return s.roomByID(ctx, roomID)
+	return s.room(ctx, roomID)
 }
 
-func (s *WorldSession) UserRoom(ctx context.Context, username string) (WorldRoom, error) {
+func (s *Session) UserRoom(ctx context.Context, username string) (WorldRoom, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldRoom{}, err
 	}
-	return s.store.GetWorldUserRoom(ctx, username)
+	room, err := s.forum.store.GetWorldUserRoom(ctx, username)
+	if err != nil {
+		return WorldRoom{}, err
+	}
+	return s.room(ctx, room.ID)
 }
 
-func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, description string) error {
+// room loads a room together with its permission rules, so the result can
+// answer CanEnter.
+func (s *Session) room(ctx context.Context, roomID int) (WorldRoom, error) {
+	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	if err != nil {
+		return WorldRoom{}, err
+	}
+	room.rules, err = s.forum.store.RulesFor(ctx, roomPermissions.ObjectType, roomID)
+	if err != nil {
+		return WorldRoom{}, err
+	}
+	return room, nil
+}
+
+func (s *Session) SetRoomDescription(ctx context.Context, roomID int, description string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	room, err := s.roomByID(ctx, roomID)
+	room, err := s.room(ctx, roomID)
 	if err != nil {
 		return err
 	}
@@ -184,105 +148,35 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 	if len([]rune(description)) > WorldDescriptionMaxLength {
 		return ErrRoomDescriptionTooLong
 	}
-	return s.store.UpdateWorldRoomDescription(ctx, roomID, description)
-}
-
-// roomByID loads a room together with its permission rules, so the result can
-// answer CanEnter.
-func (s *WorldSession) roomByID(ctx context.Context, roomID int) (WorldRoom, error) {
-	room, err := s.store.GetWorldRoomByID(ctx, roomID)
-	if err != nil {
-		return WorldRoom{}, err
-	}
-	room.rules, err = s.store.RulesFor(ctx, roomPermissions.ObjectType, roomID)
-	if err != nil {
-		return WorldRoom{}, err
-	}
-	return room, nil
+	return s.forum.store.UpdateWorldRoomDescription(ctx, roomID, description)
 }
 
 // CanEnterRoom returns nil if the actor may step into the room.
-func (s *WorldSession) CanEnterRoom(ctx context.Context, roomID int) error {
+func (s *Session) CanEnterRoom(ctx context.Context, roomID int) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	room, err := s.roomByID(ctx, roomID)
+	room, err := s.room(ctx, roomID)
 	if err != nil {
 		return err
 	}
 	return room.CanEnter(user)
 }
 
-// RoomPermissions lists a room's permissions and their current rules. Any active
-// member may read them; changing them needs the manage right.
-func (s *WorldSession) RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error) {
-	if _, err := s.actor(ctx); err != nil {
-		return nil, err
-	}
-	room, err := s.roomByID(ctx, roomID)
-	if err != nil {
-		return nil, err
-	}
-	return permissionSettings(ctx, s.store, room.Permissions(), room)
-}
-
-// SetRoomPermission changes one of a room's rules.
-func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key string, base DefaultAudience, except []string) error {
+func (s *Session) CreateItem(ctx context.Context, roomID int, name, description string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	room, err := s.roomByID(ctx, roomID)
-	if err != nil {
-		return err
-	}
-	if err := room.CanManage(user); err != nil {
-		return err
-	}
-	s.admission.Lock()
-	defer s.admission.Unlock()
-	if err := setPermission(ctx, s.store, room.Permissions(), roomID, key, base, except); err != nil {
-		return err
-	}
-	// Presence must stay honest: anyone inside who the new rule keeps out is
-	// removed, which ends their subscription so they stop hearing the room and
-	// can no longer say anything in it. Owners and administrators always pass
-	// CanEnter, so they are never evicted. Only the enter rule can evict (place
-	// leaves CanEnter unchanged), so this runs after every rule change. It all
-	// runs under admission, which keeps a concurrent JoinRoom from slipping in
-	// after the occupant snapshot.
-	updated, err := s.roomByID(ctx, roomID)
-	if err != nil {
-		return err
-	}
-	var evict []int
-	for _, occupant := range s.hub.Occupants(roomID) {
-		occupantUser, err := s.store.GetUserByID(ctx, occupant.UserID)
-		if err != nil {
-			return err
-		}
-		if updated.CanEnter(occupantUser) != nil {
-			evict = append(evict, occupant.UserID)
-		}
-	}
-	s.hub.EvictUsers(roomID, evict)
-	return nil
-}
-
-func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, description string) error {
-	user, err := s.actor(ctx)
-	if err != nil {
-		return err
-	}
-	room, err := s.roomByID(ctx, roomID)
+	room, err := s.room(ctx, roomID)
 	if err != nil {
 		return err
 	}
 	if err := room.CanPlaceItem(user); err != nil {
 		return err
 	}
-	existing, err := s.store.ListWorldItems(ctx, roomID)
+	existing, err := s.forum.store.ListWorldItems(ctx, roomID)
 	if err != nil {
 		return err
 	}
@@ -300,81 +194,81 @@ func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, descrip
 	if len([]rune(description)) > WorldDescriptionMaxLength {
 		return ErrItemDescriptionTooLong
 	}
-	return s.store.CreateWorldItem(ctx, roomID, user.ID, name, slug, description)
+	return s.forum.store.CreateWorldItem(ctx, roomID, user.ID, name, slug, description)
 }
 
-func (s *WorldSession) ListItems(ctx context.Context, roomID int) ([]WorldItem, error) {
+func (s *Session) ListItems(ctx context.Context, roomID int) ([]WorldItem, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	if _, err := s.room(ctx, roomID); err != nil {
 		return nil, err
 	}
-	return s.store.ListWorldItems(ctx, roomID)
+	return s.forum.store.ListWorldItems(ctx, roomID)
 }
 
-func (s *WorldSession) GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error) {
+func (s *Session) Item(ctx context.Context, roomID int, slug string) (WorldItem, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return WorldItem{}, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	if _, err := s.room(ctx, roomID); err != nil {
 		return WorldItem{}, err
 	}
-	return s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	return s.forum.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 }
 
-func (s *WorldSession) DeleteItem(ctx context.Context, roomID int, slug string) error {
+func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	room, err := s.roomByID(ctx, roomID)
+	room, err := s.room(ctx, roomID)
 	if err != nil {
 		return err
 	}
-	item, err := s.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	item, err := s.forum.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
 	if err != nil {
 		return err
 	}
 	if err := requireCanRemoveItem(user, room, item); err != nil {
 		return err
 	}
-	return s.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
+	return s.forum.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
 }
 
-func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error) {
+func (s *Session) JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error) {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return WorldSubscription{}, err
 	}
-	s.admission.Lock()
-	defer s.admission.Unlock()
-	room, err := s.roomByID(ctx, roomID)
+	s.forum.admission.Lock()
+	defer s.forum.admission.Unlock()
+	room, err := s.room(ctx, roomID)
 	if err != nil {
 		return WorldSubscription{}, err
 	}
 	if err := room.CanEnter(user); err != nil {
 		return WorldSubscription{}, err
 	}
-	return s.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
+	return s.forum.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil
 }
 
-func (s *WorldSession) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
+func (s *Session) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	if _, err := s.room(ctx, roomID); err != nil {
 		return nil, err
 	}
-	return s.hub.Occupants(roomID), nil
+	return s.forum.hub.Occupants(roomID), nil
 }
 
-func (s *WorldSession) Say(ctx context.Context, roomID int, body string) error {
+func (s *Session) Say(ctx context.Context, roomID int, body string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
 		return err
 	}
-	if !s.hub.HasSession(roomID, s.sessionID) {
+	if !s.forum.hub.HasSession(roomID, s.sessionID) {
 		return ErrPermissionDenied
 	}
 	body = strings.TrimSpace(body)
@@ -389,7 +283,7 @@ func (s *WorldSession) Say(ctx context.Context, roomID int, body string) error {
 			return ErrRoomMessageInvalid
 		}
 	}
-	s.hub.Publish(WorldMessage{RoomID: roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
+	s.forum.hub.Publish(WorldMessage{RoomID: roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
 	return nil
 }
 
@@ -574,5 +468,3 @@ func (h *WorldHub) Publish(message WorldMessage) {
 		}
 	}
 }
-
-var _ WorldAccess = (*WorldSession)(nil)

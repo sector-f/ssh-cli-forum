@@ -116,7 +116,7 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 				authenticateErr:   tc.authenticateErr,
 				updateLastSeenErr: tc.updateLastSeenErr,
 			}
-			handler := authHandler(zap.NewNop(), users)
+			handler := authHandler(zap.NewNop(), service.NewForum(users))
 
 			got := handler(authTestContext{username: "test-user"}, authTestPublicKey{})
 			if got != tc.wantAuthenticated {
@@ -134,7 +134,7 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 
 func TestAuthHandlerAllowsSignupWithoutAccountAuthentication(t *testing.T) {
 	users := &authTestUserAuthenticator{}
-	handler := authHandler(zap.NewNop(), users)
+	handler := authHandler(zap.NewNop(), service.NewForum(users))
 
 	if !handler(authTestContext{username: service.SignupUsername}, authTestPublicKey{}) {
 		t.Fatal("authHandler denied signup user")

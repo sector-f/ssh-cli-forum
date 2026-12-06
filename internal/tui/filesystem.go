@@ -146,18 +146,18 @@ type usersDirectory struct{}
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	users := fs.model.users
+	session := fs.model.session
 	// Confirm the account exists so navigation fails on a bad name; the object
 	// keeps only the username and reloads the profile when displayed.
-	if _, err := users.GetUserProfileByUsername(fs.model.ctx, name); err != nil {
+	if _, err := session.UserProfile(fs.model.ctx, name); err != nil {
 		return nil, err
 	}
 	return userObject{username: name}, nil
 }
 
 func (d usersDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	users := fs.model.users
-	profiles, err := users.ListUserProfiles(fs.model.ctx)
+	session := fs.model.session
+	profiles, err := session.ListUserProfiles(fs.model.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -214,8 +214,8 @@ func (u userObject) isViewer(fs virtualFilesystem) bool {
 }
 
 func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
-	world := fs.model.world
-	room, err := world.UserRoom(fs.model.ctx, u.username)
+	session := fs.model.session
+	room, err := session.UserRoom(fs.model.ctx, u.username)
 	if err != nil {
 		return filesystemEntry{}, err
 	}
@@ -223,8 +223,8 @@ func (u userObject) room(fs virtualFilesystem) (filesystemEntry, error) {
 }
 
 func (u userObject) Display(fs virtualFilesystem) (string, error) {
-	users := fs.model.users
-	profile, err := users.GetUserProfileByUsername(fs.model.ctx, u.username)
+	session := fs.model.session
+	profile, err := session.UserProfile(fs.model.ctx, u.username)
 	if err != nil {
 		return "", err
 	}
@@ -331,18 +331,18 @@ func (roomObject) Commands() []command { return roomCommands() }
 func (roomObject) InheritedCommands() []command { return roomCommands() }
 
 func (r roomObject) CanEnter(fs virtualFilesystem) error {
-	world := fs.model.world
-	return world.CanEnterRoom(fs.model.ctx, r.id)
+	session := fs.model.session
+	return session.CanEnterRoom(fs.model.ctx, r.id)
 }
 
 func (r roomObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	world := fs.model.world
-	return world.RoomPermissions(fs.model.ctx, r.id)
+	session := fs.model.session
+	return session.RoomPermissions(fs.model.ctx, r.id)
 }
 
 func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
-	world := fs.model.world
-	return world.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
+	session := fs.model.session
+	return session.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
 }
 
 func (r roomObject) Children() []filesystemEntry {
@@ -352,16 +352,16 @@ func (r roomObject) Children() []filesystemEntry {
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
-	world := fs.model.world
-	room, err := world.Room(fs.model.ctx, r.id)
+	session := fs.model.session
+	room, err := session.Room(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
-	items, err := world.ListItems(fs.model.ctx, r.id)
+	items, err := session.ListItems(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
-	occupants, err := world.Occupants(fs.model.ctx, r.id)
+	occupants, err := session.Occupants(fs.model.ctx, r.id)
 	if err != nil {
 		return "", err
 	}
@@ -404,8 +404,8 @@ type itemsDirectory struct {
 func (itemsDirectory) Commands() []command { return nil }
 
 func (d itemsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	world := fs.model.world
-	item, err := world.GetItemBySlug(fs.model.ctx, d.roomID, name)
+	session := fs.model.session
+	item, err := session.Item(fs.model.ctx, d.roomID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -413,8 +413,8 @@ func (d itemsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObj
 }
 
 func (d itemsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	world := fs.model.world
-	items, err := world.ListItems(fs.model.ctx, d.roomID)
+	session := fs.model.session
+	items, err := session.ListItems(fs.model.ctx, d.roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -433,8 +433,8 @@ type itemObject struct {
 func (itemObject) Commands() []command { return nil }
 
 func (i itemObject) Display(fs virtualFilesystem) (string, error) {
-	world := fs.model.world
-	item, err := world.GetItemBySlug(fs.model.ctx, i.roomID, i.slug)
+	session := fs.model.session
+	item, err := session.Item(fs.model.ctx, i.roomID, i.slug)
 	if err != nil {
 		return "", err
 	}
@@ -448,8 +448,8 @@ func (boardsDirectory) Commands() []command { return nil }
 // Display returns the board listing in the same tabular format used by the
 // former board-list command.
 func (boardsDirectory) Display(fs virtualFilesystem) (string, error) {
-	forum := fs.model.boards
-	boards, err := forum.ListBoards(fs.model.ctx)
+	session := fs.model.session
+	boards, err := session.ListBoards(fs.model.ctx)
 	if err != nil {
 		return "", err
 	}
@@ -469,8 +469,8 @@ func (boardsDirectory) Display(fs virtualFilesystem) (string, error) {
 }
 
 func (boardsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	forum := fs.model.boards
-	board, err := forum.GetBoardBySlug(fs.model.ctx, name)
+	session := fs.model.session
+	board, err := session.BoardBySlug(fs.model.ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -478,8 +478,8 @@ func (boardsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObje
 }
 
 func (boardsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	forum := fs.model.boards
-	boards, err := forum.ListBoards(fs.model.ctx)
+	session := fs.model.session
+	boards, err := session.ListBoards(fs.model.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -500,22 +500,22 @@ type boardObject struct {
 func (boardObject) Commands() []command { return boardCommands() }
 
 func (l boardObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	forum := fs.model.boards
-	return forum.BoardPermissions(fs.model.ctx, l.id)
+	session := fs.model.session
+	return session.BoardPermissions(fs.model.ctx, l.id)
 }
 
 func (l boardObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
-	forum := fs.model.boards
-	return forum.SetBoardPermission(fs.model.ctx, l.id, key, base, except)
+	session := fs.model.session
+	return session.SetBoardPermission(fs.model.ctx, l.id, key, base, except)
 }
 
 func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	forum := fs.model.boards
+	session := fs.model.session
 	id, err := strconv.Atoi(name)
 	if err != nil {
 		return nil, errNoEnt
 	}
-	thread, err := forum.GetThreadByID(fs.model.ctx, id)
+	thread, err := session.Thread(fs.model.ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -526,7 +526,7 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 }
 
 func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	threads, err := fs.model.boards.ListThreads(fs.model.ctx, l.id)
+	threads, err := fs.model.session.ListThreads(fs.model.ctx, l.id)
 	if err != nil {
 		return nil, err
 	}
@@ -543,8 +543,8 @@ func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 // Display returns the board metadata followed by its topics. The directory
 // entries remain independently available through ls and path navigation.
 func (l boardObject) Display(fs virtualFilesystem) (string, error) {
-	forum := fs.model.boards
-	board, err := forum.GetBoardByID(fs.model.ctx, l.id)
+	session := fs.model.session
+	board, err := session.Board(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
@@ -562,7 +562,7 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	}
 	writePermissions(&content, settings)
 
-	threads, err := forum.ListThreads(fs.model.ctx, l.id)
+	threads, err := session.ListThreads(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
@@ -587,24 +587,24 @@ type topicObject struct {
 func (topicObject) Commands() []command { return threadCommands() }
 
 func (l topicObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	forum := fs.model.boards
-	return forum.TopicPermissions(fs.model.ctx, l.id)
+	session := fs.model.session
+	return session.TopicPermissions(fs.model.ctx, l.id)
 }
 
 func (l topicObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
-	forum := fs.model.boards
-	return forum.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
+	session := fs.model.session
+	return session.SetTopicPermission(fs.model.ctx, l.id, key, base, except)
 }
 
 // Display returns the topic's opening post and all replies.
 func (l topicObject) Display(fs virtualFilesystem) (string, error) {
-	forum := fs.model.boards
-	thread, err := forum.GetThreadByID(fs.model.ctx, l.id)
+	session := fs.model.session
+	thread, err := session.Thread(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
 
-	comments, err := forum.ListComments(fs.model.ctx, l.id)
+	comments, err := session.ListComments(fs.model.ctx, l.id)
 	if err != nil {
 		return "", err
 	}
@@ -640,8 +640,8 @@ func (messagesDirectory) Commands() []command { return messagesDirectoryCommands
 
 // Display lists the conversations as a table, most recently active first.
 func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
-	conversations := fs.model.conversations
-	listings, err := conversations.ListConversations(fs.model.ctx)
+	session := fs.model.session
+	listings, err := session.ListConversations(fs.model.ctx)
 	if err != nil {
 		return "", err
 	}
@@ -659,8 +659,8 @@ func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
 }
 
 func (d messagesDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	conversations := fs.model.conversations
-	listings, err := conversations.ListConversations(fs.model.ctx)
+	session := fs.model.session
+	listings, err := session.ListConversations(fs.model.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -679,8 +679,8 @@ func (d messagesDirectory) Lookup(fs virtualFilesystem, name string) (filesystem
 	if err != nil || id < 1 {
 		return nil, errNoEnt
 	}
-	conversations := fs.model.conversations
-	if _, err := conversations.GetConversation(fs.model.ctx, id); err != nil {
+	session := fs.model.session
+	if _, err := session.Conversation(fs.model.ctx, id); err != nil {
 		return nil, err
 	}
 	return conversationObject{id: id}, nil
@@ -695,13 +695,13 @@ func (conversationObject) Commands() []command { return conversationCommands() }
 
 // Display returns the subject and every message.
 func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
-	conversations := fs.model.conversations
-	conversation, err := conversations.GetConversation(fs.model.ctx, c.id)
+	session := fs.model.session
+	conversation, err := session.Conversation(fs.model.ctx, c.id)
 	if err != nil {
 		return "", err
 	}
 
-	messages, err := conversations.ListMessages(fs.model.ctx, c.id)
+	messages, err := session.ListMessages(fs.model.ctx, c.id)
 	if err != nil {
 		return "", err
 	}

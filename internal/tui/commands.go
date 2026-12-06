@@ -153,7 +153,7 @@ func commandRegistry() []command {
 			Subcommands: []command{
 				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(m *sessionModel) { m.listAdminBoards() })},
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(m *sessionModel, args []string) { m.createAdminBoard(args) })},
-				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.setAdminBoardStatus(args, service.BoardArchived) })},
+				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(m *sessionModel, args []string) { m.archiveAdminBoard(args) })},
 			},
 		},
 		{
@@ -229,22 +229,17 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 
 // refreshActor reloads the acting user's account so that role changes and
 // account suspensions take effect within an existing session. It is called once
-// at each command-handling entry point (execute, completeInput) before
-// consulting commandAllowed, which keeps the admin checks that follow to a
-// single database read per command run or completion request, rather than one
-// per command inspected. A failed refresh clears the cached role and status so
-// every subsequent admin check fails closed; the actor's ID is preserved.
-func (m *sessionModel) refreshActor() {
-	current, err := m.users.GetUserByID(m.ctx, m.user.ID)
-	if err == nil {
-		err = service.ValidateAccountAccess(current.Status)
-	}
+// at each command-handling entry point (execute, completeInput), which keeps
+// the admin checks that follow to a single database read per command run or
+// completion request, rather than one per command inspected. An error means the
+// session can no longer act (for example, the account was suspended).
+func (m *sessionModel) refreshActor() error {
+	user, err := m.session.Me(m.ctx)
 	if err != nil {
-		m.user.Role = ""
-		m.user.Status = ""
-		return
+		return err
 	}
-	m.user = current
+	m.user = user
+	return nil
 }
 
 // commandAllowed reports whether the acting user may use the command. It is a
