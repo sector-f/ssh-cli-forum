@@ -142,11 +142,11 @@ func TestEveryMemberGetsARoomAndTheCommonsExists(t *testing.T) {
 
 	// openWorldAuthorizationStore inserts users after migrating, so the trigger made their rooms.
 	room, err := store.GetWorldUserRoom(ctx, "Bob")
-	if err != nil || room.Owner != "bob" || room.OwnerID != 2 || room.Open {
+	if err != nil || room.Owner != "bob" || room.OwnerID != 2 {
 		t.Fatalf("bob's room = %+v, error = %v", room, err)
 	}
 	commons, err := store.GetWorldRoomByID(ctx, service.WorldCommonsID)
-	if err != nil || commons.OwnerID != 0 || commons.Owner != "" || !commons.Open {
+	if err != nil || commons.OwnerID != 0 || commons.Owner != "" {
 		t.Fatalf("commons = %+v, error = %v", commons, err)
 	}
 	if _, err := store.GetWorldUserRoom(ctx, "nobody"); !errors.Is(err, service.ErrRoomNotFound) {

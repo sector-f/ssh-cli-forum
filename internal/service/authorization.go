@@ -97,18 +97,6 @@ func (r WorldRoom) CanManage(user User) error {
 	return ErrPermissionDenied
 }
 
-// requireCanPlaceItem allows anyone in an open room; otherwise the room's owner
-// or an administrator.
-func requireCanPlaceItem(user User, room WorldRoom) error {
-	if room.Open && ValidateUserRole(user.Role) == nil {
-		return nil
-	}
-	if room.CanManage(user) != nil {
-		return ErrRoomClosed
-	}
-	return nil
-}
-
 // requireCanRemoveItem allows the item's creator, the room's owner, or an administrator.
 func requireCanRemoveItem(user User, room WorldRoom, item WorldItem) error {
 	if item.CreatorID == user.ID {

@@ -8,7 +8,7 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-const worldRoomSelect = `SELECT r.id, r.owner_id, u.username, r.description, r.open, r.created_at
+const worldRoomSelect = `SELECT r.id, r.owner_id, u.username, r.description, r.created_at
 	FROM world_rooms r LEFT JOIN users u ON u.id = r.owner_id`
 
 func (s *Store) GetWorldUserRoom(ctx context.Context, username string) (service.WorldRoom, error) {
@@ -32,7 +32,7 @@ func scanWorldRoom(row rowScanner) (service.WorldRoom, error) {
 	var ownerID sql.NullInt64
 	var owner sql.NullString
 	var created string
-	err := row.Scan(&room.ID, &ownerID, &owner, &room.Description, &room.Open, &created)
+	err := row.Scan(&room.ID, &ownerID, &owner, &room.Description, &created)
 	if err != nil {
 		return service.WorldRoom{}, err
 	}

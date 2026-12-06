@@ -172,6 +172,10 @@ func TestAccessCompletion(t *testing.T) {
 	if got := strings.Join(admin.completionCandidates([]string{"access", "post"}, "e"), " "); got != "everyone everyone-except" {
 		t.Errorf("audience words = %q, want %q", got, "everyone everyone-except")
 	}
+	run(admin, "cd /chat")
+	if got := strings.Join(admin.completionCandidates([]string{"access"}, ""), " "); got != "enter place" {
+		t.Errorf("room permission keys = %q, want %q", got, "enter place")
+	}
 }
 
 func TestAccessClosesARoom(t *testing.T) {
@@ -232,4 +236,27 @@ func (m *sessionModel) worldRoomIDAt(t *testing.T, path string) int {
 		t.Fatal(err)
 	}
 	return node.object.(roomObject).id
+}
+
+func TestAccessControlsItemPlacement(t *testing.T) {
+	f := newPermissionsFixture(t)
+	alice, bob, admin := f.login("alice"), f.login("bob"), f.login("admin")
+	run(alice, "cd /self/room")
+	run(bob, "cd /users/alice/room")
+	run(admin, "cd /users/alice/room")
+
+	// A member's room starts closed to other people's items.
+	want := "Who may enter this room: anyone.\nWho may place items here: closed."
+	if got := run(alice, "access"); got != want {
+		t.Errorf("access = %q, want %q", got, want)
+	}
+	expectOutput(t, "visitor in a closed room", run(bob, "place-item rock A rock."), service.ErrRoomClosed.Error())
+	expectOutput(t, "owner", run(alice, "place-item lamp A lamp."), "Placed lamp.")
+	expectOutput(t, "administrator", run(admin, "place-item sign A sign."), "Placed sign.")
+
+	expectOutput(t, "access place everyone", run(alice, "access place everyone"), "Who may place items here: anyone.")
+	expectOutput(t, "visitor in an open room", run(bob, "place-item rock A rock."), "Placed rock.")
+
+	run(alice, "access place nobody")
+	expectOutput(t, "visitor after closing", run(bob, "place-item leaf A leaf."), service.ErrRoomClosed.Error())
 }

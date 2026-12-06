@@ -49,7 +49,6 @@ type WorldRoom struct {
 	OwnerID     int
 	Owner       string
 	Description string
-	Open        bool
 	CreatedAt   time.Time
 }
 
@@ -69,9 +68,16 @@ var roomEnter = Permission[WorldRoom]{
 	Deny:       ErrRoomEntryDenied,
 }
 
+var roomPlace = Permission[WorldRoom]{
+	Key:        "place",
+	Label:      "Who may place items here",
+	Privileged: func(r WorldRoom, u User) bool { return u.ID == r.OwnerID },
+	Deny:       ErrRoomClosed,
+}
+
 var roomPermissions = PermissionSet[WorldRoom]{
 	ObjectType: "room",
-	Perms:      []Permission[WorldRoom]{roomEnter},
+	Perms:      []Permission[WorldRoom]{roomEnter, roomPlace},
 }
 
 // Permissions returns the permissions every room has.
@@ -79,6 +85,9 @@ func (WorldRoom) Permissions() PermissionSet[WorldRoom] { return roomPermissions
 
 // CanEnter reports whether user may step into the room.
 func (r WorldRoom) CanEnter(user User) error { return roomEnter.Check(r, user) }
+
+// CanPlaceItem reports whether user may place an item in the room.
+func (r WorldRoom) CanPlaceItem(user User) error { return roomPlace.Check(r, user) }
 
 type WorldItem struct {
 	ID          int
@@ -248,7 +257,7 @@ func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, descrip
 	if err != nil {
 		return err
 	}
-	if err := requireCanPlaceItem(user, room); err != nil {
+	if err := room.CanPlaceItem(user); err != nil {
 		return err
 	}
 	existing, err := s.store.ListWorldItems(ctx, roomID)
