@@ -23,9 +23,9 @@ const (
 	composeNewTitle
 	composeNewBody
 	composeReplyBody
-	composeDMSubject
-	composeDMBody
-	composeDMReplyBody
+	composeConversationSubject
+	composeConversationBody
+	composeConversationReplyBody
 )
 
 type sessionModel struct {
@@ -43,11 +43,11 @@ type sessionModel struct {
 	historyIndex   int
 	historyDraft   string
 
-	compose          composeState
-	draftTitle       string
-	draftLines       []string
-	draftThreadID    int
-	draftDMRecipient string
+	compose                    composeState
+	draftTitle                 string
+	draftLines                 []string
+	draftThreadID              int
+	draftConversationRecipient string
 
 	draftConversationID int
 
@@ -319,9 +319,9 @@ func (m *sessionModel) currentPrompt() string {
 	switch m.compose {
 	case composeNewTitle:
 		return "Thread title: "
-	case composeDMSubject:
+	case composeConversationSubject:
 		return "Subject: "
-	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
+	case composeNewBody, composeReplyBody, composeConversationBody, composeConversationReplyBody:
 		return "| "
 	default:
 		return m.prompt()
@@ -712,15 +712,15 @@ func (m *sessionModel) handleComposition(line string) {
 		m.draftTitle = strings.TrimSpace(line)
 		m.compose = composeNewBody
 		m.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
-	case composeDMSubject:
+	case composeConversationSubject:
 		if strings.TrimSpace(line) == "" {
 			m.addOutput("A subject is required.")
 			return
 		}
 		m.draftTitle = strings.TrimSpace(line)
-		m.compose = composeDMBody
+		m.compose = composeConversationBody
 		m.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
-	case composeNewBody, composeReplyBody, composeDMBody, composeDMReplyBody:
+	case composeNewBody, composeReplyBody, composeConversationBody, composeConversationReplyBody:
 		if line == "." {
 			m.finishComposition()
 			return
@@ -737,8 +737,8 @@ func (m *sessionModel) handleComposition(line string) {
 func (m *sessionModel) finishComposition() {
 	body := strings.Join(m.draftLines, "\n")
 	switch m.compose {
-	case composeDMBody, composeDMReplyBody:
-		m.finishDMComposition(body)
+	case composeConversationBody, composeConversationReplyBody:
+		m.finishConversationComposition(body)
 	case composeNewBody:
 		board, ok := m.currentBoard()
 		if !ok {
@@ -776,7 +776,7 @@ func (m *sessionModel) finishComposition() {
 
 func (m *sessionModel) resetComposition() {
 	m.compose, m.draftTitle, m.draftLines = composeNone, "", nil
-	m.draftThreadID, m.draftDMRecipient, m.draftConversationID = 0, "", 0
+	m.draftThreadID, m.draftConversationRecipient, m.draftConversationID = 0, "", 0
 	m.input.Prompt = m.currentPrompt()
 }
 

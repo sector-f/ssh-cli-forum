@@ -105,7 +105,7 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "msg bob")
-	if m.compose != composeDMSubject {
+	if m.compose != composeConversationSubject {
 		t.Fatalf("compose state = %v, want subject prompt", m.compose)
 	}
 	output := compose(m, "Dinner", "Fancy dinner?", "second line", ".")
@@ -155,8 +155,8 @@ func TestMsgCanBeCancelled(t *testing.T) {
 	compose(m, "Dinner", "text", "/cancel")
 	list, err := m.session.ListConversations(m.ctx)
 	check(t, err)
-	if m.compose != composeNone || m.draftDMRecipient != "" || len(list) != 3 {
-		t.Fatalf("cancel left state behind: compose=%v recipient=%q conversations=%d", m.compose, m.draftDMRecipient, len(list))
+	if m.compose != composeNone || m.draftConversationRecipient != "" || len(list) != 3 {
+		t.Fatalf("cancel left state behind: compose=%v recipient=%q conversations=%d", m.compose, m.draftConversationRecipient, len(list))
 	}
 }
 
@@ -198,7 +198,7 @@ func TestReplyByIDFromMessagesDirectoryDoesNotMoveTheUser(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages")
 	run(m, "reply 3")
-	if m.compose != composeDMReplyBody {
+	if m.compose != composeConversationReplyBody {
 		t.Fatalf("compose state = %v, want reply body", m.compose)
 	}
 	output := compose(m, "Sounds good.", ".")

@@ -130,7 +130,7 @@ func commandRegistry() []command {
 		{
 			Name: "msg", Group: "Messages", Description: "Start a private conversation with a member.",
 			Arguments: []commandArgument{argument("username", "Member to message.").completedBy(completeDirectory("/users"))},
-			Handler:   commandCall(func(m *sessionModel, args []string) { m.startDM(args) }),
+			Handler:   commandCall(func(m *sessionModel, args []string) { m.startConversation(args) }),
 		},
 		{
 			Name: "delete-thread", Group: "Posting", Description: "Delete a thread by ID: your own, or any thread as an administrator.",
