@@ -56,7 +56,7 @@ func TestPostingRules(t *testing.T) {
 
 	// A locked topic is admins-only, and only that topic.
 	setRule("topic", locked, nobody)
-	check("member reply to locked topic", member.CreateComment(ctx, locked, 1, "Reply"), service.ErrReadOnly)
+	check("member reply to locked topic", member.CreateComment(ctx, locked, 1, "Reply"), service.ErrTopicLocked)
 	check("admin reply to locked topic", admin.CreateComment(ctx, locked, 3, "Reply"), nil)
 	open := newThread()
 	check("reply to another topic", member.CreateComment(ctx, open, 1, "Reply"), nil)

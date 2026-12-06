@@ -132,7 +132,7 @@ func TestAccessLocksATopic(t *testing.T) {
 	}
 	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this topic: closed.")
 	run(bob, "reply")
-	expectOutput(t, "member's reply", compose(bob, "Hello", "."), service.ErrReadOnly.Error())
+	expectOutput(t, "member's reply", compose(bob, "Hello", "."), service.ErrTopicLocked.Error())
 	run(admin, "reply")
 	expectOutput(t, "admin's reply", compose(admin, "Hello", "."), "Reply posted.")
 }
