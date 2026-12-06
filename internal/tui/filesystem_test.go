@@ -236,7 +236,7 @@ func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
 
 	// The object holds only identity, so Display has nothing to render but the
 	// state it loads from the service.
-	check(t, f.store.UpdateWorldRoomDescription(alice.ctx, room.ID, "The current description."))
+	check(t, f.store.UpdateRoomDescription(alice.ctx, room.ID, "The current description."))
 	content, err := roomObject{id: room.ID}.Display(fs)
 	check(t, err)
 	if !strings.Contains(content, "The current description.") {

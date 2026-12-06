@@ -27,7 +27,7 @@ func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
 // CanManage reports whether user may manage the room: describe it and change its
 // permissions. The owner and administrators may. The commons has no owner
 // (OwnerID 0, real user ids start at 1), so only administrators manage it.
-func (r WorldRoom) CanManage(user User) bool { return r.OwnerID == user.ID || user.IsAdmin() }
+func (r Room) CanManage(user User) bool { return r.OwnerID == user.ID || user.IsAdmin() }
 
 // CanManage reports whether user may change the board's permissions.
 func (Board) CanManage(user User) bool { return user.IsAdmin() }

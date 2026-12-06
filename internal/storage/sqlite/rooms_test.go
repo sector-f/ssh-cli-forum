@@ -9,8 +9,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func TestWorldPersistenceAndPermissions(t *testing.T) {
-	store, err := Open(filepath.Join(t.TempDir(), "world.db"))
+func TestRoomPersistenceAndPermissions(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "rooms.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +80,8 @@ func TestWorldPersistenceAndPermissions(t *testing.T) {
 	}
 }
 
-func TestWorldDataSurvivesStoreReopen(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "persistent-world.db")
+func TestRoomDataSurvivesStoreReopen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "persistent-rooms.db")
 	store, err := Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -115,31 +115,31 @@ func TestWorldDataSurvivesStoreReopen(t *testing.T) {
 	if err := reopened.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	persisted, err := reopened.GetWorldUserRoom(ctx, "alice")
+	persisted, err := reopened.GetUserRoom(ctx, "alice")
 	if err != nil || persisted.Description != "Still here after restart." {
 		t.Fatalf("persisted room = %+v, error = %v", persisted, err)
 	}
-	items, err := reopened.ListWorldItems(ctx, persisted.ID)
+	items, err := reopened.ListItems(ctx, persisted.ID)
 	if err != nil || len(items) != 1 || items[0].Description != "A note left behind." {
 		t.Fatalf("persisted items = %+v, error = %v", items, err)
 	}
 }
 
 func TestEveryMemberGetsARoomAndTheCommonsExists(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 
-	// openWorldAuthorizationStore inserts users after migrating, so the trigger made their rooms.
-	room, err := store.GetWorldUserRoom(ctx, "Bob")
+	// openTestStore inserts users after migrating, so the trigger made their rooms.
+	room, err := store.GetUserRoom(ctx, "Bob")
 	if err != nil || room.Owner != "bob" || room.OwnerID != 2 {
 		t.Fatalf("bob's room = %+v, error = %v", room, err)
 	}
-	commons, err := store.GetWorldRoomByID(ctx, service.WorldCommonsID)
+	commons, err := store.GetRoomByID(ctx, service.ChatRoomID)
 	if err != nil || commons.OwnerID != 0 || commons.Owner != "" {
 		t.Fatalf("commons = %+v, error = %v", commons, err)
 	}
-	if _, err := store.GetWorldUserRoom(ctx, "nobody"); !errors.Is(err, service.ErrRoomNotFound) {
+	if _, err := store.GetUserRoom(ctx, "nobody"); !errors.Is(err, service.ErrRoomNotFound) {
 		t.Fatalf("unknown member's room error = %v, want %v", err, service.ErrRoomNotFound)
 	}
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO rooms (owner_id, created_at) VALUES (NULL, '')"); err == nil {

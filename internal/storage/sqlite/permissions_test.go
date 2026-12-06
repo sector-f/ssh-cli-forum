@@ -9,7 +9,7 @@ import (
 )
 
 func TestPermissionRulesRoundTrip(t *testing.T) {
-	store := openWorldAuthorizationStore(t) // users 1, 2 and 3
+	store := openTestStore(t) // users 1, 2 and 3
 	defer store.Close()
 	ctx := context.Background()
 

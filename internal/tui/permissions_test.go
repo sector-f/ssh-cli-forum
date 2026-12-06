@@ -149,7 +149,7 @@ func TestAccessClosesARoom(t *testing.T) {
 	// The entry is still listed in the parent: listing it doesn't step onto it.
 	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room/")
 
-	roomID := alice.worldRoomIDAt(t, room)
+	roomID := alice.roomIDAt(t, room)
 	if _, err := bob.session.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
 		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
 	}
@@ -170,18 +170,18 @@ func TestCommonsEntry(t *testing.T) {
 	f := newPermissionsFixture(t)
 	bob, admin := f.model("bob"), f.model("admin")
 
-	if err := bob.session.CanEnterRoom(bob.ctx, service.WorldCommonsID); err != nil {
+	if err := bob.session.CanEnterRoom(bob.ctx, service.ChatRoomID); err != nil {
 		t.Fatalf("commons is closed by default: %v", err)
 	}
 	run(admin, "cd /chat")
 	run(admin, "access enter nobody")
 	expectOutput(t, "member's cd", run(bob, "cd /chat"), service.ErrRoomEntryDenied.Error())
-	if err := admin.session.CanEnterRoom(admin.ctx, service.WorldCommonsID); err != nil {
+	if err := admin.session.CanEnterRoom(admin.ctx, service.ChatRoomID); err != nil {
 		t.Errorf("administrator was refused: %v", err)
 	}
 }
 
-func (m *sessionModel) worldRoomIDAt(t *testing.T, path string) int {
+func (m *sessionModel) roomIDAt(t *testing.T, path string) int {
 	t.Helper()
 	node, err := m.filesystem().Resolve(m.currentLocation(), path)
 	if err != nil {

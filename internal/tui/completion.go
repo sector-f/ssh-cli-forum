@@ -328,7 +328,7 @@ func completeDirectory(directoryPath string) completionProvider {
 
 func completeCurrentRoomDirectory(directoryName string) completionProvider {
 	return func(m *sessionModel, preceding []string, prefix string) ([]completionCandidate, error) {
-		node, ok := m.currentWorldRoomNode()
+		node, ok := m.currentRoomNode()
 		if !ok {
 			return nil, nil
 		}

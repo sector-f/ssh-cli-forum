@@ -26,7 +26,7 @@ func TestNewRoomsAreClosedToItemsAndTheCommonsIsOpen(t *testing.T) {
 	}
 
 	const stranger = 99
-	room, err := store.GetWorldUserRoom(ctx, "newcomer")
+	room, err := store.GetUserRoom(ctx, "newcomer")
 	if err != nil {
 		t.Fatal(err)
 	}

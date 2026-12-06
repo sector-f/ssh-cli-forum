@@ -9,7 +9,7 @@ import (
 )
 
 func TestDeletingThreadsAndReplies(t *testing.T) {
-	store := openWorldAuthorizationStore(t) // 1 alice, 2 bob, 3 admin
+	store := openTestStore(t) // 1 alice, 2 bob, 3 admin
 	defer store.Close()
 	ctx := context.Background()
 	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {

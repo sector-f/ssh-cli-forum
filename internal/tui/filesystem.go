@@ -81,7 +81,7 @@ type displayable interface {
 
 // inheritedCommandProvider is an optional interface for a directory whose
 // commands should stay available throughout its subtree, not only while it is
-// the current location — for example the world "room" commands remain usable
+// the current location — for example the "room" commands remain usable
 // inside a room's items/ directory.
 type inheritedCommandProvider interface {
 	// InheritedCommands returns the commands propagated to every descendant
@@ -315,7 +315,7 @@ func (r rootDirectory) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
-		{name: "chat", object: roomObject{id: service.WorldCommonsID}},
+		{name: "chat", object: roomObject{id: service.ChatRoomID}},
 		{name: "self", object: userObject{username: r.currentUsername}},
 	}
 }

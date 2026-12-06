@@ -58,9 +58,9 @@ var (
 )
 
 // What `access` lists for each type.
-func (WorldRoom) Permissions() []Permission { return []Permission{RoomEnter, RoomPlace} }
-func (Board) Permissions() []Permission     { return []Permission{BoardPost} }
-func (Thread) Permissions() []Permission    { return []Permission{ThreadPost} }
+func (Room) Permissions() []Permission   { return []Permission{RoomEnter, RoomPlace} }
+func (Board) Permissions() []Permission  { return []Permission{BoardPost} }
+func (Thread) Permissions() []Permission { return []Permission{ThreadPost} }
 
 // PermissionSetting is the resolved form of one rule that the terminal sees:
 // usernames, never user IDs.
@@ -96,12 +96,12 @@ func (s *Session) check(ctx context.Context, p Permission, objectID int, user Us
 
 // canEnter reports whether user may step into the room. The commons has no owner
 // (OwnerID 0), which no real user has.
-func (s *Session) canEnter(ctx context.Context, user User, room WorldRoom) error {
+func (s *Session) canEnter(ctx context.Context, user User, room Room) error {
 	return s.check(ctx, RoomEnter, room.ID, user, user.ID == room.OwnerID, ErrRoomEntryDenied)
 }
 
 // canPlace reports whether user may place an item in the room.
-func (s *Session) canPlace(ctx context.Context, user User, room WorldRoom) error {
+func (s *Session) canPlace(ctx context.Context, user User, room Room) error {
 	return s.check(ctx, RoomPlace, room.ID, user, user.ID == room.OwnerID, ErrRoomClosed)
 }
 
@@ -179,7 +179,7 @@ func (s *Session) RoomPermissions(ctx context.Context, roomID int) ([]Permission
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (s *Session) SetRoomPermission(ctx context.Context, roomID int, key string,
 	if err != nil {
 		return err
 	}
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}

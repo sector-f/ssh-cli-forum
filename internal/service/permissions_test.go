@@ -69,7 +69,7 @@ func TestPermissionCheckPrecedence(t *testing.T) {
 
 func TestPermissionsHaveDistinctObjectTypes(t *testing.T) {
 	seen := make(map[string]bool)
-	for _, permissions := range [][]Permission{Board{}.Permissions(), Thread{}.Permissions(), WorldRoom{}.Permissions()} {
+	for _, permissions := range [][]Permission{Board{}.Permissions(), Thread{}.Permissions(), Room{}.Permissions()} {
 		objectType := permissions[0].ObjectType
 		if seen[objectType] {
 			t.Errorf("two types store their rules as %q", objectType)

@@ -28,19 +28,19 @@ var (
 )
 
 const (
-	// WorldCommonsID is the shared room that belongs to nobody.
-	WorldCommonsID = 1
-	// WorldMaxItemsPerRoom caps how many items a room can hold.
-	WorldMaxItemsPerRoom = 50
+	// ChatRoomID is the shared room that belongs to nobody.
+	ChatRoomID = 1
+	// MaxItemsPerRoom caps how many items a room can hold.
+	MaxItemsPerRoom = 50
 
-	WorldNameMaxLength        = 80
-	WorldDescriptionMaxLength = 2000
-	WorldMessageMaxLength     = 1000
-	worldEventBuffer          = 128
+	ItemNameMaxLength    = 80
+	DescriptionMaxLength = 2000
+	MessageMaxLength     = 1000
+	eventBuffer          = 128
 )
 
-// WorldRoom is a member's personal room (OwnerID set) or the commons (OwnerID 0).
-type WorldRoom struct {
+// Room is a member's personal room (OwnerID set) or the commons (OwnerID 0).
+type Room struct {
 	ID          int
 	OwnerID     int
 	Owner       string
@@ -49,14 +49,14 @@ type WorldRoom struct {
 }
 
 // Title is the heading shown for the room: the commons' name, or the owner's name.
-func (r WorldRoom) Title() string {
-	if r.ID == WorldCommonsID {
+func (r Room) Title() string {
+	if r.ID == ChatRoomID {
 		return "The Commons"
 	}
 	return r.Owner + "'s room"
 }
 
-type WorldItem struct {
+type Item struct {
 	ID          int
 	RoomID      int
 	Slug        string
@@ -67,18 +67,18 @@ type WorldItem struct {
 	CreatedAt   time.Time
 }
 
-func (s *Session) Room(ctx context.Context, roomID int) (WorldRoom, error) {
+func (s *Session) Room(ctx context.Context, roomID int) (Room, error) {
 	if _, err := s.actor(ctx); err != nil {
-		return WorldRoom{}, err
+		return Room{}, err
 	}
-	return s.forum.store.GetWorldRoomByID(ctx, roomID)
+	return s.forum.store.GetRoomByID(ctx, roomID)
 }
 
-func (s *Session) UserRoom(ctx context.Context, username string) (WorldRoom, error) {
+func (s *Session) UserRoom(ctx context.Context, username string) (Room, error) {
 	if _, err := s.actor(ctx); err != nil {
-		return WorldRoom{}, err
+		return Room{}, err
 	}
-	return s.forum.store.GetWorldUserRoom(ctx, username)
+	return s.forum.store.GetUserRoom(ctx, username)
 }
 
 func (s *Session) SetRoomDescription(ctx context.Context, roomID int, description string) error {
@@ -86,7 +86,7 @@ func (s *Session) SetRoomDescription(ctx context.Context, roomID int, descriptio
 	if err != nil {
 		return err
 	}
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
@@ -94,10 +94,10 @@ func (s *Session) SetRoomDescription(ctx context.Context, roomID int, descriptio
 		return ErrPermissionDenied
 	}
 	description = strings.TrimSpace(description)
-	if len([]rune(description)) > WorldDescriptionMaxLength {
+	if len([]rune(description)) > DescriptionMaxLength {
 		return ErrRoomDescriptionTooLong
 	}
-	return s.forum.store.UpdateWorldRoomDescription(ctx, roomID, description)
+	return s.forum.store.UpdateRoomDescription(ctx, roomID, description)
 }
 
 // CanEnterRoom returns nil if the actor may step into the room.
@@ -106,7 +106,7 @@ func (s *Session) CanEnterRoom(ctx context.Context, roomID int) error {
 	if err != nil {
 		return err
 	}
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
@@ -118,52 +118,52 @@ func (s *Session) CreateItem(ctx context.Context, roomID int, name, description 
 	if err != nil {
 		return err
 	}
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
 	if err := s.canPlace(ctx, user, room); err != nil {
 		return err
 	}
-	existing, err := s.forum.store.ListWorldItems(ctx, roomID)
+	existing, err := s.forum.store.ListItems(ctx, roomID)
 	if err != nil {
 		return err
 	}
-	if len(existing) >= WorldMaxItemsPerRoom {
+	if len(existing) >= MaxItemsPerRoom {
 		return ErrRoomFull
 	}
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
 	slug := Slugify(name)
-	if name == "" || slug == "" || len([]rune(name)) > WorldNameMaxLength {
+	if name == "" || slug == "" || len([]rune(name)) > ItemNameMaxLength {
 		return ErrItemNameInvalid
 	}
 	if description == "" {
 		return ErrItemDescriptionEmpty
 	}
-	if len([]rune(description)) > WorldDescriptionMaxLength {
+	if len([]rune(description)) > DescriptionMaxLength {
 		return ErrItemDescriptionTooLong
 	}
-	return s.forum.store.CreateWorldItem(ctx, roomID, user.ID, name, slug, description)
+	return s.forum.store.CreateItem(ctx, roomID, user.ID, name, slug, description)
 }
 
-func (s *Session) ListItems(ctx context.Context, roomID int) ([]WorldItem, error) {
+func (s *Session) ListItems(ctx context.Context, roomID int) ([]Item, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.forum.store.GetWorldRoomByID(ctx, roomID); err != nil {
+	if _, err := s.forum.store.GetRoomByID(ctx, roomID); err != nil {
 		return nil, err
 	}
-	return s.forum.store.ListWorldItems(ctx, roomID)
+	return s.forum.store.ListItems(ctx, roomID)
 }
 
-func (s *Session) Item(ctx context.Context, roomID int, slug string) (WorldItem, error) {
+func (s *Session) Item(ctx context.Context, roomID int, slug string) (Item, error) {
 	if _, err := s.actor(ctx); err != nil {
-		return WorldItem{}, err
+		return Item{}, err
 	}
-	if _, err := s.forum.store.GetWorldRoomByID(ctx, roomID); err != nil {
-		return WorldItem{}, err
+	if _, err := s.forum.store.GetRoomByID(ctx, roomID); err != nil {
+		return Item{}, err
 	}
-	return s.forum.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	return s.forum.store.GetItemBySlug(ctx, roomID, Slugify(slug))
 }
 
 func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error {
@@ -171,18 +171,18 @@ func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error
 	if err != nil {
 		return err
 	}
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return err
 	}
-	item, err := s.forum.store.GetWorldItemBySlug(ctx, roomID, Slugify(slug))
+	item, err := s.forum.store.GetItemBySlug(ctx, roomID, Slugify(slug))
 	if err != nil {
 		return err
 	}
 	if item.CreatorID != user.ID && !room.CanManage(user) {
 		return ErrPermissionDenied
 	}
-	return s.forum.store.DeleteWorldItem(ctx, roomID, Slugify(slug))
+	return s.forum.store.DeleteItem(ctx, roomID, Slugify(slug))
 }
 
 // JoinRoom puts the actor in the room and returns the handle that holds their
@@ -194,7 +194,7 @@ func (s *Session) JoinRoom(ctx context.Context, roomID int) (*Presence, error) {
 	}
 	s.forum.admission.Lock()
 	defer s.forum.admission.Unlock()
-	room, err := s.forum.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.forum.store.GetRoomByID(ctx, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -206,11 +206,11 @@ func (s *Session) JoinRoom(ctx context.Context, roomID int) (*Presence, error) {
 	return presence, nil
 }
 
-func (s *Session) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error) {
+func (s *Session) Occupants(ctx context.Context, roomID int) ([]Occupant, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.forum.store.GetWorldRoomByID(ctx, roomID); err != nil {
+	if _, err := s.forum.store.GetRoomByID(ctx, roomID); err != nil {
 		return nil, err
 	}
 	return s.forum.hub.Occupants(roomID), nil
@@ -220,12 +220,12 @@ func (s *Session) Occupants(ctx context.Context, roomID int) ([]WorldOccupant, e
 // room. It ends when Leave is called, when the context passed to JoinRoom ends,
 // or when the occupant is evicted; Events is then closed.
 type Presence struct {
-	Events    <-chan WorldMessage
-	Occupants []WorldOccupant // who was present on arrival
+	Events    <-chan RoomEvent
+	Occupants []Occupant // who was present on arrival
 
 	session *Session
 	roomID  int
-	hub     *WorldHub
+	hub     *Hub
 	subID   uint64
 	cancel  func()
 	left    atomic.Bool
@@ -245,7 +245,7 @@ func (p *Presence) Say(ctx context.Context, body string) error {
 	if body == "" {
 		return ErrRoomMessageEmpty
 	}
-	if len([]rune(body)) > WorldMessageMaxLength {
+	if len([]rune(body)) > MessageMaxLength {
 		return ErrRoomMessageTooLong
 	}
 	for _, r := range body {
@@ -253,7 +253,7 @@ func (p *Presence) Say(ctx context.Context, body string) error {
 			return ErrRoomMessageInvalid
 		}
 	}
-	p.hub.Publish(WorldMessage{RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
+	p.hub.Publish(RoomEvent{RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
 	return nil
 }
 
@@ -267,22 +267,22 @@ func (p *Presence) Leave() {
 // is meant to be asked once Events has closed.
 func (p *Presence) Evicted() bool { return !p.left.Load() }
 
-type WorldOccupant struct {
+type Occupant struct {
 	UserID   int
 	Username string
 }
 
-// WorldEventKind says what a WorldMessage is. The zero value is a spoken line.
-type WorldEventKind int
+// RoomEventKind says what a RoomEvent is. The zero value is a spoken line.
+type RoomEventKind int
 
 const (
-	WorldEventSay WorldEventKind = iota
-	WorldEventEnter
-	WorldEventLeave
+	EventSay RoomEventKind = iota
+	EventEnter
+	EventLeave
 )
 
-type WorldMessage struct {
-	Kind      WorldEventKind
+type RoomEvent struct {
+	Kind      RoomEventKind
 	RoomID    int
 	UserID    int
 	Username  string
@@ -290,27 +290,27 @@ type WorldMessage struct {
 	Timestamp time.Time
 }
 
-type worldSubscriber struct {
-	user   WorldOccupant
-	events chan WorldMessage
+type subscriber struct {
+	user   Occupant
+	events chan RoomEvent
 	// cancel ends this subscription. It is the same once-guarded closure
 	// returned to the subscriber, so the hub can end it too.
 	cancel func()
 }
 
-// WorldHub maintains live room occupancy. Room state itself remains in storage.
-type WorldHub struct {
+// Hub maintains live room occupancy. Room state itself remains in storage.
+type Hub struct {
 	mu     sync.RWMutex
 	nextID uint64
-	rooms  map[int]map[uint64]worldSubscriber
+	rooms  map[int]map[uint64]subscriber
 }
 
-func NewWorldHub() *WorldHub {
-	return &WorldHub{rooms: make(map[int]map[uint64]worldSubscriber)}
+func NewHub() *Hub {
+	return &Hub{rooms: make(map[int]map[uint64]subscriber)}
 }
 
-func (h *WorldHub) Join(ctx context.Context, roomID int, userID int, username string) *Presence {
-	events := make(chan WorldMessage, worldEventBuffer)
+func (h *Hub) Join(ctx context.Context, roomID int, userID int, username string) *Presence {
+	events := make(chan RoomEvent, eventBuffer)
 	done := make(chan struct{})
 	var once sync.Once
 	h.mu.Lock()
@@ -318,7 +318,7 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, userID int, username st
 	subID := h.nextID
 	alreadyPresent := h.userPresentLocked(roomID, userID)
 	if h.rooms[roomID] == nil {
-		h.rooms[roomID] = make(map[uint64]worldSubscriber)
+		h.rooms[roomID] = make(map[uint64]subscriber)
 	}
 	cancel := func() {
 		once.Do(func() {
@@ -335,16 +335,16 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, userID int, username st
 			stillPresent := h.userPresentLocked(roomID, userID)
 			h.mu.Unlock()
 			if !stillPresent {
-				h.Publish(WorldMessage{Kind: WorldEventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+				h.Publish(RoomEvent{Kind: EventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
 			}
 			close(done)
 		})
 	}
-	h.rooms[roomID][subID] = worldSubscriber{user: WorldOccupant{UserID: userID, Username: username}, events: events, cancel: cancel}
+	h.rooms[roomID][subID] = subscriber{user: Occupant{UserID: userID, Username: username}, events: events, cancel: cancel}
 	occupants := h.occupantsLocked(roomID)
 	h.mu.Unlock()
 	if !alreadyPresent {
-		h.Publish(WorldMessage{Kind: WorldEventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+		h.Publish(RoomEvent{Kind: EventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
 	}
 	if ctx != nil {
 		go func() {
@@ -361,7 +361,7 @@ func (h *WorldHub) Join(ctx context.Context, roomID int, userID int, username st
 // EvictUsers removes the given users from a room, as if each had disconnected:
 // their subscriptions end, they stop receiving events, and a leave event is
 // published. Users not present are ignored.
-func (h *WorldHub) EvictUsers(roomID int, userIDs []int) {
+func (h *Hub) EvictUsers(roomID int, userIDs []int) {
 	if len(userIDs) == 0 {
 		return
 	}
@@ -382,7 +382,7 @@ func (h *WorldHub) EvictUsers(roomID int, userIDs []int) {
 	}
 }
 
-func (h *WorldHub) userPresentLocked(roomID, userID int) bool {
+func (h *Hub) userPresentLocked(roomID, userID int) bool {
 	for _, s := range h.rooms[roomID] {
 		if s.user.UserID == userID {
 			return true
@@ -391,12 +391,12 @@ func (h *WorldHub) userPresentLocked(roomID, userID int) bool {
 	return false
 }
 
-func (h *WorldHub) occupantsLocked(roomID int) []WorldOccupant {
-	byUser := make(map[int]WorldOccupant)
+func (h *Hub) occupantsLocked(roomID int) []Occupant {
+	byUser := make(map[int]Occupant)
 	for _, subscriber := range h.rooms[roomID] {
 		byUser[subscriber.user.UserID] = subscriber.user
 	}
-	occupants := make([]WorldOccupant, 0, len(byUser))
+	occupants := make([]Occupant, 0, len(byUser))
 	for _, occupant := range byUser {
 		occupants = append(occupants, occupant)
 	}
@@ -406,21 +406,21 @@ func (h *WorldHub) occupantsLocked(roomID int) []WorldOccupant {
 	return occupants
 }
 
-func (h *WorldHub) Occupants(roomID int) []WorldOccupant {
+func (h *Hub) Occupants(roomID int) []Occupant {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.occupantsLocked(roomID)
 }
 
 // Has reports whether the subscription is still in the room.
-func (h *WorldHub) Has(roomID int, subID uint64) bool {
+func (h *Hub) Has(roomID int, subID uint64) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	_, ok := h.rooms[roomID][subID]
 	return ok
 }
 
-func (h *WorldHub) Publish(message WorldMessage) {
+func (h *Hub) Publish(message RoomEvent) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, subscriber := range h.rooms[message.RoomID] {

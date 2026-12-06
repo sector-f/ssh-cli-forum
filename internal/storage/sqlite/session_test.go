@@ -9,10 +9,10 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// Users from openWorldAuthorizationStore: alice=1, bob=2, admin=3 (all with key {1}).
+// Users from openTestStore: alice=1, bob=2, admin=3 (all with key {1}).
 
 func TestAuthenticateRefusesBadLoginsAndSuspendedAccounts(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -39,7 +39,7 @@ func TestAuthenticateRefusesBadLoginsAndSuspendedAccounts(t *testing.T) {
 }
 
 func TestRecordLoginSetsLastSeen(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -54,7 +54,7 @@ func TestRecordLoginSetsLastSeen(t *testing.T) {
 }
 
 func TestMemberCanReadPublicUserProfiles(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	bob := service.NewForum(store).Session(2)
@@ -77,7 +77,7 @@ func TestMemberCanReadPublicUserProfiles(t *testing.T) {
 }
 
 func TestSessionRequiresAnActiveMember(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
@@ -96,7 +96,7 @@ func TestSessionRequiresAnActiveMember(t *testing.T) {
 		reads := map[string]error{}
 		_, reads["profiles"] = test.session.ListUserProfiles(ctx)
 		_, reads["boards"] = test.session.ListBoards(ctx)
-		_, reads["rooms"] = test.session.Room(ctx, service.WorldCommonsID)
+		_, reads["rooms"] = test.session.Room(ctx, service.ChatRoomID)
 		_, reads["conversations"] = test.session.ListConversations(ctx)
 		_, reads["me"] = test.session.Me(ctx)
 		for what, err := range reads {
@@ -108,7 +108,7 @@ func TestSessionRequiresAnActiveMember(t *testing.T) {
 }
 
 func TestAdminMethodsRefuseMembers(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	alice := service.NewForum(store).Session(1)
@@ -132,7 +132,7 @@ func TestAdminMethodsRefuseMembers(t *testing.T) {
 }
 
 func TestCreateInviteGeneratesTheCode(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	admin := service.NewForum(store).Session(3)
@@ -158,7 +158,7 @@ func TestCreateInviteGeneratesTheCode(t *testing.T) {
 }
 
 func TestSessionForRefusesSuspendedMembers(t *testing.T) {
-	store := openWorldAuthorizationStore(t)
+	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
