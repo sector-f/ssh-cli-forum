@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"reflect"
 	"strconv"
 	"strings"
@@ -236,127 +237,66 @@ func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
 }
 
 func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
-	root := rootNode()
-	admin := &sessionModel{
-		user: service.User{Role: service.RoleAdmin},
-		boards: &testBoardService{boards: []service.BoardListing{
-			{ID: 1, Slug: "general", Name: "General", Status: service.BoardActive},
-			{ID: 2, Slug: "development", Name: "Development", Status: service.BoardActive},
-		}},
-		location:       root,
-		filesystemRoot: root,
-	}
+	f := newTestForum(t)
+	check(t, f.store.CreateBoard(context.Background(), "general", "General", ""))
+	check(t, f.store.CreateBoard(context.Background(), "development", "Development", ""))
 
-	admin.execute("board list")
-	if got, want := strings.Join(admin.output, "\n"), "general/\ndevelopment/"; got != want {
+	if got, want := run(f.model("admin"), "board list"), "development/\ngeneral/"; got != want {
 		t.Fatalf("board list output = %q, want filesystem entries %q", got, want)
 	}
 }
 
 func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
-	board := service.Board{
-		ID: 1, Slug: "general", Name: "General",
-		Description: "Board description", Status: service.BoardActive,
-	}
-	boardService := &testBoardService{
-		boards: []service.BoardListing{{
-			ID: board.ID, Slug: board.Slug, Name: board.Name,
-			Description: board.Description, Status: board.Status,
-		}},
-		boardDetails: map[string]service.Board{"general": board},
-		threads: map[int][]service.ThreadListing{
-			1: {{ID: 42, Title: "Topic title"}},
-		},
-		threadDetails: map[int]service.Thread{
-			42: {
-				ID: 42, BoardID: 1, Title: "Topic title",
-				Author: service.User{Username: "alice"}, Body: "Opening post",
-			},
-		},
-		comments: map[int][]service.Comment{
-			42: {{
-				ID: 9, ThreadID: 42, Body: "A reply",
-				Author: service.User{Username: "bob"},
-			}},
-		},
-	}
-	root := rootNode()
-	member := &sessionModel{
-		user:           service.User{Role: service.RoleMember},
-		boards:         boardService,
-		location:       root,
-		filesystemRoot: root,
-	}
+	f := newTestForum(t, "alice", "bob")
+	_, topicID := addBoard(t, f, 1, 1)
+	topic := strconv.Itoa(topicID)
+	member := f.model("bob")
 
-	member.execute("show")
-	if got := strings.Join(member.output, "\n"); got != "Nothing to show at /." {
+	if got := run(member, "show"); got != "Nothing to show at /." {
 		t.Fatalf("show at root = %q, want a clear no-content message", got)
 	}
-	member.output = nil
-	member.execute("show /boards general")
-	if got, want := strings.Join(member.output, "\n"), "Error: too many arguments\nUsage: show [path]"; got != want {
+	if got, want := run(member, "show /boards general"), "Error: too many arguments\nUsage: show [path]"; got != want {
 		t.Fatalf("show with multiple arguments = %q, want %q", got, want)
 	}
-
-	member.output = nil
-	member.execute("ls")
-	if got := strings.Join(member.output, "\n"); got != "boards/\nusers/\nchat/\nself/" {
+	if got := run(member, "ls"); got != "boards/\nusers/\nchat/\nself/" {
 		t.Fatalf("ls at root = %q, want immediate boards/, users/, chat/, and self/ entries", got)
 	}
 
-	member.output = nil
-	member.execute("cd /boards")
-	if len(member.output) != 0 || member.currentLocation().Path() != "/boards" {
-		t.Fatalf("cd should only change location: output=%v path=%q", member.output, member.currentLocation().Path())
+	if got := run(member, "cd /boards"); got != "" || member.currentLocation().Path() != "/boards" {
+		t.Fatalf("cd should only change location: output=%q path=%q", got, member.currentLocation().Path())
 	}
-	member.execute("ls")
-	if got := strings.Join(member.output, "\n"); got != "general/" {
+	if got := run(member, "ls"); got != "general/" {
 		t.Fatalf("ls /boards = %q, want general/", got)
 	}
-
-	member.output = nil
-	member.execute("show")
-	boardsContent := strings.Join(member.output, "\n")
-	for _, want := range []string{"SLUG", "general", "General", "active", "Board description"} {
+	boardsContent := run(member, "show")
+	for _, want := range []string{"SLUG", "general", "General Discussion", "active", "A place for general topics."} {
 		if !strings.Contains(boardsContent, want) {
 			t.Errorf("show at /boards is missing %q:\n%s", want, boardsContent)
 		}
 	}
 
-	member.output = nil
-	member.execute("cd general")
-	if len(member.output) != 0 || member.currentLocation().Path() != "/boards/general" {
-		t.Fatalf("cd into board should not display it: output=%v path=%q", member.output, member.currentLocation().Path())
+	if got := run(member, "cd general"); got != "" || member.currentLocation().Path() != "/boards/general" {
+		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
 	}
-	member.execute("show")
-	boardContent := strings.Join(member.output, "\n")
-	for _, want := range []string{"General — Board description", "Board status: active", "ID    TOPIC", "42", "Topic title"} {
+	boardContent := run(member, "show")
+	for _, want := range []string{"General Discussion — A place for general topics.", "Board status: active", "ID    TOPIC", topic, "Topic 001"} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("show on a board is missing %q:\n%s", want, boardContent)
 		}
 	}
-
-	member.output = nil
-	member.execute("ls")
-	if got := strings.Join(member.output, "\n"); got != "42" {
-		t.Fatalf("ls in board = %q, want topic entry 42", got)
+	if got := run(member, "ls"); got != topic {
+		t.Fatalf("ls in board = %q, want topic entry %s", got, topic)
 	}
 
-	member.output = nil
-	member.execute("cd 42")
-	if len(member.output) != 0 || member.currentLocation().Path() != "/boards/general/42" {
-		t.Fatalf("cd into topic should only change location: output=%v path=%q", member.output, member.currentLocation().Path())
+	if got := run(member, "cd "+topic); got != "" || member.currentLocation().Path() != "/boards/general/"+topic {
+		t.Fatalf("cd into topic should only change location: output=%q path=%q", got, member.currentLocation().Path())
 	}
-	member.execute("show /boards/")
-	boardsContent = strings.Join(member.output, "\n")
+	boardsContent = run(member, "show /boards/")
 	if !strings.Contains(boardsContent, "SLUG") || !strings.Contains(boardsContent, "general") {
 		t.Fatalf("show /boards/ from a topic should display the board listing:\n%s", boardsContent)
 	}
-
-	member.output = nil
-	member.execute("show")
-	topicContent := strings.Join(member.output, "\n")
-	for _, want := range []string{"Topic title", "Opening post", "A reply"} {
+	topicContent := run(member, "show")
+	for _, want := range []string{"Topic 001", "Opening post", "Reply 001"} {
 		if !strings.Contains(topicContent, want) {
 			t.Errorf("show on a topic is missing %q:\n%s", want, topicContent)
 		}
@@ -364,31 +304,13 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 }
 
 func TestMemberCanListAndShowUserProfiles(t *testing.T) {
-	actor := service.User{
-		ID: 1, Username: "member", Role: service.RoleMember, Status: service.StatusActive,
-	}
-	users := &testUserSession{
-		actor: actor,
-		profiles: []service.UserProfile{{
-			Username: "alice",
-			Role:     service.RoleMember,
-			JoinedAt: actor.CreatedAt,
-		}},
-	}
-	root := rootNode()
-	member := &sessionModel{
-		user: actor, users: users,
-		location: root, filesystemRoot: root,
-	}
+	f := newTestForum(t, "alice", "bob")
+	member := f.model("bob")
 
-	member.execute("ls /users")
-	if got, want := strings.Join(member.output, "\n"), "alice/"; got != want {
+	if got, want := run(member, "ls /users"), "admin/\nalice/\nbob/"; got != want {
 		t.Fatalf("member ls /users = %q, want %q", got, want)
 	}
-
-	member.output = nil
-	member.execute("show /users/alice")
-	got := strings.Join(member.output, "\n")
+	got := run(member, "show /users/alice")
 	for _, want := range []string{"Username: alice", "Role: member", "Joined:"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("member show /users/alice is missing %q:\n%s", want, got)

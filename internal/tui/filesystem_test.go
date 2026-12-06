@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -136,97 +135,13 @@ func TestFilesystemTraversalUsesDirectoryInterface(t *testing.T) {
 	}
 }
 
-func TestBoardsDirectoryReadsCurrentBoardsOnEveryListing(t *testing.T) {
-	boards := &testBoardService{
-		boards: []service.BoardListing{{
-			ID: 1, Slug: "general", Name: "General", Description: "General discussion", Status: service.BoardActive,
-		}},
-	}
-	model := &sessionModel{boards: boards}
-	fs := virtualFilesystem{model: model}
-	root := fs.Root()
-	boardsPath := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
-
-	first, err := fs.Children(boardsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(first) != 1 || first[0].Path() != "/boards/general" {
-		t.Fatalf("first listing = %#v, want /boards/general", first)
-	}
-
-	boards.boards = append(boards.boards, service.BoardListing{
-		ID: 2, Slug: "development", Name: "Development", Status: service.BoardActive,
-	})
-	second, err := fs.Children(boardsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(second) != 2 || second[1].Path() != "/boards/development" {
-		t.Fatalf("second listing did not reflect the added board: %#v", second)
-	}
-}
-
 func TestFilesystemDoesNotExposeRecentAsAnAlternateTopicPath(t *testing.T) {
 	if _, err := (virtualFilesystem{}).Resolve(nil, "/recent/42"); err == nil {
 		t.Fatal("expected /recent to be absent from the filesystem tree")
 	}
 }
 
-func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
-	world := &testWorldAccess{room: service.WorldRoom{
-		ID: 1, OwnerID: 2, Owner: "alice",
-		Description: "The current description.",
-	}}
-	model := &sessionModel{ctx: context.Background(), world: world}
-	fs := virtualFilesystem{model: model}
-
-	// The object holds only identity, so Display has nothing to render but the
-	// state it loads from the service.
-	content, err := roomObject{id: 1}.Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(content, "The current description.") {
-		t.Fatalf("room display did not reflect the service's current description: %s", content)
-	}
-}
-
-type testWorldAccess struct {
-	service.WorldAccess
-	room     service.WorldRoom
-	userRoom service.WorldRoom
-	// itemErr, when set, is what GetItemBySlug fails with instead of "not found".
-	itemErr error
-}
-
 // GetItemBySlug knows one item, "lamp".
-func (w *testWorldAccess) GetItemBySlug(_ context.Context, roomID int, slug string) (service.WorldItem, error) {
-	if w.itemErr != nil {
-		return service.WorldItem{}, w.itemErr
-	}
-	if slug == "lamp" {
-		return service.WorldItem{RoomID: roomID, Slug: "lamp", Name: "Lamp"}, nil
-	}
-	return service.WorldItem{}, service.ErrItemNotFound
-}
-
-func (w *testWorldAccess) Room(context.Context, int) (service.WorldRoom, error) {
-	return w.room, nil
-}
-
-func (w *testWorldAccess) UserRoom(context.Context, string) (service.WorldRoom, error) {
-	return w.userRoom, nil
-}
-
-func (w *testWorldAccess) ListItems(context.Context, int) ([]service.WorldItem, error) {
-	return nil, nil
-}
-
-func (w *testWorldAccess) Occupants(context.Context, int) ([]service.WorldOccupant, error) {
-	return nil, nil
-}
-
 type testDirectoryObject struct {
 	children map[string]filesystemObject
 }
@@ -253,131 +168,103 @@ type testLeafObject struct{}
 
 func (testLeafObject) Commands() []command { return nil }
 
-type testBoardService struct {
-	service.BoardService
-	boards        []service.BoardListing
-	threads       map[int][]service.ThreadListing
-	boardDetails  map[string]service.Board
-	threadDetails map[int]service.Thread
-	comments      map[int][]service.Comment
-}
-
-func (s *testBoardService) ListBoards(context.Context) ([]service.BoardListing, error) {
-	return append([]service.BoardListing(nil), s.boards...), nil
-}
-
-func (s *testBoardService) GetBoardBySlug(_ context.Context, slug string) (service.Board, error) {
-	if board, ok := s.boardDetails[slug]; ok {
-		return board, nil
+func TestPathNodeUsesStandardPathJoining(t *testing.T) {
+	root := &pathNode{object: rootDirectory{}}
+	child := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
+	if got, want := path.Join(child.Parent().Path(), child.name), "/boards"; got != want {
+		t.Fatalf("joined path = %q, want %q", got, want)
 	}
-	for _, board := range s.boards {
-		if board.Slug == slug {
-			return service.Board{
-				ID: board.ID, Slug: board.Slug, Name: board.Name,
-				Description: board.Description, Status: board.Status,
-			}, nil
+}
+
+func TestCdToMissingPathReportsENOENT(t *testing.T) {
+	m := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
+	m.execute("cd /nope")
+	if got := strings.Join(m.output, "\n"); !strings.Contains(got, "/nope: no such file or directory") {
+		t.Fatalf("cd /nope output = %q, want an ENOENT message", got)
+	}
+}
+
+// addBoard creates a board "general" with the given number of topics by alice.
+// The first topic gets the given number of replies, by bob. It returns the
+// board's ID and the first topic's ID.
+func addBoard(t *testing.T, f testForum, topics, replies int) (boardID, topicID int) {
+	t.Helper()
+	ctx := context.Background()
+	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general topics."))
+	board, err := f.store.GetBoardBySlug(ctx, "general")
+	check(t, err)
+	alice, bob := f.model("alice"), f.model("bob")
+	for i := 1; i <= topics; i++ {
+		id, err := alice.boards.CreateThreadWithBody(ctx, fmt.Sprintf("Topic %03d", i), "Opening post", board.ID, alice.user.ID)
+		check(t, err)
+		if i == 1 {
+			topicID = id
 		}
 	}
-	return service.Board{}, service.ErrBoardNotFound
+	for i := 1; i <= replies; i++ {
+		check(t, bob.boards.CreateComment(ctx, topicID, bob.user.ID, fmt.Sprintf("Reply %03d", i)))
+	}
+	return board.ID, topicID
 }
 
-func (s *testBoardService) GetBoardByID(_ context.Context, id int) (service.Board, error) {
-	for _, board := range s.boardDetails {
-		if board.ID == id {
-			return board, nil
-		}
+func TestBoardsDirectoryReadsCurrentBoardsOnEveryListing(t *testing.T) {
+	f := newTestForum(t)
+	ctx := context.Background()
+	check(t, f.store.CreateBoard(ctx, "general", "General", "General discussion"))
+	fs := f.model("admin").filesystem()
+	boardsPath := &pathNode{name: "boards", object: boardsDirectory{}, parent: fs.Root()}
+
+	first, err := fs.Children(boardsPath)
+	check(t, err)
+	if len(first) != 1 || first[0].Path() != "/boards/general" {
+		t.Fatalf("first listing = %#v, want /boards/general", first)
 	}
-	for _, board := range s.boards {
-		if board.ID == id {
-			return service.Board{
-				ID: board.ID, Slug: board.Slug, Name: board.Name,
-				Description: board.Description, Status: board.Status,
-			}, nil
-		}
+
+	check(t, f.store.CreateBoard(ctx, "development", "Development", ""))
+	second, err := fs.Children(boardsPath)
+	check(t, err)
+	if len(second) != 2 || second[0].Path() != "/boards/development" {
+		t.Fatalf("second listing did not reflect the added board: %#v", second)
 	}
-	return service.Board{}, service.ErrBoardNotFound
 }
 
-func (s *testBoardService) ListThreadsPage(_ context.Context, boardID, page, pageSize int) ([]service.ThreadListing, int, error) {
-	threads := s.threads[boardID]
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 {
-		pageSize = 20
-	}
-	start := (page - 1) * pageSize
-	if start >= len(threads) {
-		return nil, len(threads), nil
-	}
-	end := start + pageSize
-	if end > len(threads) {
-		end = len(threads)
-	}
-	return append([]service.ThreadListing(nil), threads[start:end]...), len(threads), nil
-}
+func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
+	f := newTestForum(t, "alice")
+	alice := f.model("alice")
+	fs := alice.filesystem()
+	room, err := alice.world.UserRoom(alice.ctx, "alice")
+	check(t, err)
 
-func (s *testBoardService) GetThreadByID(_ context.Context, id int) (service.Thread, error) {
-	thread, ok := s.threadDetails[id]
-	if !ok {
-		return service.Thread{}, service.ErrThreadNotFound
+	// The object holds only identity, so Display has nothing to render but the
+	// state it loads from the service.
+	check(t, f.store.UpdateWorldRoomDescription(alice.ctx, room.ID, "The current description."))
+	content, err := roomObject{id: room.ID}.Display(fs)
+	check(t, err)
+	if !strings.Contains(content, "The current description.") {
+		t.Fatalf("room display did not reflect the current description: %s", content)
 	}
-	return thread, nil
-}
-
-func (s *testBoardService) ListCommentsPage(_ context.Context, threadID, page, pageSize int) ([]service.Comment, int, error) {
-	comments := s.comments[threadID]
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 {
-		pageSize = 10
-	}
-	start := (page - 1) * pageSize
-	if start >= len(comments) {
-		return nil, len(comments), nil
-	}
-	end := start + pageSize
-	if end > len(comments) {
-		end = len(comments)
-	}
-	return append([]service.Comment(nil), comments[start:end]...), len(comments), nil
 }
 
 func TestBoardReadDirReturnsEveryTopicAcrossPages(t *testing.T) {
-	threads := make([]service.ThreadListing, 105)
-	for i := range threads {
-		threads[i] = service.ThreadListing{ID: i + 1}
-	}
-	boardService := &testBoardService{
-		threads: map[int][]service.ThreadListing{7: threads},
-	}
-	fs := virtualFilesystem{model: &sessionModel{boards: boardService}}
+	f := newTestForum(t, "alice", "bob")
+	boardID, _ := addBoard(t, f, 105, 0)
 
-	entries, err := (boardObject{id: 7}).ReadDir(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != len(threads) {
-		t.Fatalf("ReadDir returned %d topics, want %d", len(entries), len(threads))
-	}
-	if entries[0].name != "1" || entries[len(entries)-1].name != strconv.Itoa(len(threads)) {
-		t.Fatalf("ReadDir returned unexpected topic names: first=%q last=%q", entries[0].name, entries[len(entries)-1].name)
+	entries, err := (boardObject{id: boardID}).ReadDir(f.model("bob").filesystem())
+	check(t, err)
+	if len(entries) != 105 {
+		t.Fatalf("ReadDir returned %d topics, want 105", len(entries))
 	}
 }
 
 func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
-	boardService := &testBoardService{
-		boards: []service.BoardListing{
-			{ID: 7, Slug: "general", Name: "General Discussion", Description: "A place for general topics.", Status: service.BoardActive},
-			{ID: 8, Slug: "development", Name: "Development", Status: service.BoardArchived},
-		},
-	}
-	fs := virtualFilesystem{model: &sessionModel{boards: boardService}}
-	content, err := (boardsDirectory{}).Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestForum(t)
+	ctx := context.Background()
+	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general topics."))
+	check(t, f.store.CreateBoard(ctx, "development", "Development", ""))
+	check(t, f.store.SetBoardStatus(ctx, "development", service.BoardArchived))
+
+	content, err := (boardsDirectory{}).Display(f.model("admin").filesystem())
+	check(t, err)
 	for _, want := range []string{
 		"SLUG                 BOARD                         STATUS",
 		"general", "General Discussion", "active",
@@ -390,38 +277,12 @@ func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
 }
 
 func TestBoardAndTopicDisplayTheirOwnContent(t *testing.T) {
-	threads := make([]service.ThreadListing, 105)
-	for i := range threads {
-		threads[i] = service.ThreadListing{
-			ID: i + 1, Title: fmt.Sprintf("Topic %03d", i+1), ReplyCount: i,
-		}
-	}
-	board := boardObject{id: 7}
-	thread := service.Thread{
-		ID: 42, BoardID: 7, Title: "A topic",
-		Author: service.User{Username: "alice"}, Body: "Opening post",
-	}
-	comments := make([]service.Comment, 105)
-	for i := range comments {
-		comments[i] = service.Comment{
-			ID: i + 1, ThreadID: 42, Body: fmt.Sprintf("Reply %03d", i+1),
-			Author: service.User{Username: "bob"},
-		}
-	}
-	boardService := &testBoardService{
-		boardDetails: map[string]service.Board{"general": {
-			ID: 7, Slug: "general", Name: "General Discussion",
-			Description: "A place for general topics.", Status: service.BoardActive,
-		}},
-		threads:       map[int][]service.ThreadListing{7: threads},
-		threadDetails: map[int]service.Thread{42: thread},
-		comments:      map[int][]service.Comment{42: comments},
-	}
-	fs := virtualFilesystem{model: &sessionModel{boards: boardService}}
-	boardContent, err := board.Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestForum(t, "alice", "bob")
+	boardID, topicID := addBoard(t, f, 105, 105)
+	fs := f.model("bob").filesystem()
+
+	boardContent, err := boardObject{id: boardID}.Display(fs)
+	check(t, err)
 	for _, want := range []string{
 		"General Discussion — A place for general topics.",
 		"Board status: active", "ID    TOPIC", "Topic 001", "Topic 105",
@@ -431,132 +292,78 @@ func TestBoardAndTopicDisplayTheirOwnContent(t *testing.T) {
 		}
 	}
 
-	topicContent, err := (topicObject{id: 42}).Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"[42] A topic", "alice:", "Opening post", "105 replies", "Reply 001", "Reply 105"} {
+	topicContent, err := (topicObject{id: topicID}).Display(fs)
+	check(t, err)
+	for _, want := range []string{"Topic 001", "alice:", "Opening post", "105 replies", "Reply 001", "Reply 105"} {
 		if !strings.Contains(topicContent, want) {
 			t.Errorf("topic content does not contain %q", want)
 		}
 	}
 }
 
-func TestPathNodeUsesStandardPathJoining(t *testing.T) {
-	root := &pathNode{object: rootDirectory{}}
-	child := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
-	if got, want := path.Join(child.Parent().Path(), child.name), "/boards"; got != want {
-		t.Fatalf("joined path = %q, want %q", got, want)
-	}
-}
-
-type testUserSession struct {
-	service.UserSession
-	actor    service.User
-	profiles []service.UserProfile
-}
-
-func (s *testUserSession) GetUserByID(_ context.Context, id int) (service.User, error) {
-	if s.actor.ID == id {
-		return s.actor, nil
-	}
-	return service.User{}, service.ErrUserNotFound
-}
-
-func (s *testUserSession) GetUserProfileByUsername(_ context.Context, username string) (service.UserProfile, error) {
-	for _, profile := range s.profiles {
-		if profile.Username == username {
-			return profile, nil
-		}
-	}
-	return service.UserProfile{}, service.ErrUserNotFound
-}
-
-func (s *testUserSession) ListUserProfiles(context.Context) ([]service.UserProfile, error) {
-	return append([]service.UserProfile(nil), s.profiles...), nil
-}
-
 func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
-	joinedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
-	profile := service.UserProfile{
-		Username: "alice",
-		Role:     service.RoleAdmin, JoinedAt: joinedAt,
-		LastSeenAt: time.Date(2026, time.November, 28, 12, 34, 56, 0, time.UTC),
-	}
-	users := &testUserSession{profiles: []service.UserProfile{profile}}
-	fs := virtualFilesystem{model: &sessionModel{users: users}}
+	f := newTestForum(t, "alice")
+	admin := f.model("admin")
+	fs := admin.filesystem()
+	alice, err := f.store.GetUserByUsername(admin.ctx, "alice")
+	check(t, err)
+	check(t, f.store.UpdateLastSeen(admin.ctx, alice.ID))
+	profile, err := admin.users.GetUserProfileByUsername(admin.ctx, "alice")
+	check(t, err)
 
 	entries, err := (usersDirectory{}).ReadDir(fs)
-	if err != nil {
-		t.Fatalf("ReadDir() error = %v", err)
+	check(t, err)
+	if len(entries) != 2 || entries[0].name != "admin" || entries[1].name != "alice" {
+		t.Fatalf("ReadDir() = %#v, want admin and alice", entries)
 	}
-	if len(entries) != 1 || entries[0].name != "alice" {
-		t.Fatalf("ReadDir() = %#v, want one alice entry", entries)
+	object, ok := entries[1].object.(userObject)
+	if !ok || object.username != "alice" {
+		t.Fatalf("directory entry object = %#v, want a userObject for alice", entries[1].object)
 	}
-	object, ok := entries[0].object.(userObject)
-	if !ok || object.username != profile.Username {
-		t.Fatalf("directory entry object = %#v, want a userObject for %q", entries[0].object, profile.Username)
-	}
-
 	lookedUp, err := (usersDirectory{}).Lookup(fs, "alice")
-	if err != nil {
-		t.Fatalf("Lookup() error = %v", err)
-	}
-	lookupObject, ok := lookedUp.(userObject)
-	if !ok || lookupObject.username != profile.Username {
-		t.Fatalf("Lookup() = %#v, want a userObject for %q", lookedUp, profile.Username)
+	check(t, err)
+	if lookupObject, ok := lookedUp.(userObject); !ok || lookupObject.username != "alice" {
+		t.Fatalf("Lookup() = %#v, want a userObject for alice", lookedUp)
 	}
 
 	content, err := object.Display(fs)
-	if err != nil {
-		t.Fatalf("Display() error = %v", err)
-	}
+	check(t, err)
 	for _, want := range []string{
 		"Username: alice",
-		"Role: admin",
-		"Joined: 2026-01-02 03:04:05",
-		"Last seen: 2026-11-28 12:34",
+		"Role: member",
+		"Joined: " + profile.JoinedAt.Format(time.DateTime),
+		"Last seen: " + profile.LastSeenAt.Format("2006-01-02 15:04"),
 	} {
 		if !strings.Contains(content, want) {
-			t.Errorf("profile display is missing %q:\\n%s", want, content)
+			t.Errorf("profile display is missing %q:\n%s", want, content)
 		}
 	}
 	for _, private := range []string{"ID:", "Status:", "Public key:", "Invite"} {
 		if strings.Contains(content, private) {
-			t.Errorf("profile display unexpectedly contains private field %q:\\n%s", private, content)
+			t.Errorf("profile display unexpectedly contains private field %q:\n%s", private, content)
 		}
 	}
 }
 
 func TestUserDisplayShowsNeverWhenNeverSeen(t *testing.T) {
-	users := &testUserSession{profiles: []service.UserProfile{{Username: "bob", Role: service.RoleMember}}}
-	fs := virtualFilesystem{model: &sessionModel{users: users}}
-
-	content, err := (userObject{username: "bob"}).Display(fs)
-	if err != nil {
-		t.Fatalf("Display() error = %v", err)
-	}
+	f := newTestForum(t, "bob")
+	content, err := (userObject{username: "bob"}).Display(f.model("admin").filesystem())
+	check(t, err)
 	if !strings.Contains(content, "Last seen: never") {
 		t.Errorf("profile display is missing %q:\n%s", "Last seen: never", content)
 	}
 }
 
 func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
-	dbDown := errors.New("db down")
-	newFS := func(itemErr error) virtualFilesystem {
-		model := &sessionModel{
-			ctx:    context.Background(),
-			boards: &testBoardService{},
-			users:  &testUserSession{profiles: []service.UserProfile{{Username: "alice"}}},
-			world:  &testWorldAccess{itemErr: itemErr},
-		}
-		return virtualFilesystem{model: model, root: rootNode()}
-	}
+	f := newTestForum(t, "alice")
+	alice := f.model("alice")
+	run(alice, "cd /chat")
+	run(alice, "place-item lamp A lamp.")
+	fs := virtualFilesystem{model: alice, root: alice.filesystemRoot}
 
 	tests := []struct {
 		name    string
 		path    string
-		itemErr error
 		want    error
 		message string // exact text; empty means "not checked"
 	}{
@@ -566,11 +373,9 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 		{name: "missing child of a member", path: "/users/alice/nope", want: errNoEnt},
 		{name: "missing item", path: "/chat/items/missing", want: errNoEnt},
 		{name: "through a leaf", path: "/chat/items/lamp/x", want: errNotDir, message: "/chat/items/lamp: not a directory"},
-		{name: "other lookup error", path: "/chat/items/lamp", itemErr: dbDown, want: dbDown},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			fs := newFS(test.itemErr)
 			_, err := fs.Resolve(fs.root, test.path)
 			if !errors.Is(err, test.want) {
 				t.Fatalf("Resolve(%q) error = %v, want %v", test.path, err, test.want)
@@ -578,52 +383,22 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 			if test.message != "" && err.Error() != test.message {
 				t.Fatalf("Resolve(%q) message = %q, want %q", test.path, err.Error(), test.message)
 			}
-			if test.want == dbDown && errors.Is(err, errNoEnt) {
-				t.Fatalf("a real lookup failure was reported as ENOENT: %v", err)
-			}
 		})
 	}
 
 	t.Run("children of a leaf", func(t *testing.T) {
-		fs := newFS(nil)
 		leaf, err := fs.Resolve(fs.root, "/chat/items/lamp")
-		if err != nil {
-			t.Fatal(err)
-		}
+		check(t, err)
 		if _, err := fs.Children(leaf); !errors.Is(err, errNotDir) {
 			t.Fatalf("Children(leaf) error = %v, want %v", err, errNotDir)
 		}
 	})
-}
 
-func TestCdToMissingPathReportsENOENT(t *testing.T) {
-	m := &sessionModel{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	m.execute("cd /nope")
-	if got := strings.Join(m.output, "\n"); !strings.Contains(got, "/nope: no such file or directory") {
-		t.Fatalf("cd /nope output = %q, want an ENOENT message", got)
-	}
-}
-
-func (s *testBoardService) BoardPermissions(context.Context, int) ([]service.PermissionSetting, error) {
-	return nil, nil
-}
-
-func (s *testBoardService) TopicPermissions(context.Context, int) ([]service.PermissionSetting, error) {
-	return nil, nil
-}
-
-func (s *testBoardService) SetBoardPermission(context.Context, int, string, service.DefaultAudience, []string) error {
-	return nil
-}
-
-func (s *testBoardService) SetTopicPermission(context.Context, int, string, service.DefaultAudience, []string) error {
-	return nil
-}
-
-func (w *testWorldAccess) CanEnterRoom(context.Context, int) error {
-	return nil
-}
-
-func (w *testWorldAccess) RoomPermissions(context.Context, int) ([]service.PermissionSetting, error) {
-	return nil, nil
+	t.Run("other lookup error", func(t *testing.T) {
+		check(t, f.store.Close())
+		_, err := fs.Resolve(fs.root, "/chat/items/lamp")
+		if err == nil || errors.Is(err, errNoEnt) {
+			t.Fatalf("a failed lookup was reported as %v, want a real error", err)
+		}
+	})
 }

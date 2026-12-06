@@ -73,3 +73,10 @@ func compose(m *sessionModel, lines ...string) string {
 	}
 	return strings.Join(m.output, "\n")
 }
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
