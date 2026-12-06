@@ -80,6 +80,7 @@ func TestPermissionSetsHaveDistinctObjectTypes(t *testing.T) {
 	for _, objectType := range []string{
 		Board{}.Permissions().ObjectType,
 		Thread{}.Permissions().ObjectType,
+		WorldRoom{}.Permissions().ObjectType,
 	} {
 		if seen[objectType] {
 			t.Errorf("two permission sets store their rules as %q", objectType)

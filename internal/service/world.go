@@ -16,6 +16,7 @@ var (
 	ErrRoomDescriptionTooLong = errors.New("room description is too long")
 	ErrRoomFull               = errors.New("this room is full")
 	ErrRoomClosed             = errors.New("only the room's owner can place items here")
+	ErrRoomEntryDenied        = errors.New("you may not enter this room")
 	ErrItemNotFound           = errors.New("item not found")
 	ErrItemExists             = errors.New("an item with that name already exists")
 	ErrItemNameInvalid        = errors.New("item name is invalid")
@@ -42,6 +43,8 @@ var nextWorldSessionID atomic.Uint64
 
 // WorldRoom is a member's personal room (OwnerID set) or the commons (OwnerID 0).
 type WorldRoom struct {
+	permissionRules // filled by WorldSession.roomByID
+
 	ID          int
 	OwnerID     int
 	Owner       string
@@ -57,6 +60,25 @@ func (r WorldRoom) Title() string {
 	}
 	return r.Owner + "'s room"
 }
+
+var roomEnter = Permission[WorldRoom]{
+	Key:   "enter",
+	Label: "Who may enter this room",
+	// The commons has OwnerID 0, which no real user has.
+	Privileged: func(r WorldRoom, u User) bool { return u.ID == r.OwnerID },
+	Deny:       ErrRoomEntryDenied,
+}
+
+var roomPermissions = PermissionSet[WorldRoom]{
+	ObjectType: "room",
+	Perms:      []Permission[WorldRoom]{roomEnter},
+}
+
+// Permissions returns the permissions every room has.
+func (WorldRoom) Permissions() PermissionSet[WorldRoom] { return roomPermissions }
+
+// CanEnter reports whether user may step into the room.
+func (r WorldRoom) CanEnter(user User) error { return roomEnter.Check(r, user) }
 
 type WorldItem struct {
 	ID          int
@@ -88,6 +110,9 @@ type WorldAccess interface {
 	ListItems(ctx context.Context, roomID int) ([]WorldItem, error)
 	GetItemBySlug(ctx context.Context, roomID int, slug string) (WorldItem, error)
 	DeleteItem(ctx context.Context, roomID int, slug string) error
+	CanEnterRoom(ctx context.Context, roomID int) error
+	RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error)
+	SetRoomPermission(ctx context.Context, roomID int, key string, base DefaultAudience, except []string) error
 	JoinRoom(ctx context.Context, roomID int) (WorldSubscription, error)
 	Occupants(ctx context.Context, roomID int) ([]WorldOccupant, error)
 	Say(ctx context.Context, roomID int, body string) error
@@ -148,9 +173,7 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 	if err != nil {
 		return err
 	}
-	// The commons has no owner (OwnerID 0, real user ids start at 1), so only
-	// administrators may describe it.
-	if err := requireRoomOwnerOrAdmin(user, room); err != nil {
+	if err := room.CanManage(user); err != nil {
 		return err
 	}
 	description = strings.TrimSpace(description)
@@ -160,8 +183,60 @@ func (s *WorldSession) SetRoomDescription(ctx context.Context, roomID int, descr
 	return s.store.UpdateWorldRoomDescription(ctx, roomID, description)
 }
 
+// roomByID loads a room together with its permission rules, so the result can
+// answer CanEnter.
 func (s *WorldSession) roomByID(ctx context.Context, roomID int) (WorldRoom, error) {
-	return s.store.GetWorldRoomByID(ctx, roomID)
+	room, err := s.store.GetWorldRoomByID(ctx, roomID)
+	if err != nil {
+		return WorldRoom{}, err
+	}
+	room.rules, err = s.permissions.RulesFor(ctx, roomPermissions.ObjectType, roomID)
+	if err != nil {
+		return WorldRoom{}, err
+	}
+	return room, nil
+}
+
+// CanEnterRoom returns nil if the actor may step into the room.
+func (s *WorldSession) CanEnterRoom(ctx context.Context, roomID int) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	return room.CanEnter(user)
+}
+
+// RoomPermissions lists a room's permissions and their current rules. Any active
+// member may read them; changing them needs the manage right.
+func (s *WorldSession) RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error) {
+	if _, err := s.actor(ctx); err != nil {
+		return nil, err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	return permissionSettings(ctx, s.users, room.Permissions(), room)
+}
+
+// SetRoomPermission changes one of a room's rules.
+func (s *WorldSession) SetRoomPermission(ctx context.Context, roomID int, key string, base DefaultAudience, except []string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if err := room.CanManage(user); err != nil {
+		return err
+	}
+	return setPermission(ctx, s.permissions, s.users, room.Permissions(), roomID, key, base, except)
 }
 
 func (s *WorldSession) CreateItem(ctx context.Context, roomID int, name, description string) error {
@@ -241,7 +316,11 @@ func (s *WorldSession) JoinRoom(ctx context.Context, roomID int) (WorldSubscript
 	if err != nil {
 		return WorldSubscription{}, err
 	}
-	if _, err := s.roomByID(ctx, roomID); err != nil {
+	room, err := s.roomByID(ctx, roomID)
+	if err != nil {
+		return WorldSubscription{}, err
+	}
+	if err := room.CanEnter(user); err != nil {
 		return WorldSubscription{}, err
 	}
 	return s.hub.Join(ctx, roomID, s.sessionID, user.ID, user.Username), nil

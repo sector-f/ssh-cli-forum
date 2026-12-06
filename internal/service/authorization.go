@@ -82,14 +82,16 @@ func ValidateAccountAccess(role, status string) error {
 	return ValidateUserRole(role)
 }
 
-// requireRoomOwnerOrAdmin centralizes the authorization rule for managing a
-// room: a recognized account may manage a room it owns, and the admin capability
-// may manage any room. An unknown or cleared role is denied.
-func requireRoomOwnerOrAdmin(user User, room WorldRoom) error {
+// CanManage reports whether user may manage the room: describe it and change its
+// permissions. A recognized account may manage a room it owns, and the admin
+// capability may manage any room. An unknown or cleared role is denied. The
+// commons has no owner (OwnerID 0, real user ids start at 1), so only
+// administrators manage it.
+func (r WorldRoom) CanManage(user User) error {
 	if ValidateUserRole(user.Role) != nil {
 		return ErrPermissionDenied
 	}
-	if room.OwnerID == user.ID || user.HasCapability(CapabilityAdmin) {
+	if r.OwnerID == user.ID || user.HasCapability(CapabilityAdmin) {
 		return nil
 	}
 	return ErrPermissionDenied
@@ -101,7 +103,7 @@ func requireCanPlaceItem(user User, room WorldRoom) error {
 	if room.Open && ValidateUserRole(user.Role) == nil {
 		return nil
 	}
-	if requireRoomOwnerOrAdmin(user, room) != nil {
+	if room.CanManage(user) != nil {
 		return ErrRoomClosed
 	}
 	return nil
@@ -112,7 +114,7 @@ func requireCanRemoveItem(user User, room WorldRoom, item WorldItem) error {
 	if item.CreatorID == user.ID {
 		return nil
 	}
-	return requireRoomOwnerOrAdmin(user, room)
+	return room.CanManage(user)
 }
 
 // Deletion is fixed policy, not a configurable Permission: the author or an

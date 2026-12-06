@@ -52,7 +52,7 @@ func TestUserHasExplicitCapabilities(t *testing.T) {
 	}
 }
 
-func TestRequireRoomOwnerOrAdmin(t *testing.T) {
+func TestRoomCanManage(t *testing.T) {
 	room := WorldRoom{ID: 1, OwnerID: 10}
 	tests := []struct {
 		name string
@@ -68,9 +68,9 @@ func TestRequireRoomOwnerOrAdmin(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := requireRoomOwnerOrAdmin(test.user, room)
+			err := room.CanManage(test.user)
 			if !errors.Is(err, test.want) {
-				t.Fatalf("requireRoomOwnerOrAdmin() error = %v, want %v", err, test.want)
+				t.Fatalf("CanManage() error = %v, want %v", err, test.want)
 			}
 		})
 	}

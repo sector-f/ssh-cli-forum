@@ -605,3 +605,11 @@ func (s *testBoardService) SetBoardPermission(context.Context, int, string, serv
 func (s *testBoardService) SetTopicPermission(context.Context, int, string, service.DefaultAudience, []string) error {
 	return nil
 }
+
+func (w *testWorldAccess) CanEnterRoom(context.Context, int) error {
+	return nil
+}
+
+func (w *testWorldAccess) RoomPermissions(context.Context, int) ([]service.PermissionSetting, error) {
+	return nil, nil
+}

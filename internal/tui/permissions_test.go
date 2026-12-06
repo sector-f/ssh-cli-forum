@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -171,4 +172,64 @@ func TestAccessCompletion(t *testing.T) {
 	if got := strings.Join(admin.completionCandidates([]string{"access", "post"}, "e"), " "); got != "everyone everyone-except" {
 		t.Errorf("audience words = %q, want %q", got, "everyone everyone-except")
 	}
+}
+
+func TestAccessClosesARoom(t *testing.T) {
+	f := newPermissionsFixture(t)
+	alice, bob, admin := f.login("alice"), f.login("bob"), f.login("admin")
+	const room = "/users/alice/room"
+
+	run(alice, "cd /self/room")
+	if got, want := run(alice, "access enter nobody"), "Who may enter this room: closed."; got != want {
+		t.Fatalf("access enter nobody = %q, want %q", got, want)
+	}
+
+	for _, line := range []string{"cd " + room, "cd " + room + "/items", "ls " + room, "show " + room} {
+		expectOutput(t, "stranger's "+line, run(bob, line), service.ErrRoomEntryDenied.Error())
+	}
+	if got := bob.currentLocation().Path(); got != "/" {
+		t.Errorf("a refused cd moved the stranger to %s", got)
+	}
+	// The entry is still listed in the parent: listing it doesn't step onto it.
+	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room/")
+
+	roomID := alice.worldRoomIDAt(t, room)
+	if _, err := bob.world.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
+		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
+	}
+	for name, model := range map[string]*sessionModel{"owner": alice, "administrator": admin} {
+		expectOutput(t, name+"'s show", run(model, "show "+room), "Who may enter this room: closed.")
+	}
+
+	run(alice, "access enter everyone")
+	run(bob, "cd "+room)
+	if got := bob.currentLocation().Path(); got != room {
+		t.Errorf("after reopening, stranger is at %s, want %s", got, room)
+	}
+	expectOutput(t, "visitor setting a rule", run(bob, "access enter nobody"), service.ErrPermissionDenied.Error())
+}
+
+// The commons has no owner (OwnerID 0), so nobody may pass its rule as owner.
+func TestCommonsEntry(t *testing.T) {
+	f := newPermissionsFixture(t)
+	bob, admin := f.login("bob"), f.login("admin")
+
+	if err := bob.world.CanEnterRoom(bob.ctx, service.WorldCommonsID); err != nil {
+		t.Fatalf("commons is closed by default: %v", err)
+	}
+	run(admin, "cd /chat")
+	run(admin, "access enter nobody")
+	expectOutput(t, "member's cd", run(bob, "cd /chat"), service.ErrRoomEntryDenied.Error())
+	if err := admin.world.CanEnterRoom(admin.ctx, service.WorldCommonsID); err != nil {
+		t.Errorf("administrator was refused: %v", err)
+	}
+}
+
+func (m *sessionModel) worldRoomIDAt(t *testing.T, path string) int {
+	t.Helper()
+	node, err := m.filesystem().Resolve(m.currentLocation(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return node.object.(roomObject).id
 }

@@ -101,12 +101,22 @@ type permissioned interface {
 	SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error
 }
 
+// enterable is an optional interface for an object that decides who may navigate
+// onto it. Resolve consults it, so whatever it refuses can't be reached by cd,
+// ls, show or path completion.
+type enterable interface {
+	filesystemObject
+	CanEnter(virtualFilesystem) error
+}
+
 var (
 	_ staticDirectory = (*rootDirectory)(nil)
 
 	_ staticDirectory          = (*roomObject)(nil)
 	_ displayable              = (*roomObject)(nil)
 	_ inheritedCommandProvider = (*roomObject)(nil)
+	_ permissioned             = (*roomObject)(nil)
+	_ enterable                = (*roomObject)(nil)
 
 	_ directory   = (*itemsDirectory)(nil)
 	_ displayable = (*itemObject)(nil)
@@ -351,6 +361,30 @@ func (roomObject) Commands() []command { return roomCommands() }
 
 func (roomObject) InheritedCommands() []command { return roomCommands() }
 
+func (r roomObject) CanEnter(fs virtualFilesystem) error {
+	world, err := fs.worldSession()
+	if err != nil {
+		return err
+	}
+	return world.CanEnterRoom(fs.model.ctx, r.id)
+}
+
+func (r roomObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+	world, err := fs.worldSession()
+	if err != nil {
+		return nil, err
+	}
+	return world.RoomPermissions(fs.model.ctx, r.id)
+}
+
+func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service.DefaultAudience, except []string) error {
+	world, err := fs.worldSession()
+	if err != nil {
+		return err
+	}
+	return world.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
+}
+
 func (r roomObject) Children() []filesystemEntry {
 	return []filesystemEntry{
 		{name: "items", object: itemsDirectory{roomID: r.id}},
@@ -375,12 +409,18 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 
+	settings, err := r.Permissions(fs)
+	if err != nil {
+		return "", err
+	}
+
 	var content strings.Builder
 	title := room.Title()
 	fmt.Fprintf(&content, "%s\n%s\n", title, strings.Repeat("-", len([]rune(title))))
 	if room.Description != "" {
 		fmt.Fprintf(&content, "%s\n", room.Description)
 	}
+	writePermissions(&content, settings)
 	content.WriteString("\nItems:\n")
 	if len(items) == 0 {
 		content.WriteString("  (none)\n")
@@ -931,6 +971,11 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 			}
 			if err != nil {
 				return nil, err
+			}
+			if gate, ok := object.(enterable); ok {
+				if err := gate.CanEnter(fs); err != nil {
+					return nil, fmt.Errorf("%s: %w", path.Join(current.Path(), component), err)
+				}
 			}
 			current = &pathNode{name: component, object: object, parent: current}
 		}
