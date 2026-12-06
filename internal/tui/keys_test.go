@@ -1,30 +1,20 @@
 package tui
 
 import (
-	"context"
 	"testing"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func newKeyTestModel() *sessionModel {
-	input := textinput.New()
-	input.Focus()
-	return &sessionModel{
-		ctx:      context.Background(),
-		user:     service.User{ID: 1, Username: "alice", Role: service.RoleMember, Status: service.StatusActive},
-		location: rootNode(),
-		input:    input,
-	}
+func newKeyTestModel(t *testing.T) *sessionModel {
+	return newTestForum(t, "alice").model("alice")
 }
 
 // Text that spells a key's name must be typed, not treated as that key. This
 // arrives as one KeyRunes message on a non-bracketed paste or a laggy link.
 func TestKeyNameTypedAsTextIsNotAKeypress(t *testing.T) {
 	for _, word := range []string{"enter", "tab", "up", "down", "ctrl+c"} {
-		m := newKeyTestModel()
+		m := newKeyTestModel(t)
 		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(word)})
 		if m.input.Value() != word {
 			t.Errorf("%q: input = %q, want the text typed", word, m.input.Value())
@@ -41,7 +31,7 @@ func TestKeyNameTypedAsTextIsNotAKeypress(t *testing.T) {
 }
 
 func TestEnterKeySubmitsTheLine(t *testing.T) {
-	m := newKeyTestModel()
+	m := newKeyTestModel(t)
 	m.input.SetValue("help")
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if m.input.Value() != "" {

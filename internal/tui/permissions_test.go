@@ -3,88 +3,37 @@ package tui
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
-	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
 )
 
-// permissionsFixture is a real store with an administrator, the members alice,
-// bob and carol, and a board "general" holding one topic by alice.
+// permissionsFixture is a test forum with the members alice, bob and carol and
+// a board "general" holding one topic by alice.
 type permissionsFixture struct {
-	t       *testing.T
-	store   *sqlite.Store
-	world   *service.WorldService
+	testForum
 	topicID string
 }
 
 func newPermissionsFixture(t *testing.T) permissionsFixture {
 	t.Helper()
-	store, err := sqlite.Open(filepath.Join(t.TempDir(), "permissions.db"))
+	f := newTestForum(t, "alice", "bob", "carol")
+	ctx := context.Background()
+	if err := f.store.CreateBoard(ctx, "general", "General", ""); err != nil {
+		t.Fatal(err)
+	}
+	alice := f.model("alice")
+	board, err := alice.boards.GetBoardBySlug(ctx, "general")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { store.Close() })
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx := context.Background()
-	must(store.Migrate())
-	must(store.BootstrapAdmin(ctx, "admin", []byte("admin-key")))
-	for _, name := range []string{"alice", "bob", "carol"} {
-		must(store.CreateInvite(ctx, name+"-invite", time.Now().Add(time.Hour)))
-		must(store.CreateUser(ctx, name, []byte(name+"-key"), name+"-invite", service.RoleMember))
-	}
-	must(store.CreateBoard(ctx, "general", "General", ""))
-
-	f := permissionsFixture{t: t, store: store, world: service.NewWorldService(store, store, store)}
-	alice := f.login("alice")
-	board, err := alice.boards.GetBoardBySlug(ctx, "general")
-	must(err)
 	topicID, err := alice.boards.CreateThreadWithBody(ctx, "Topic", "Body", board.ID, alice.user.ID)
-	must(err)
-	f.topicID = strconv.Itoa(topicID)
-	return f
-}
-
-// login returns a session model for one user, standing at the root.
-func (f permissionsFixture) login(username string) *sessionModel {
-	f.t.Helper()
-	ctx := context.Background()
-	user, err := f.store.GetUserByUsername(ctx, username)
 	if err != nil {
-		f.t.Fatal(err)
+		t.Fatal(err)
 	}
-	session := service.NewSession(user.ID, f.store, f.store, f.store)
-	root := &pathNode{object: rootDirectory{currentUsername: username}}
-	return &sessionModel{
-		ctx: ctx, user: user, users: session, boards: session, world: f.world.NewSession(user.ID),
-		location: root, filesystemRoot: root, input: textinput.New(),
-	}
-}
-
-// run executes one command line and returns what it printed.
-func run(m *sessionModel, line string) string {
-	m.output = nil
-	m.execute(line)
-	return strings.Join(m.output, "\n")
-}
-
-// compose types lines into an open composition and returns what that printed.
-func compose(m *sessionModel, lines ...string) string {
-	m.output = nil
-	for _, line := range lines {
-		m.handleComposition(line)
-	}
-	return strings.Join(m.output, "\n")
+	return permissionsFixture{testForum: f, topicID: strconv.Itoa(topicID)}
 }
 
 func expectOutput(t *testing.T, what, got, want string) {
@@ -96,7 +45,7 @@ func expectOutput(t *testing.T, what, got, want string) {
 
 func TestAccessClosesABoard(t *testing.T) {
 	f := newPermissionsFixture(t)
-	admin, bob := f.login("admin"), f.login("bob")
+	admin, bob := f.model("admin"), f.model("bob")
 	run(admin, "cd /boards/general")
 	run(bob, "cd /boards/general")
 
@@ -123,7 +72,7 @@ func TestAccessClosesABoard(t *testing.T) {
 
 func TestAccessLocksATopic(t *testing.T) {
 	f := newPermissionsFixture(t)
-	admin, bob := f.login("admin"), f.login("bob")
+	admin, bob := f.model("admin"), f.model("bob")
 	run(admin, "cd /boards/general/"+f.topicID)
 	run(bob, "cd /boards/general/"+f.topicID)
 
@@ -139,7 +88,7 @@ func TestAccessLocksATopic(t *testing.T) {
 
 func TestAccessRefusals(t *testing.T) {
 	f := newPermissionsFixture(t)
-	admin, bob := f.login("admin"), f.login("bob")
+	admin, bob := f.model("admin"), f.model("bob")
 
 	if got, want := run(admin, "access"), "This location has no configurable permissions."; got != want {
 		t.Errorf("access at the root = %q, want %q", got, want)
@@ -161,7 +110,7 @@ func TestAccessRefusals(t *testing.T) {
 
 func TestAccessCompletion(t *testing.T) {
 	f := newPermissionsFixture(t)
-	admin := f.login("admin")
+	admin := f.model("admin")
 	if got := displayCompletionCandidates(admin.completionOptions([]string{"access"}, "")); len(got) != 0 {
 		t.Errorf("permission keys at the root = %v, want none", got)
 	}
@@ -180,7 +129,7 @@ func TestAccessCompletion(t *testing.T) {
 
 func TestAccessClosesARoom(t *testing.T) {
 	f := newPermissionsFixture(t)
-	alice, bob, admin := f.login("alice"), f.login("bob"), f.login("admin")
+	alice, bob, admin := f.model("alice"), f.model("bob"), f.model("admin")
 	const room = "/users/alice/room"
 
 	run(alice, "cd /self/room")
@@ -216,7 +165,7 @@ func TestAccessClosesARoom(t *testing.T) {
 // The commons has no owner (OwnerID 0), so nobody may pass its rule as owner.
 func TestCommonsEntry(t *testing.T) {
 	f := newPermissionsFixture(t)
-	bob, admin := f.login("bob"), f.login("admin")
+	bob, admin := f.model("bob"), f.model("admin")
 
 	if err := bob.world.CanEnterRoom(bob.ctx, service.WorldCommonsID); err != nil {
 		t.Fatalf("commons is closed by default: %v", err)
@@ -240,7 +189,7 @@ func (m *sessionModel) worldRoomIDAt(t *testing.T, path string) int {
 
 func TestAccessControlsItemPlacement(t *testing.T) {
 	f := newPermissionsFixture(t)
-	alice, bob, admin := f.login("alice"), f.login("bob"), f.login("admin")
+	alice, bob, admin := f.model("alice"), f.model("bob"), f.model("admin")
 	run(alice, "cd /self/room")
 	run(bob, "cd /users/alice/room")
 	run(admin, "cd /users/alice/room")
@@ -263,7 +212,7 @@ func TestAccessControlsItemPlacement(t *testing.T) {
 
 func TestAccessEveryoneExcept(t *testing.T) {
 	f := newPermissionsFixture(t)
-	alice, bob, carol, admin := f.login("alice"), f.login("bob"), f.login("carol"), f.login("admin")
+	alice, bob, carol, admin := f.model("alice"), f.model("bob"), f.model("carol"), f.model("admin")
 	const room = "/users/alice/room"
 
 	run(alice, "cd /self/room")
@@ -283,7 +232,7 @@ func TestAccessEveryoneExcept(t *testing.T) {
 
 func TestAccessOnly(t *testing.T) {
 	f := newPermissionsFixture(t)
-	alice, bob, admin := f.login("alice"), f.login("bob"), f.login("admin")
+	alice, bob, admin := f.model("alice"), f.model("bob"), f.model("admin")
 	for _, model := range []*sessionModel{alice, bob, admin} {
 		run(model, "cd /boards/general")
 	}
@@ -306,7 +255,7 @@ func TestAccessOnly(t *testing.T) {
 
 func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
 	f := newPermissionsFixture(t)
-	admin := f.login("admin")
+	admin := f.model("admin")
 	run(admin, "cd /boards/general")
 
 	for _, before := range [][]string{

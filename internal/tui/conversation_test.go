@@ -6,63 +6,37 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// testConversationAccess is a fake for a viewer (alice) with three conversations:
-// 1 with bob, 2 with carol, 3 with bob.
-type testConversationAccess struct {
-	service.ConversationAccess
-	all      []service.ConversationListing
-	messages []service.ConversationMessage
-	started  []string
-	sent     []sentMessage
+// newConversationForum gives alice three conversations: 1 with bob (alice asks
+// "Fancy lunch?", bob answers "Sure."), 2 with carol and 3 with bob.
+func newConversationForum(t *testing.T) testForum {
+	t.Helper()
+	f := newTestForum(t, "alice", "bob", "carol", "alicia")
+	ctx := context.Background()
+	alice, bob := f.conversations.NewSession(f.model("alice").user.ID), f.conversations.NewSession(f.model("bob").user.ID)
+	id, err := alice.StartConversation(ctx, "bob", "Lunch", "Fancy lunch?")
+	check(t, err)
+	check(t, bob.SendMessage(ctx, id, "Sure."))
+	_, err = alice.StartConversation(ctx, "carol", "Hi carol", "Hello")
+	check(t, err)
+	_, err = alice.StartConversation(ctx, "bob", "Again", "Lunch again?")
+	check(t, err)
+	return f
 }
 
-func newTestConversationAccess() *testConversationAccess {
-	return &testConversationAccess{
-		all: []service.ConversationListing{
-			{ID: 3, Subject: "Again", OtherUsername: "bob"},
-			{ID: 2, Subject: "Hi carol", OtherUsername: "carol"},
-			{ID: 1, Subject: "Lunch", OtherUsername: "bob"},
-		},
-		messages: []service.ConversationMessage{
-			{Author: service.User{Username: "alice"}, Body: "Fancy lunch?", PostedAt: time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)},
-			{Author: service.User{Username: "bob"}, Body: "Sure.", PostedAt: time.Date(2026, 1, 2, 3, 5, 0, 0, time.UTC)},
-		},
+// conversationMessages returns the message bodies of one of alice's conversations.
+func conversationMessages(t *testing.T, m *sessionModel, id int) []string {
+	t.Helper()
+	messages, _, err := m.conversations.ListMessages(m.ctx, id, 1, 100)
+	check(t, err)
+	var bodies []string
+	for _, message := range messages {
+		bodies = append(bodies, message.Body)
 	}
-}
-
-func (a *testConversationAccess) ListConversations(context.Context) ([]service.ConversationListing, error) {
-	return a.all, nil
-}
-
-func (a *testConversationAccess) GetConversation(_ context.Context, conversationID int) (service.Conversation, error) {
-	for _, l := range a.all {
-		if l.ID == conversationID {
-			return service.Conversation{
-				ID: conversationID, Subject: l.Subject, StartedBy: service.User{Username: "alice"},
-				CreatedAt: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC),
-			}, nil
-		}
-	}
-	return service.Conversation{}, service.ErrConversationNotFound
-}
-
-func (a *testConversationAccess) ListMessages(context.Context, int, int, int) ([]service.ConversationMessage, int, error) {
-	return a.messages, len(a.messages), nil
-}
-
-func newConversationFS() virtualFilesystem {
-	users := &testUserSession{profiles: []service.UserProfile{{Username: "alice"}, {Username: "bob"}, {Username: "carol"}}}
-	model := &sessionModel{
-		ctx: context.Background(), users: users, conversations: newTestConversationAccess(),
-		world: &testWorldAccess{userRoom: service.WorldRoom{ID: 5}},
-		user:  service.User{Username: "alice"},
-	}
-	return virtualFilesystem{model: model, root: &pathNode{object: rootDirectory{currentUsername: "alice"}}}
+	return bodies
 }
 
 func entryNames(t *testing.T, fs virtualFilesystem, path string) string {
@@ -83,7 +57,7 @@ func entryNames(t *testing.T, fs virtualFilesystem, path string) string {
 }
 
 func TestMessagesDirectoryListsOwnConversations(t *testing.T) {
-	fs := newConversationFS()
+	fs := newConversationForum(t).model("alice").filesystem()
 	for _, path := range []string{"/self/messages", "/users/alice/messages"} {
 		if got := entryNames(t, fs, path); got != "3 2 1" {
 			t.Errorf("%s lists %q, want %q", path, got, "3 2 1")
@@ -95,7 +69,7 @@ func TestMessagesDirectoryListsOwnConversations(t *testing.T) {
 }
 
 func TestOtherUsersHaveNoMessagesDirectory(t *testing.T) {
-	fs := newConversationFS()
+	fs := newConversationForum(t).model("alice").filesystem()
 	if got := entryNames(t, fs, "/users/bob"); got != "room" {
 		t.Errorf("/users/bob lists %q, want only %q", got, "room")
 	}
@@ -107,20 +81,16 @@ func TestOtherUsersHaveNoMessagesDirectory(t *testing.T) {
 }
 
 func TestConversationResolvesAndDisplays(t *testing.T) {
-	fs := newConversationFS()
+	fs := newConversationForum(t).model("alice").filesystem()
 	node, err := fs.Resolve(fs.root, "/self/messages/1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	check(t, err)
 	conversation, ok := node.object.(conversationObject)
 	if !ok || conversation.id != 1 {
 		t.Fatalf("/self/messages/1 resolved to %#v", node.object)
 	}
 	content, err := conversation.Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"[1] Lunch", "Started by alice", "2 messages", "Fancy lunch?", "bob · 2026-01-02 03:05"} {
+	check(t, err)
+	for _, want := range []string{"[1] Lunch", "Started by alice", "2 messages", "Fancy lunch?", "bob · "} {
 		if !strings.Contains(content, want) {
 			t.Errorf("display is missing %q:\n%s", want, content)
 		}
@@ -132,56 +102,22 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 	}
 }
 
-// sentMessage records a SendMessage call made through the fake.
-type sentMessage struct {
-	conversationID int
-	body           string
-}
-
-func (a *testConversationAccess) StartConversation(_ context.Context, other, subject, body string) (int, error) {
-	a.started = append(a.started, other+": "+subject)
-	a.sent = append(a.sent, sentMessage{4, body}) // the first message is part of the same call
-	return 4, nil
-}
-
-func (a *testConversationAccess) SendMessage(_ context.Context, conversationID int, body string) error {
-	a.sent = append(a.sent, sentMessage{conversationID, body})
-	return nil
-}
-
-func newDMSession() (*sessionModel, *testConversationAccess) {
-	alice := service.User{ID: 1, Username: "alice", Role: service.RoleMember, Status: service.StatusActive}
-	access := newTestConversationAccess()
-	model := &sessionModel{
-		ctx: context.Background(), user: alice, conversations: access,
-		users:    &testUserSession{actor: alice, profiles: []service.UserProfile{{Username: "alice"}, {Username: "bob"}}},
-		world:    &testWorldAccess{userRoom: service.WorldRoom{ID: 5}},
-		location: rootNode(),
-	}
-	return model, access
-}
-
-func typeLines(m *sessionModel, lines ...string) {
-	for _, line := range lines {
-		m.handleComposition(line)
-	}
-}
-
 func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
-	m, access := newDMSession()
-	m.execute("msg bob")
+	m := newConversationForum(t).model("alice")
+	run(m, "msg bob")
 	if m.compose != composeDMSubject {
 		t.Fatalf("compose state = %v, want subject prompt", m.compose)
 	}
-	typeLines(m, "Lunch", "Fancy lunch?", "second line", ".")
+	output := compose(m, "Dinner", "Fancy dinner?", "second line", ".")
 
-	if len(access.started) != 1 || access.started[0] != "bob: Lunch" {
-		t.Fatalf("started = %v", access.started)
+	if got, want := conversationMessages(t, m, 4), []string{"Fancy dinner?\nsecond line"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conversation 4 holds %q, want %q", got, want)
 	}
-	if len(access.sent) != 1 || access.sent[0] != (sentMessage{4, "Fancy lunch?\nsecond line"}) {
-		t.Fatalf("sent = %+v", access.sent)
+	conversation, err := m.conversations.GetConversation(m.ctx, 4)
+	check(t, err)
+	if conversation.Subject != "Dinner" {
+		t.Errorf("subject = %q, want Dinner", conversation.Subject)
 	}
-	output := strings.Join(m.output, "\n")
 	if !strings.Contains(output, "Message sent. Conversation at /self/messages/4") {
 		t.Errorf("missing confirmation:\n%s", output)
 	}
@@ -191,73 +127,67 @@ func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 }
 
 func TestMsgRejectsSelfAndUnknownUsers(t *testing.T) {
-	m, _ := newDMSession()
-	m.execute("msg alice")
-	m.execute("msg nobody")
+	m := newConversationForum(t).model("alice")
+	output := run(m, "msg alice") + run(m, "msg nobody")
 	if m.compose != composeNone {
 		t.Fatalf("compose state = %v, want none", m.compose)
 	}
-	output := strings.Join(m.output, "\n")
 	if !strings.Contains(output, service.ErrConversationWithSelf.Error()) || !strings.Contains(output, service.ErrUserNotFound.Error()) {
 		t.Errorf("expected self and unknown-user errors:\n%s", output)
 	}
 }
 
 func TestMsgWithEmptyBodyCreatesNothing(t *testing.T) {
-	m, access := newDMSession()
-	m.execute("msg bob")
-	typeLines(m, "Lunch", ".")
-	if len(access.started) != 0 || len(access.sent) != 0 {
-		t.Fatalf("empty message created a conversation: %v %v", access.started, access.sent)
+	m := newConversationForum(t).model("alice")
+	run(m, "msg bob")
+	output := compose(m, "Dinner", ".")
+	if list, err := m.conversations.ListConversations(m.ctx); err != nil || len(list) != 3 {
+		t.Fatalf("empty message created a conversation: %+v (error %v)", list, err)
 	}
-	if !strings.Contains(strings.Join(m.output, "\n"), service.ErrEmptyConversationMessage.Error()) {
-		t.Errorf("missing empty-message error:\n%s", strings.Join(m.output, "\n"))
+	if !strings.Contains(output, service.ErrEmptyConversationMessage.Error()) {
+		t.Errorf("missing empty-message error:\n%s", output)
 	}
 }
 
 func TestMsgCanBeCancelled(t *testing.T) {
-	m, access := newDMSession()
-	m.execute("msg bob")
-	typeLines(m, "Lunch", "text", "/cancel")
-	if m.compose != composeNone || m.draftDMRecipient != "" || len(access.started) != 0 {
-		t.Fatalf("cancel left state behind: compose=%v recipient=%q started=%v", m.compose, m.draftDMRecipient, access.started)
+	m := newConversationForum(t).model("alice")
+	run(m, "msg bob")
+	compose(m, "Dinner", "text", "/cancel")
+	list, err := m.conversations.ListConversations(m.ctx)
+	check(t, err)
+	if m.compose != composeNone || m.draftDMRecipient != "" || len(list) != 3 {
+		t.Fatalf("cancel left state behind: compose=%v recipient=%q conversations=%d", m.compose, m.draftDMRecipient, len(list))
 	}
 }
 
 func TestReplyInsideConversationSendsToIt(t *testing.T) {
-	m, access := newDMSession()
-	m.location = &pathNode{name: "1", object: conversationObject{id: 1}, parent: rootNode()}
-	m.execute("reply")
-	typeLines(m, "Sure.", ".")
-	if len(access.sent) != 1 || access.sent[0] != (sentMessage{1, "Sure."}) {
-		t.Fatalf("sent = %+v", access.sent)
+	m := newConversationForum(t).model("alice")
+	run(m, "cd /self/messages/1")
+	run(m, "reply")
+	compose(m, "Great.", ".")
+	if got, want := conversationMessages(t, m, 1), []string{"Fancy lunch?", "Sure.", "Great."}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conversation 1 holds %q, want %q", got, want)
 	}
 
 	// Outside a conversation reply is not available.
-	m.location = rootNode()
-	m.output = nil
-	m.execute("reply")
+	run(m, "cd /")
+	run(m, "reply")
 	if m.compose != composeNone {
 		t.Fatalf("reply started composing at the root")
 	}
 }
 
 func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
-	fs := newConversationFS()
-	fs.model.conversations.(*testConversationAccess).all[0].MessageCount = 7
-	content, err := messagesDirectory{}.Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	content, err := messagesDirectory{}.Display(newConversationForum(t).model("alice").filesystem())
+	check(t, err)
 	lines := strings.Split(content, "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3    bob") || !strings.Contains(lines[1], "7") || !strings.HasSuffix(lines[1], "Again") {
+	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3    bob") || !strings.HasSuffix(lines[1], "Again") || !strings.Contains(lines[3], "2") {
 		t.Fatalf("unexpected listing:\n%s", content)
 	}
 }
 
 func TestMsgCompletesUsernames(t *testing.T) {
-	m, _ := newDMSession()
-	m.users = &testUserSession{profiles: []service.UserProfile{{Username: "alice"}, {Username: "alicia"}, {Username: "bob"}}}
+	m := newConversationForum(t).model("alice")
 	got := displayCompletionCandidates(m.completionOptions([]string{"msg"}, "al"))
 	if want := []string{"alice", "alicia"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("msg completion = %v, want %v", got, want)
@@ -265,45 +195,42 @@ func TestMsgCompletesUsernames(t *testing.T) {
 }
 
 func TestReplyByIDFromMessagesDirectoryDoesNotMoveTheUser(t *testing.T) {
-	m, access := newDMSession()
-	m.execute("cd /self/messages")
-	m.execute("reply 3")
+	m := newConversationForum(t).model("alice")
+	run(m, "cd /self/messages")
+	run(m, "reply 3")
 	if m.compose != composeDMReplyBody {
 		t.Fatalf("compose state = %v, want reply body", m.compose)
 	}
-	typeLines(m, "Sounds good.", ".")
+	output := compose(m, "Sounds good.", ".")
 
-	if len(access.sent) != 1 || access.sent[0] != (sentMessage{3, "Sounds good."}) {
-		t.Fatalf("sent = %+v", access.sent)
+	if got, want := conversationMessages(t, m, 3), []string{"Lunch again?", "Sounds good."}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conversation 3 holds %q, want %q", got, want)
 	}
 	if m.currentLocation().Path() != "/self/messages" || m.compose != composeNone || m.draftConversationID != 0 {
 		t.Errorf("location=%s compose=%v draft=%d", m.currentLocation().Path(), m.compose, m.draftConversationID)
 	}
-	if !strings.Contains(strings.Join(m.output, "\n"), "Reply sent to conversation 3.") {
-		t.Errorf("missing confirmation:\n%s", strings.Join(m.output, "\n"))
+	if !strings.Contains(output, "Reply sent to conversation 3.") {
+		t.Errorf("missing confirmation:\n%s", output)
 	}
 }
 
 func TestReplyByIDRejectsUnknownAndNonConversations(t *testing.T) {
-	m, access := newDMSession()
-	m.execute("cd /self/messages")
-	m.execute("reply 99")
-	m.execute("reply ..")
-	if m.compose != composeNone || len(access.sent) != 0 {
-		t.Fatalf("compose=%v sent=%v", m.compose, access.sent)
+	m := newConversationForum(t).model("alice")
+	run(m, "cd /self/messages")
+	output := run(m, "reply 99") + "\n" + run(m, "reply ..")
+	if m.compose != composeNone {
+		t.Fatalf("compose=%v", m.compose)
 	}
-	output := strings.Join(m.output, "\n")
 	if !strings.Contains(output, "no such file or directory") || !strings.Contains(output, "is not a conversation") {
 		t.Errorf("expected both errors:\n%s", output)
 	}
 }
 
 func TestReplyInsideConversationStillShowsIt(t *testing.T) {
-	m, _ := newDMSession()
-	m.execute("cd /self/messages/1")
-	m.execute("reply")
-	typeLines(m, "Sure.", ".")
-	output := strings.Join(m.output, "\n")
+	m := newConversationForum(t).model("alice")
+	run(m, "cd /self/messages/1")
+	run(m, "reply")
+	output := compose(m, "Great.", ".")
 	if !strings.Contains(output, "Reply sent.") || !strings.Contains(output, "Fancy lunch?") {
 		t.Errorf("expected confirmation and the conversation:\n%s", output)
 	}
@@ -313,8 +240,8 @@ func TestReplyInsideConversationStillShowsIt(t *testing.T) {
 }
 
 func TestReplyCompletesConversationIDs(t *testing.T) {
-	m, _ := newDMSession()
-	m.execute("cd /self/messages")
+	m := newConversationForum(t).model("alice")
+	run(m, "cd /self/messages")
 	got := displayCompletionCandidates(m.completionOptions([]string{"reply"}, ""))
 	if want := []string{"1", "2", "3"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("reply completion = %v, want %v", got, want)

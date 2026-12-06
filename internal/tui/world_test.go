@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -35,30 +34,26 @@ func TestWorldCommandScopes(t *testing.T) {
 }
 
 func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
-	world := &testWorldAccess{userRoom: service.WorldRoom{ID: 5, OwnerID: 2, Owner: "alice"}}
-	users := &testUserSession{profiles: []service.UserProfile{{Username: "alice"}}}
-	fs := virtualFilesystem{model: &sessionModel{ctx: context.Background(), world: world, users: users}, root: rootNode()}
+	f := newTestForum(t, "alice")
+	admin := f.model("admin")
+	fs := admin.filesystem()
+	aliceRoom, err := admin.world.UserRoom(admin.ctx, "alice")
+	check(t, err)
 
 	chat, err := fs.Resolve(fs.root, "/chat")
-	if err != nil {
-		t.Fatal(err)
-	}
+	check(t, err)
 	if room, ok := chat.object.(roomObject); !ok || room.id != service.WorldCommonsID {
 		t.Fatalf("/chat resolved to %#v, want the commons", chat.object)
 	}
 
 	personal, err := fs.Resolve(fs.root, "/users/alice/room")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if room, ok := personal.object.(roomObject); !ok || room.id != 5 {
-		t.Fatalf("/users/alice/room resolved to %#v, want room 5", personal.object)
+	check(t, err)
+	if room, ok := personal.object.(roomObject); !ok || room.id != aliceRoom.ID {
+		t.Fatalf("/users/alice/room resolved to %#v, want room %d", personal.object, aliceRoom.ID)
 	}
 
 	entries, err := childEntries(fs, rootDirectory{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	check(t, err)
 	var names []string
 	for _, entry := range entries {
 		names = append(names, entry.name)
@@ -69,12 +64,14 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 }
 
 func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
-	world := &testWorldAccess{room: service.WorldRoom{ID: 5, OwnerID: 2, Owner: "alice", Description: "A cosy room."}}
-	fs := virtualFilesystem{model: &sessionModel{ctx: context.Background(), world: world}}
-	content, err := roomObject{id: 5}.Display(fs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newTestForum(t, "alice")
+	alice := f.model("alice")
+	room, err := alice.world.UserRoom(alice.ctx, "alice")
+	check(t, err)
+	check(t, f.store.UpdateWorldRoomDescription(alice.ctx, room.ID, "A cosy room."))
+
+	content, err := roomObject{id: room.ID}.Display(alice.filesystem())
+	check(t, err)
 	for _, want := range []string{"alice's room", "A cosy room.", "Items:", "People:"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("look output is missing %q:\n%s", want, content)

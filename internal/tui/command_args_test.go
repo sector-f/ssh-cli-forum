@@ -3,37 +3,25 @@ package tui
 import (
 	"strings"
 	"testing"
-
-	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func TestExecuteRejectsInvalidArgumentCountsBeforeCallingHandlers(t *testing.T) {
-	member := &sessionModel{
-		user:     service.User{Role: service.RoleMember},
-		location: rootNode(),
-	}
+	f := newTestForum(t, "alice")
+	member := f.model("alice")
 
-	member.execute("pwd unexpected")
-	got := strings.Join(member.output, "\n")
+	got := run(member, "pwd unexpected")
 	if !strings.Contains(got, "Error: too many arguments") ||
 		!strings.Contains(got, "Usage: pwd") {
 		t.Fatalf("pwd with an extra argument was not rejected by the dispatcher: %q", got)
 	}
 
-	member.output = nil
-	member.execute("cd /boards extra")
-	got = strings.Join(member.output, "\n")
+	got = run(member, "cd /boards extra")
 	if !strings.Contains(got, "Error: too many arguments") ||
 		!strings.Contains(got, "Usage: cd [path]") {
 		t.Fatalf("cd with extra arguments was not rejected by the dispatcher: %q", got)
 	}
 
-	admin := &sessionModel{
-		user:     service.User{Role: service.RoleAdmin},
-		location: rootNode(),
-	}
-	admin.execute("help board create extra")
-	got = strings.Join(admin.output, "\n")
+	got = run(f.model("admin"), "help board create extra")
 	if !strings.Contains(got, "Error: too many arguments") ||
 		!strings.Contains(got, "Usage: help [command] [subcommand]") {
 		t.Fatalf("help with too many arguments was not rejected by the dispatcher: %q", got)
