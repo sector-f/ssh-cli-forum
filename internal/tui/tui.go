@@ -154,8 +154,8 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.withOutput(nil)
 
 	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c":
+		switch msg.Type {
+		case tea.KeyCtrlC:
 			if m.compose != composeNone {
 				m.cancelComposition()
 				return m.withOutput(nil)
@@ -165,22 +165,22 @@ func (m *sessionModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.worldCancel = nil
 			}
 			return m, tea.Quit
-		case "up":
+		case tea.KeyUp:
 			if m.compose == composeNone {
 				m.previousCommand()
 				return m.withOutput(nil)
 			}
-		case "down":
+		case tea.KeyDown:
 			if m.compose == composeNone {
 				m.nextCommand()
 				return m.withOutput(nil)
 			}
-		case "tab":
+		case tea.KeyTab:
 			if m.compose == composeNone {
 				m.completeInput()
 				return m.withOutput(nil)
 			}
-		case "enter":
+		case tea.KeyEnter:
 			line := m.input.Value()
 			if m.compose == composeNone {
 				m.recordCommand(line)
