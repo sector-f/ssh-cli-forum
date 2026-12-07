@@ -45,7 +45,7 @@ func (s *Session) UserProfile(ctx context.Context, username string) (UserProfile
 	if err != nil {
 		return UserProfile{}, err
 	}
-	return publicUserProfile(user), nil
+	return s.forum.publicUserProfile(user), nil
 }
 
 // ListUserProfiles is available to every active member. The administrative
@@ -60,17 +60,18 @@ func (s *Session) ListUserProfiles(ctx context.Context) ([]UserProfile, error) {
 	}
 	profiles := make([]UserProfile, 0, len(users))
 	for _, user := range users {
-		profiles = append(profiles, publicUserProfile(user))
+		profiles = append(profiles, s.forum.publicUserProfile(user))
 	}
 	return profiles, nil
 }
 
-func publicUserProfile(user User) UserProfile {
+func (f *Forum) publicUserProfile(user User) UserProfile {
 	return UserProfile{
 		Username:   user.Username,
 		Role:       user.Role,
 		JoinedAt:   user.CreatedAt,
 		LastSeenAt: user.LastSeenAt,
+		Online:     f.isOnline(user.ID),
 		Bio:        user.Bio,
 	}
 }

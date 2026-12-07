@@ -120,6 +120,7 @@ type UserProfile struct {
 	Role       string
 	JoinedAt   time.Time
 	LastSeenAt time.Time
+	Online     bool // has a connection open now
 	Bio        string
 }
 

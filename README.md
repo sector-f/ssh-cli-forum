@@ -121,7 +121,7 @@ The forum is organized as a browsable path tree:
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, status, and description.
 - `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
 - `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
-- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile: the member's bio, when they joined, and when they were last seen (the last time they connected or disconnected).
+- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile: the member's bio, when they joined, and when they were last seen (the last time they connected or disconnected), or "online now" while they are connected.
 - `/chat` is the chat room that everyone shares.
 - `/users/<username>/room` is that member's own room.
 

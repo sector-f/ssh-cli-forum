@@ -188,7 +188,11 @@ func (u userObject) Display(ctx context.Context, fs virtualFilesystem) (string, 
 	fmt.Fprintf(&content, "Username: %s\n", profile.Username)
 	fmt.Fprintf(&content, "Role: %s\n", profile.Role)
 	fmt.Fprintf(&content, "Joined: %s\n", fs.formatTime(profile.JoinedAt))
-	fmt.Fprintf(&content, "Last seen: %s", fs.formatTime(profile.LastSeenAt))
+	if profile.Online {
+		content.WriteString("Last seen: online now")
+	} else {
+		fmt.Fprintf(&content, "Last seen: %s", fs.formatTime(profile.LastSeenAt))
+	}
 	if profile.Bio != "" {
 		content.WriteString("\n\n" + profile.Bio)
 	}

@@ -32,6 +32,13 @@ func (f *Forum) Connect(userID int) (disconnect func()) {
 	}
 }
 
+// isOnline reports whether the member has a connection open.
+func (f *Forum) isOnline(userID int) bool {
+	f.connections.mu.Lock()
+	defer f.connections.mu.Unlock()
+	return f.connections.counts[userID] > 0
+}
+
 func (f *Forum) connectedUserIDs() []int {
 	f.connections.mu.Lock()
 	defer f.connections.mu.Unlock()

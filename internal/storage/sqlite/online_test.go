@@ -102,3 +102,41 @@ func TestConnectCountsEveryConnectionOfAMember(t *testing.T) {
 		t.Errorf("%d members online after bob's connections closed, want 0", got)
 	}
 }
+
+func TestProfilesSayWhetherAMemberIsOnline(t *testing.T) {
+	store := openTestStore(t) // 1 alice, 2 bob, 3 admin
+	defer store.Close()
+	ctx := context.Background()
+	forum := service.NewForum(store)
+	bob := forum.Session(2)
+
+	online := func() (single, listed bool) {
+		t.Helper()
+		profile, err := bob.UserProfile(ctx, "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := bob.ListUserProfiles(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range profiles {
+			if p.Username == "alice" {
+				listed = p.Online
+			}
+		}
+		return profile.Online, listed
+	}
+
+	if single, listed := online(); single || listed {
+		t.Fatalf("alice is online before connecting: profile %t, list %t", single, listed)
+	}
+	disconnect := forum.Connect(1)
+	if single, listed := online(); !single || !listed {
+		t.Errorf("alice is not online while connected: profile %t, list %t", single, listed)
+	}
+	disconnect()
+	if single, listed := online(); single || listed {
+		t.Errorf("alice is still online after disconnecting: profile %t, list %t", single, listed)
+	}
+}

@@ -19,3 +19,16 @@ func TestWhoListsConnectedMembersAndTheirRooms(t *testing.T) {
 		t.Errorf("who as alice =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestProfileSaysOnlineNowWhileConnected(t *testing.T) {
+	f := newTestForum(t, "alice", "bob", "carol")
+	f.model("alice") // connected
+	bob := f.model("bob")
+
+	if got := lineWithPrefix(run(bob, "show /users/alice"), "Last seen: "); got != "Last seen: online now" {
+		t.Errorf("alice's profile says %q while she is connected", got)
+	}
+	if got := lineWithPrefix(run(bob, "show /users/carol"), "Last seen: "); got != "Last seen: never" {
+		t.Errorf("carol's profile says %q, want never", got)
+	}
+}
