@@ -109,7 +109,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `cd <path>` | Move to a directory or thread. |
 | `show [path]` | Display the current resource or the resource at a path. |
 | `recent` | Show recently active threads. |
-| `whoami` | Show your account name, role, and status. |
+| `whoami` | Show who you're signed in as. |
 | `help [command]` | Show available commands or details for one command. |
 
 The forum is organized as a browsable path tree:

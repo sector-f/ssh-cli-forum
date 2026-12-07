@@ -391,3 +391,13 @@ func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
 		t.Fatalf("cd with no argument went to %q, want /", got)
 	}
 }
+
+func TestWhoamiShowsNameAndRole(t *testing.T) {
+	f := newTestForum(t, "bob")
+	if got := run(f.model("bob"), "whoami"); got != "bob (member)" {
+		t.Errorf("whoami = %q, want %q", got, "bob (member)")
+	}
+	if got := run(f.model("admin"), "whoami"); got != "admin (admin)" {
+		t.Errorf("whoami = %q, want %q", got, "admin (admin)")
+	}
+}

@@ -122,9 +122,9 @@ func commandRegistry() []command {
 			Handler: commandCallNoArgs(func(sh *shell) { sh.listRecentThreads() }),
 		},
 		{
-			Name: "whoami", Group: "General", Description: "Show your account name, role, and status.",
+			Name: "whoami", Group: "General", Description: "Show who you're signed in as.",
 			Handler: commandCallNoArgs(func(sh *shell) {
-				sh.addOutput(fmt.Sprintf("%s (role: %s, status: %s)", sh.user.Username, sh.user.Role, sh.user.Status))
+				sh.addOutput(fmt.Sprintf("%s (%s)", sh.user.Username, sh.user.Role))
 			}),
 		},
 		{
