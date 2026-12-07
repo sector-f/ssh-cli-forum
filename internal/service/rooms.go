@@ -234,6 +234,17 @@ type Presence struct {
 // Say speaks to everyone in the room. It fails with ErrPermissionDenied once the
 // presence has ended.
 func (p *Presence) Say(ctx context.Context, body string) error {
+	return p.speak(ctx, EventSay, body)
+}
+
+// Emote shows everyone in the room something the member does, such as "waves".
+// It checks the text like Say.
+func (p *Presence) Emote(ctx context.Context, action string) error {
+	return p.speak(ctx, EventEmote, action)
+}
+
+// speak checks body and publishes it to the room as an event of the given kind.
+func (p *Presence) speak(ctx context.Context, kind RoomEventKind, body string) error {
 	user, err := p.session.actor(ctx)
 	if err != nil {
 		return err
@@ -253,7 +264,9 @@ func (p *Presence) Say(ctx context.Context, body string) error {
 			return ErrRoomMessageInvalid
 		}
 	}
-	p.hub.Publish(RoomEvent{RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now()})
+	p.hub.Publish(RoomEvent{
+		Kind: kind, RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now(),
+	})
 	return nil
 }
 
@@ -279,6 +292,7 @@ const (
 	EventSay RoomEventKind = iota
 	EventEnter
 	EventLeave
+	EventEmote
 )
 
 type RoomEvent struct {

@@ -183,6 +183,7 @@ say Hello, everyone.
 
 - `look` shows the room's title, description, items, and the people in it. An item whose short name differs from its name is listed as `name (short-name)`; use the short name with `examine` and `remove-item`.
 - `say` talks to everyone in the room. People appear in a room only while they are connected there. Nothing said is stored, and everyone in a room sees a line when another member enters or leaves it.
+- `emote <action>`, or `me <action>`, shows everyone in the room something you do: `emote waves` appears to them as `* alice waves`. In a room, a line that starts with `:` is a shortcut, so `:waves` does the same. Like `say`, it reaches only the people in the room at that moment.
 - `place-item`, `describe`, and `remove-item` change a room. In your own room you can do all three. In other rooms the owner decides, with `access`. In the chat room anyone can place items and remove their own; administrators can do the rest.
 - `examine` reads an item's description.
 
