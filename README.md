@@ -86,7 +86,7 @@ On the member's machine, connect using the SSH key that should be associated wit
 ssh -i ~/.ssh/id_ed25519 -p 2222 signup@127.0.0.1
 ```
 
-Enter the invitation code when prompted, then choose a username. Usernames must be 3–20 characters and may contain letters, numbers, underscores, and hyphens.
+Enter the invitation code when prompted, then choose a username. Usernames must be 3–20 characters and may contain letters, numbers, underscores, and hyphens. If the name is not valid or is already taken, signup asks for another. An invalid or expired invitation ends signup with an error. When the account is created, signup tells you to connect again as the new member.
 
 After signup, connect using the new username and the same SSH key:
 

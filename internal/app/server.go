@@ -174,11 +174,12 @@ func signupMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware 
 				return
 			}
 			if err := handleSignup(logger, sess, forum); err != nil {
-				fmt.Fprintf(sess, "Error: %s\r\n", err)
-				_ = sess.Exit(1)
+				if !errors.Is(err, errSignupAborted) {
+					fmt.Fprintf(sess, "Error: %s\r\n", err)
+					_ = sess.Exit(1)
+				}
 				return
 			}
-			fmt.Fprintln(sess, "User created successfully")
 		}
 	}
 }
