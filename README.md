@@ -14,11 +14,9 @@ To run the server from source, install:
 
 ## Set up the server
 
-Run the following commands from the repository directory. They create the database, initialize its schema, and create the first administrator account:
+Run the following command from the repository directory. It creates the database, applies the schema, and creates the first administrator account:
 
 ```sh
-go run ./cmd/forumctl --db ./forum.db db migrate
-
 go run ./cmd/forumctl --db ./forum.db admin bootstrap \
   --username admin \
   --public-key-file ~/.ssh/id_ed25519.pub
@@ -32,7 +30,7 @@ Start the SSH server:
 go run ./cmd/server
 ```
 
-The server listens on `127.0.0.1:2222` by default and uses `./forum.db`, relative to its working directory. These defaults match the database setup commands above. The server applies pending database migrations when it starts.
+The server listens on `127.0.0.1:2222` by default and uses `./forum.db`, relative to its working directory. The server applies pending database migrations when it starts.
 
 On first startup, the server creates an Ed25519 SSH host key pair at `id_ed25519` and `id_ed25519.pub` in the working directory. Keep the private key file: clients use it to identify the server, and replacing it changes the server's host key.
 
@@ -104,10 +102,10 @@ After connecting, enter `help` to see the commands available to your account. Th
 
 | Command | Description |
 | --- | --- |
-| `pwd` | Show the current location. |
-| `ls [path]` | List the entries in a directory. |
-| `cd <path>` | Move to a directory or thread. |
-| `show [path]` | Display the current resource or the resource at a path. |
+| `pwd` | Print the path you are at. |
+| `ls [path]` | List what is in the current directory, or in `path`. |
+| `cd [path]` | Go to `path`. With no path, go to `/`. |
+| `show [path]` | Display the board, thread, room, or profile at `path`. With no path, display the current one. |
 | `recent` | Show recently active threads. |
 | `whoami` | Show who you're signed in as. |
 | `help [command]` | Show available commands or details for one command. |
@@ -118,8 +116,8 @@ The forum is organized as a browsable path tree:
 - `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
 - `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
-- `/chat` is the chat room, a room everyone can talk and build in.
-- `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
+- `/chat` is the chat room that everyone shares.
+- `/users/<username>/room` is that member's own room.
 
 For example, these commands display the threads in the General Discussion board and open thread 42:
 
@@ -135,7 +133,7 @@ You can also pass a path directly to `show` or `ls` without changing your curren
 
 ### The command line
 
-The prompt supports line editing. Press Tab to complete a command, a path, a username or an ID (completion is case-sensitive, and offers nothing on a line that contains a quote or a backslash), and use the up and down arrows to bring back earlier commands. Ctrl-D on an empty line, or Ctrl-C at the prompt, disconnects. Your commands are remembered only for the length of the session; the text of a post or message is never added to that history.
+The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID, and use the up and down arrows to bring back earlier commands. Ctrl-D on an empty line, or Ctrl-C at the prompt, disconnects. The text of a post or message is never added to the history.
 
 ### Create threads and replies
 
@@ -155,7 +153,7 @@ cd /self/messages/3
 reply
 ```
 
-`show /self/messages` lists your conversations, most recently active first. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation. Other members' `messages` directories do not exist.
+`show /self/messages` lists your conversations, most recently active first. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation.
 
 ### Rooms
 
@@ -174,8 +172,8 @@ say Hello, everyone.
 `cd /users/<your-username>/room` takes you to your own room, where by default only you can place items.
 
 - `look` shows the room's title, description, items, and the people in it. An item whose short name differs from its name is listed as `name (short-name)`; use the short name with `examine` and `remove-item`.
-- `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
-- `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the chat room everyone can place items, and an item's creator can remove it. Only administrators can `describe` the chat room or remove other people's items there.
+- `say` talks to everyone in the room. People appear in a room only while they are connected there. Nothing said is stored, and everyone in a room sees a line when another member enters or leaves it.
+- `place-item`, `describe`, and `remove-item` change a room. In your own room you can do all three. In other rooms the owner decides, with `access`. In the chat room anyone can place items and remove their own; administrators can do the rest.
 - `examine` reads an item's description.
 
 ### Permissions
@@ -209,7 +207,7 @@ access <permission> everyone-except <user>...
 
 If an owner or administrator changes `enter` so that someone already inside can no longer enter, that person is moved out of the room and stops hearing it.
 
-An administrator closes a board to posting, or locks a single thread, with `access post nobody` while standing in it; `access post everyone` reopens it. Archiving a board still stops all posting.
+An administrator closes a board to posting, or locks a single thread, with `access post nobody` while standing in it; `access post everyone` reopens it. Archiving a board stops all posting, including by administrators.
 
 ## Administrator commands
 
@@ -228,7 +226,7 @@ Administrator accounts have additional commands in the SSH interface:
 
 ## Manage the database with forumctl
 
-`forumctl` works directly on the SQLite database. Boards, invitations and accounts are managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
+`forumctl` works directly on the SQLite database. Boards, invitations, and accounts are managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
 
 ```sh
 # Apply pending schema migrations
@@ -246,13 +244,15 @@ go run ./cmd/forumctl --db ./forum.db admin bootstrap \
   --public-key-file ~/.ssh/id_ed25519.pub
 ```
 
-The server applies pending migrations when it starts. In `forumctl`, only `db migrate` and `admin bootstrap` change the schema; `db status` and `db backup` never do. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
+The server applies pending migrations when it starts. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
 
 ## Development
 
-Run the test suite and static analysis from the repository directory:
+Run the tests and checks from the repository directory. `gofmt -l .` should print nothing:
 
 ```sh
 go test ./...
+go test -race ./...
 go vet ./...
+gofmt -l .
 ```
