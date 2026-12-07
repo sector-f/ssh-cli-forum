@@ -23,16 +23,17 @@ func main() {
 	}
 	root.PersistentFlags().StringVar(&dbPath, "db", "./forum.db", "Path to the SQLite database")
 
-	root.AddCommand(dbCommand(), adminCommand())
+	root.AddCommand(dbCommand(), adminCommand(), userCommand())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
 
-// withDB opens the database without migrating it. Only "db migrate" and
-// "admin bootstrap" call Migrate, so that "db status" and "db backup" never
-// change the database they were asked to inspect or copy.
+// withDB opens the database without migrating it. Only the commands that change
+// data ("db migrate", "admin bootstrap" and "user set-key") call Migrate, so that
+// "db status" and "db backup" never change the database they were asked to
+// inspect or copy.
 func withDB(fn func(*sqlite.Store) error) error {
 	s, err := sqlite.Open(dbPath)
 	if err != nil {
@@ -105,19 +106,15 @@ func adminCommand() *cobra.Command {
 			if username == "" || keyFile == "" {
 				return fmt.Errorf("--username and --public-key-file are required")
 			}
-			data, err := os.ReadFile(keyFile)
+			key, err := readPublicKey(keyFile)
 			if err != nil {
 				return err
-			}
-			key, _, _, _, err := ssh.ParseAuthorizedKey(data)
-			if err != nil {
-				return fmt.Errorf("parse public key: %w", err)
 			}
 			return withDB(func(s *sqlite.Store) error {
 				if err := migrate(s); err != nil {
 					return err
 				}
-				if err := service.NewForum(s).BootstrapAdmin(cmd.Context(), username, key.Marshal()); err != nil {
+				if err := service.NewForum(s).BootstrapAdmin(cmd.Context(), username, key); err != nil {
 					return err
 				}
 				fmt.Printf("Created initial administrator account: %s\n", username)
@@ -128,5 +125,49 @@ func adminCommand() *cobra.Command {
 	bootstrap.Flags().StringVar(&username, "username", "", "Administrator username")
 	bootstrap.Flags().StringVar(&keyFile, "public-key-file", "", "Path to an authorized_keys-format public key")
 	cmd.AddCommand(bootstrap)
+	return cmd
+}
+
+// readPublicKey reads an OpenSSH public key from a file.
+func readPublicKey(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	key, _, _, _, err := ssh.ParseAuthorizedKey(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse public key: %w", err)
+	}
+	return key.Marshal(), nil
+}
+
+func userCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "user", Short: "Member account operations"}
+	var username, keyFile string
+	setKey := &cobra.Command{
+		Use: "set-key", Short: "Replace a member's SSH public key",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if username == "" || keyFile == "" {
+				return fmt.Errorf("--username and --public-key-file are required")
+			}
+			key, err := readPublicKey(keyFile)
+			if err != nil {
+				return err
+			}
+			return withDB(func(s *sqlite.Store) error {
+				if err := migrate(s); err != nil {
+					return err
+				}
+				if err := service.NewForum(s).SetUserKey(cmd.Context(), username, key); err != nil {
+					return err
+				}
+				fmt.Printf("Key replaced for %s.\n", username)
+				return nil
+			})
+		},
+	}
+	setKey.Flags().StringVar(&username, "username", "", "Member's username")
+	setKey.Flags().StringVar(&keyFile, "public-key-file", "", "Path to an authorized_keys-format public key")
+	cmd.AddCommand(setKey)
 	return cmd
 }

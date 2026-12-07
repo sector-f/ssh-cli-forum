@@ -246,6 +246,18 @@ go run ./cmd/forumctl --db ./forum.db admin bootstrap \
 
 The server applies pending migrations when it starts. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
 
+## Recover access
+
+A member who loses their SSH key can't connect, and if that member is the only administrator, nobody can sign in to fix it. On the server's machine, replace the key with `forumctl`:
+
+```sh
+go run ./cmd/forumctl --db ./forum.db user set-key \
+  --username admin \
+  --public-key-file ~/.ssh/new_key.pub
+```
+
+The old key stops working and the member connects with the new one. A session that is already open stays open.
+
 ## Development
 
 Run the tests and checks from the repository directory. `gofmt -l .` should print nothing:
