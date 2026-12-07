@@ -49,22 +49,22 @@ func TestAccessClosesABoard(t *testing.T) {
 	run(admin, "cd /boards/general")
 	run(bob, "cd /boards/general")
 
-	if got, want := run(admin, "access"), "Who may post here: anyone."; got != want {
+	if got, want := run(admin, "access"), "Who may post here: everyone."; got != want {
 		t.Errorf("access = %q, want %q", got, want)
 	}
-	if got, want := run(admin, "access post nobody"), "Who may post here: closed."; got != want {
+	if got, want := run(admin, "access post nobody"), "Who may post here: nobody."; got != want {
 		t.Errorf("access post nobody = %q, want %q", got, want)
 	}
 	// Anyone can see the rule.
-	expectOutput(t, "member's access", run(bob, "access"), "Who may post here: closed.")
-	expectOutput(t, "member's show", run(bob, "show"), "Who may post here: closed.")
+	expectOutput(t, "member's access", run(bob, "access"), "Who may post here: nobody.")
+	expectOutput(t, "member's show", run(bob, "show"), "Who may post here: nobody.")
 	// The refusal comes before the member is asked for anything.
 	expectOutput(t, "member's new", runTyping(bob, "new", "Notice", "Body", "."), service.ErrBoardClosed.Error())
 	expectOutput(t, "admin's new", runTyping(admin, "new", "Notice", "Body", "."), "Thread created")
 
 	run(admin, "cd /boards/general")
 	run(admin, "access post everyone")
-	expectOutput(t, "member's new after reopening", run(bob, "new"), "Creating a thread")
+	expectOutput(t, "member's new after reopening", runTyping(bob, "new", "Notice", "Body", "."), "Thread created")
 }
 
 func TestAccessLocksAThread(t *testing.T) {
@@ -73,10 +73,10 @@ func TestAccessLocksAThread(t *testing.T) {
 	run(admin, "cd /boards/general/"+f.threadID)
 	run(bob, "cd /boards/general/"+f.threadID)
 
-	if got, want := run(admin, "access post nobody"), "Who may post in this thread: closed."; got != want {
+	if got, want := run(admin, "access post nobody"), "Who may post in this thread: nobody."; got != want {
 		t.Errorf("access post nobody = %q, want %q", got, want)
 	}
-	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this thread: closed.")
+	expectOutput(t, "member's show", run(bob, "show"), "Who may post in this thread: nobody.")
 	// The refusal comes before the member types anything.
 	expectOutput(t, "member's reply", run(bob, "reply"), service.ErrThreadLocked.Error())
 	if got := runTyping(bob, "reply", "Hello", "."); strings.Contains(got, "Reply posted.") {
@@ -89,7 +89,7 @@ func TestAccessRefusals(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin, bob := f.model("admin"), f.model("bob")
 
-	if got, want := run(admin, "access"), "This location has no configurable permissions."; got != want {
+	if got, want := run(admin, "access"), "Nothing here has permissions to change."; got != want {
 		t.Errorf("access at the root = %q, want %q", got, want)
 	}
 
@@ -101,7 +101,7 @@ func TestAccessRefusals(t *testing.T) {
 	expectOutput(t, "missing audience", run(admin, "access post"), "Usage:")
 	expectOutput(t, "stray user name", run(admin, "access post nobody bob"), "does not take user names")
 	expectOutput(t, "list without names", run(admin, "access post only"), "needs at least one user name")
-	expectOutput(t, "rule after refusals", run(admin, "access"), "Who may post here: anyone.")
+	expectOutput(t, "rule after refusals", run(admin, "access"), "Who may post here: everyone.")
 
 	run(bob, "cd /boards/general/"+f.threadID)
 	expectOutput(t, "member setting a thread rule", run(bob, "access post nobody"), service.ErrPermissionDenied.Error())
@@ -132,7 +132,7 @@ func TestAccessClosesARoom(t *testing.T) {
 	const room = "/users/alice/room"
 
 	run(alice, "cd /self/room")
-	if got, want := run(alice, "access enter nobody"), "Who may enter this room: closed."; got != want {
+	if got, want := run(alice, "access enter nobody"), "Who may enter this room: nobody."; got != want {
 		t.Fatalf("access enter nobody = %q, want %q", got, want)
 	}
 
@@ -150,7 +150,7 @@ func TestAccessClosesARoom(t *testing.T) {
 		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
 	}
 	for name, model := range map[string]*shell{"owner": alice, "administrator": admin} {
-		expectOutput(t, name+"'s show", run(model, "show "+room), "Who may enter this room: closed.")
+		expectOutput(t, name+"'s show", run(model, "show "+room), "Who may enter this room: nobody.")
 	}
 
 	run(alice, "access enter everyone")
@@ -194,7 +194,7 @@ func TestAccessControlsItemPlacement(t *testing.T) {
 	run(admin, "cd /users/alice/room")
 
 	// A member's room starts closed to other people's items.
-	want := "Who may enter this room: anyone.\nWho may place items here: closed."
+	want := "Who may enter this room: everyone.\nWho may place items here: nobody."
 	if got := run(alice, "access"); got != want {
 		t.Errorf("access = %q, want %q", got, want)
 	}
@@ -202,7 +202,7 @@ func TestAccessControlsItemPlacement(t *testing.T) {
 	expectOutput(t, "owner", run(alice, "place-item lamp A lamp."), "Placed lamp.")
 	expectOutput(t, "administrator", run(admin, "place-item sign A sign."), "Placed sign.")
 
-	expectOutput(t, "access place everyone", run(alice, "access place everyone"), "Who may place items here: anyone.")
+	expectOutput(t, "access place everyone", run(alice, "access place everyone"), "Who may place items here: everyone.")
 	expectOutput(t, "visitor in an open room", run(bob, "place-item rock A rock."), "Placed rock.")
 
 	run(alice, "access place nobody")
@@ -215,7 +215,7 @@ func TestAccessEveryoneExcept(t *testing.T) {
 	const room = "/users/alice/room"
 
 	run(alice, "cd /self/room")
-	want := "Who may enter this room: anyone except bob."
+	want := "Who may enter this room: everyone except bob."
 	if got := run(alice, "access enter everyone-except bob"); got != want {
 		t.Errorf("access enter everyone-except bob = %q, want %q", got, want)
 	}
@@ -247,8 +247,8 @@ func TestAccessOnly(t *testing.T) {
 		t.Errorf("rule after a rejected change = %q, want %q", got, want)
 	}
 
-	expectOutput(t, "listed member", run(alice, "new"), "Creating a thread")
-	expectOutput(t, "administrator", run(admin, "new"), "Creating a thread")
+	expectOutput(t, "listed member", runTyping(alice, "new", "Title", "Body", "."), "Thread created")
+	expectOutput(t, "administrator", runTyping(admin, "new", "Title", "Body", "."), "Thread created")
 	expectOutput(t, "other member", run(bob, "new"), service.ErrBoardClosed.Error())
 }
 

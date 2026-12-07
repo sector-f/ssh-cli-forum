@@ -15,7 +15,7 @@ type Forum struct {
 	// SetRoomPermission holds it from writing the rule through evicting. Without
 	// it a join that read the old rule could land just after an eviction and
 	// leave someone inside a room they may not enter. It is held across SQLite
-	// calls on purpose: the forum is small and one lock is easy to reason about.
+	// calls; that is fine at this size.
 	// Take it before the hub's lock, never while holding it.
 	admission sync.Mutex
 }

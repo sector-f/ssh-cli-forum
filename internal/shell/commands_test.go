@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -262,7 +263,7 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
 	}
 	boardContent := run(member, "show")
-	for _, want := range []string{"General Discussion — A place for general threads.", "Board status: active", "ID    THREAD", thread, "Thread 001"} {
+	for _, want := range []string{"General Discussion: A place for general threads.", "ID  THREAD", thread, "Thread 001"} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("show on a board is missing %q:\n%s", want, boardContent)
 		}
@@ -399,5 +400,82 @@ func TestWhoamiShowsNameAndRole(t *testing.T) {
 	}
 	if got := run(f.model("admin"), "whoami"); got != "admin (admin)" {
 		t.Errorf("whoami = %q, want %q", got, "admin (admin)")
+	}
+}
+
+func TestHelpLinesUpEveryDescription(t *testing.T) {
+	help := run(newTestForum(t).model("admin"), "help")
+	column := -1
+	for _, line := range strings.Split(help, "\n") {
+		if !strings.HasPrefix(line, "  ") {
+			continue // a group heading, a blank line or the closing hint
+		}
+		gap := strings.Index(line[2:], "  ")
+		if gap < 0 {
+			t.Fatalf("no gap between usage and description: %q", line)
+		}
+		start := 2 + gap + len(line[2+gap:]) - len(strings.TrimLeft(line[2+gap:], " "))
+		if column == -1 {
+			column = start
+		}
+		if start != column {
+			t.Errorf("description starts at column %d, want %d: %q", start, column, line)
+		}
+	}
+	if !strings.Contains(help, "  board create <slug> <name> [description...]  ") {
+		t.Errorf("a long usage is not followed by two spaces:\n%s", help)
+	}
+}
+
+func TestInviteListShowsExpiryOnlyForUsableInvites(t *testing.T) {
+	admin := newTestForum(t, "alice").model("admin")
+	if got := run(admin, "invite create"); !strings.Contains(got, "Invitation created: ") {
+		t.Fatalf("invite create printed %q", got)
+	}
+	var available, redeemed string
+	for _, line := range strings.Split(run(admin, "invite list"), "\n") {
+		switch {
+		case strings.Contains(line, "available"):
+			available = line
+		case strings.Contains(line, "redeemed by alice"):
+			redeemed = line
+		}
+	}
+	// An expiry ends in a time of day, such as 14:05.
+	if !strings.Contains(available, ":") {
+		t.Errorf("an available invitation shows no expiry: %q", available)
+	}
+	if redeemed == "" || strings.Contains(redeemed, ":") {
+		t.Errorf("a redeemed invitation is missing or shows an expiry: %q", redeemed)
+	}
+}
+
+func TestRecentNamesTheBoardOfEachThread(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	addBoard(t, f, 1, 0)
+	lines := strings.Split(run(f.model("bob"), "recent"), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[1], "ID  BOARD") || !strings.HasPrefix(lines[2], "1   general  Thread 001") {
+		t.Errorf("recent printed:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestAdminMessagesNameTheMember(t *testing.T) {
+	f := newTestForum(t, "bob")
+	admin := f.model("admin")
+	if got := run(admin, "user suspend bob"); got != "bob is suspended." {
+		t.Errorf("user suspend = %q", got)
+	}
+	if got := run(admin, "user activate bob"); got != "bob is active again." {
+		t.Errorf("user activate = %q", got)
+	}
+}
+
+func TestDeleteReplyRejectsANonNumber(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	_, threadID := addBoard(t, f, 1, 0)
+	m := f.model("alice")
+	run(m, fmt.Sprintf("cd /boards/general/%d", threadID))
+	if got, want := run(m, "delete-reply x"), `Error: invalid reply number "x"`; got != want {
+		t.Errorf("delete-reply x = %q, want %q", got, want)
 	}
 }

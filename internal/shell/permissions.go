@@ -12,7 +12,7 @@ import (
 func (sh *shell) access(args []string) {
 	object, ok := sh.currentLocation().object.(permissioned)
 	if !ok {
-		sh.addOutput("This location has no configurable permissions.")
+		sh.addOutput("Nothing here has permissions to change.")
 		return
 	}
 	switch len(args) {
@@ -82,13 +82,13 @@ func permissionSentence(setting service.PermissionSetting) string {
 	var audience string
 	switch {
 	case setting.Base == service.AudienceNobody && names == "":
-		audience = "closed"
+		audience = "nobody"
 	case setting.Base == service.AudienceNobody:
 		audience = "only " + names
 	case names == "":
-		audience = "anyone"
+		audience = "everyone"
 	default:
-		audience = "anyone except " + names
+		audience = "everyone except " + names
 	}
 	return fmt.Sprintf("%s: %s.", setting.Label, audience)
 }

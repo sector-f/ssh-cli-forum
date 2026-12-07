@@ -22,8 +22,7 @@ type Config struct {
 }
 
 // Run initializes the application and serves SSH sessions until the server
-// stops. Runtime construction stays here so the command entry point remains
-// small and storage implementations can be replaced without changing the TUI.
+// stops.
 func Run(cfg Config) error {
 	if cfg.ListenAddress == "" {
 		return fmt.Errorf("listen address cannot be empty")
@@ -61,11 +60,9 @@ func Run(cfg Config) error {
 		wish.WithAddress(cfg.ListenAddress),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, forum)),
-		// wish runs middleware in reverse order, so this list reads innermost
-		// first: activeterm runs first, then logging, then signup, and the shell
-		// last. Signup must sit after the shell in the list so it runs before
-		// it: the "signup" user is handled there and never reaches the shell,
-		// which would otherwise look for an account with that name.
+		// wish runs middleware last to first: activeterm, logging, signup, then
+		// the shell. Signup must run before the shell, because the shell would
+		// look up an account called "signup".
 		wish.WithMiddleware(
 			shellMiddleware(logger, forum),
 			signupMiddleware(logger, forum),
@@ -119,16 +116,16 @@ func loggingMiddleware(logger *zap.Logger) wish.Middleware {
 			pty, _, _ := sess.Pty()
 			logger.Info("Connected",
 				zap.String("user", sess.User()),
-				zap.String("remote-addr", sess.RemoteAddr().String()),
+				zap.String("remote_addr", sess.RemoteAddr().String()),
 				zap.String("term", pty.Term),
 				zap.Int("width", pty.Window.Width),
 				zap.Int("height", pty.Window.Height),
-				zap.String("client-version", sess.Context().ClientVersion()),
+				zap.String("client_version", sess.Context().ClientVersion()),
 			)
 			next(sess)
 			logger.Info("Disconnected",
 				zap.String("user", sess.User()),
-				zap.String("remote-addr", sess.RemoteAddr().String()),
+				zap.String("remote_addr", sess.RemoteAddr().String()),
 				zap.Duration("duration", time.Since(started)),
 			)
 		}

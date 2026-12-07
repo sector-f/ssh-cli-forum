@@ -257,7 +257,7 @@ func (p *Presence) Say(ctx context.Context, body string) error {
 	return nil
 }
 
-// Leave ends the presence on purpose.
+// Leave ends the presence. Evicted then reports false.
 func (p *Presence) Leave() {
 	p.left.Store(true)
 	p.cancel()

@@ -266,9 +266,9 @@ func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
 	content, err := (boardsDirectory{}).Display(f.model("admin").filesystem())
 	check(t, err)
 	for _, want := range []string{
-		"SLUG                 BOARD                         STATUS",
-		"general", "General Discussion", "active",
-		"A place for general threads.", "development", "Development", "archived",
+		"SLUG         NAME                STATUS    DESCRIPTION",
+		"general      General Discussion  active    A place for general threads.",
+		"development  Development         archived",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("boards directory display is missing %q:\n%s", want, content)
@@ -284,8 +284,8 @@ func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 	boardContent, err := boardObject{id: boardID}.Display(fs)
 	check(t, err)
 	for _, want := range []string{
-		"General Discussion — A place for general threads.",
-		"Board status: active", "ID    THREAD", "Thread 001", "Thread 105",
+		"General Discussion: A place for general threads.",
+		"ID   THREAD", "Thread 001", "Thread 105",
 	} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("board content does not contain %q:\n%s", want, boardContent)
@@ -405,4 +405,19 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 			t.Fatalf("a failed lookup was reported as %v, want a real error", err)
 		}
 	})
+}
+
+func TestBoardShowsItsStatusOnlyWhenArchived(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	addBoard(t, f, 0, 0)
+	alice := f.model("alice")
+
+	active := run(alice, "show /boards/general")
+	if strings.Contains(active, "Status") || !strings.Contains(active, "No threads yet. Type 'new' to start one.") {
+		t.Errorf("an active, empty board shows:\n%s", active)
+	}
+	check(t, f.store.SetBoardStatus(context.Background(), "general", service.BoardArchived))
+	if got := run(alice, "show /boards/general"); !strings.Contains(got, "Status: archived") {
+		t.Errorf("an archived board shows:\n%s", got)
+	}
 }

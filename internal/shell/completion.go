@@ -147,8 +147,7 @@ func completeFilesystemPaths(sh *shell, _ []string, prefix string) ([]completion
 	return options, nil
 }
 
-// completeCommandNames offers the commands available in the current context
-// and to the current account — the same set the command prompt completes.
+// completeCommandNames offers the commands the member can use here.
 func completeCommandNames(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
 	names := commandNamesForContext(sh)
 	options := make([]completionCandidate, 0, len(names))

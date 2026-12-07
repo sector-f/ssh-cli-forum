@@ -1,9 +1,10 @@
 package shell
 
 import (
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func (sh *shell) createAdminBoard(args []string) {
@@ -23,7 +24,7 @@ func (sh *shell) archiveAdminBoard(args []string) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("Board status updated.")
+	sh.addOutput("Board archived.")
 }
 
 func (sh *shell) listAdminInvites() {
@@ -32,9 +33,21 @@ func (sh *shell) listAdminInvites() {
 		sh.fail(err)
 		return
 	}
-	for _, invite := range invites {
-		sh.addOutput(fmt.Sprintf("%s  %-20s expires %s", invite.Code, invite.StatusAt(time.Now()), invite.ExpiresAt.Format("2006-01-02 15:04")))
+	if len(invites) == 0 {
+		sh.addOutput("No invitations.")
+		return
 	}
+	now := time.Now()
+	rows := [][]string{{"CODE", "STATUS", "EXPIRES"}}
+	for _, invite := range invites {
+		// An expiry means something only while the invitation can still be used.
+		expires := ""
+		if invite.RedeemableAt(now) == nil {
+			expires = invite.ExpiresAt.Format("2006-01-02 15:04")
+		}
+		rows = append(rows, []string{invite.Code, invite.StatusAt(now), expires})
+	}
+	sh.writeColumns(rows)
 }
 
 func (sh *shell) createAdminInvite(args []string) {
@@ -69,7 +82,11 @@ func (sh *shell) setAdminUserStatus(args []string, status string) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("User updated.")
+	if status == service.StatusSuspended {
+		sh.addOutput(args[0] + " is suspended.")
+	} else {
+		sh.addOutput(args[0] + " is active again.")
+	}
 }
 
 func (sh *shell) listUsers() {
@@ -78,8 +95,9 @@ func (sh *shell) listUsers() {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("USERNAME              ROLE       STATUS")
+	rows := [][]string{{"USERNAME", "ROLE", "STATUS"}}
 	for _, u := range users {
-		sh.addOutput(fmt.Sprintf("%-21s %-10s %s", u.Username, u.Role, u.Status))
+		rows = append(rows, []string{u.Username, u.Role, u.Status})
 	}
+	sh.writeColumns(rows)
 }

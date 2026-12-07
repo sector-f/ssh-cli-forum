@@ -72,7 +72,7 @@ func (sh *shell) lookRoom() {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	content, err := room.Display(sh.filesystem())
+	content, err := room.render(sh.filesystem(), false)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -190,18 +190,13 @@ func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 		sh.printEvent(event, self)
 	}
 	if p.Evicted() {
-		writeLines(sh.events, "You can no longer enter this room; you have been moved out.")
+		writeLines(sh.events, "This room has been closed to you. You step out.")
 		sh.evicted.Store(p)
 	}
 }
 
 // printEvent shows a room event to the member whose ID is self.
 func (sh *shell) printEvent(event service.RoomEvent, self int) {
-	// Strip control characters from the event text BEFORE it is written.
-	// writeLines splits on newlines, so a newline left in a message would become
-	// a second output line with no "name:" prefix and let one member forge
-	// another's line. This is not redundant with writeLines's own cleaning; do
-	// not remove it.
 	switch event.Kind {
 	case service.EventEnter, service.EventLeave:
 		// Your own arrival and departure are implied by what you just did.
@@ -213,6 +208,8 @@ func (sh *shell) printEvent(event service.RoomEvent, self int) {
 			writeLines(sh.events, "* "+cleanTerminalText(event.Username)+" "+verb+".")
 		}
 	default: // EventSay
+		// Clean each field before joining them, so a newline in a message can't
+		// start a fake line from someone else.
 		writeLines(sh.events, cleanTerminalText(event.Username)+": "+cleanTerminalText(event.Body))
 	}
 }

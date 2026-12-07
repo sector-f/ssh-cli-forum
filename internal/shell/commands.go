@@ -8,10 +8,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// commandArgument declares one positional argument of a command. A command's
-// []commandArgument is the single source of truth for its usage text, its
-// tab-completion, and its argument-count validation, so adding a command means
-// describing its arguments here and nothing else.
+// commandArgument is one positional argument. Usage text, tab completion and
+// argument-count checks are all built from a command's Arguments.
 type commandArgument struct {
 	Name        string
 	Description string
@@ -99,22 +97,22 @@ func commandRegistry() []command {
 			Handler: commandCall(func(sh *shell, args []string) { sh.help(args) }),
 		},
 		{
-			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
+			Name: "pwd", Group: "Navigation", Description: "Print the path you are at.",
 			Handler: commandCallNoArgs(func(sh *shell) { sh.addOutput(sh.currentLocation().Path()) }),
 		},
 		{
-			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
-			Arguments: []commandArgument{optionalArgument("path", "Location to list.").completedBy(completeFilesystemPaths)},
+			Name: "ls", Group: "Navigation", Description: "List what is in the current directory, or in path.",
+			Arguments: []commandArgument{optionalArgument("path", "Directory to list; defaults to the current directory.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.listLocation(args) }),
 		},
 		{
-			Name: "cd", Group: "Navigation", Description: "Change the current location.",
-			Arguments: []commandArgument{optionalArgument("path", "Destination; use .. for the parent location. Defaults to /.").completedBy(completeFilesystemPaths)},
+			Name: "cd", Group: "Navigation", Description: "Go to path. With no path, go to /.",
+			Arguments: []commandArgument{optionalArgument("path", "Where to go; .. is the parent directory.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.changeDirectory(args) }),
 		},
 		{
-			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
-			Arguments: []commandArgument{optionalArgument("path", "Location to display; defaults to the current location.").completedBy(completeFilesystemPaths)},
+			Name: "show", Group: "Navigation", Description: "Display the board, thread, room, or profile at path. With no path, display the current one.",
+			Arguments: []commandArgument{optionalArgument("path", "What to display; defaults to the current one.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.showLocation(args) }),
 		},
 		{
@@ -133,7 +131,7 @@ func commandRegistry() []command {
 			Handler:   commandCall(func(sh *shell, args []string) { sh.startConversation(args) }),
 		},
 		{
-			Name: "delete-thread", Group: "Posting", Description: "Delete a thread by ID: your own, or any thread as an administrator.",
+			Name: "delete-thread", Group: "Posting", Description: "Delete a thread you started.",
 			Arguments: []commandArgument{argument("thread-id", "Thread to delete.").completedBy(completeRecentThreadIDs)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnThread(args) }),
 		},
@@ -149,7 +147,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "board", Group: "Administration", AdminOnly: true,
-			Description: "Manage forum boards.",
+			Description: "Manage boards.",
 			Subcommands: []command{
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(sh *shell, args []string) { sh.createAdminBoard(args) })},
 				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(sh *shell, args []string) { sh.archiveAdminBoard(args) })},
@@ -179,7 +177,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
-			Description: "Disconnect from the SSH session.",
+			Description: "Leave the forum.",
 			Handler: func(sh *shell, _ []string) bool {
 				sh.addOutput("Disconnecting.")
 				return true
@@ -204,12 +202,12 @@ func threadCommands() []command {
 			Handler: commandCallNoArgs(func(sh *shell) { sh.startReply() }),
 		},
 		{
-			Name: "delete-thread", Group: "Thread", Description: "Delete the current thread or another by ID: your own, or any as an administrator.",
+			Name: "delete-thread", Group: "Thread", Description: "Delete this thread, or another by number.",
 			Arguments: []commandArgument{optionalArgument("thread-id", "Thread to delete; defaults to the current thread.").completedBy(completeRecentThreadIDs)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnThread(args) }),
 		},
 		{
-			Name: "delete-reply", Group: "Thread", Description: "Delete a reply: your own, or any reply as an administrator.",
+			Name: "delete-reply", Group: "Thread", Description: "Delete one of your replies, by number.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnReply(args) }),
 		},
@@ -226,12 +224,8 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 	return command{}, false
 }
 
-// refreshActor reloads the acting user's account so that role changes and
-// account suspensions take effect within an existing session. It is called once
-// at each command-handling entry point (execute, completeInput), which keeps
-// the admin checks that follow to a single database read per command run or
-// completion request, rather than one per command inspected. An error means the
-// session can no longer act (for example, the account was suspended).
+// refreshActor reloads the member's account, so a suspension or role change
+// takes effect on their next command or Tab.
 func (sh *shell) refreshActor() error {
 	user, err := sh.session.Me(sh.ctx)
 	if err != nil {
@@ -241,9 +235,7 @@ func (sh *shell) refreshActor() error {
 	return nil
 }
 
-// commandAllowed reports whether the acting user may use the command. It is a
-// pure check over the already-refreshed account: it performs no I/O, so it is
-// safe to call repeatedly while listing or completing commands.
+// commandAllowed reports whether the member may use cmd. It does no I/O.
 func (sh *shell) commandAllowed(cmd command) bool {
 	return !cmd.AdminOnly || sh.user.IsAdmin()
 }
@@ -308,8 +300,7 @@ func (sh *shell) lookupContextCommand(name string) (command, bool) {
 	return lookupCommand(sh.contextCommands(), name)
 }
 
-// lookupAvailableCommand resolves only over commands the user may run, so one
-// they may not run is simply absent.
+// lookupAvailableCommand resolves only over commands the member may run.
 func (sh *shell) lookupAvailableCommand(name string) (command, bool) {
 	return lookupCommand(sh.availableCommands(), name)
 }
@@ -328,11 +319,8 @@ var (
 	errTooManyArguments = errors.New("too many arguments")
 )
 
-// validateArgs checks the given positional arguments against the command's
-// declared Arguments — the one place its arity is specified. Required (non-
-// optional) arguments set the minimum; a trailing variadic argument removes the
-// maximum. The accompanying usage line (printed by the dispatcher) shows the
-// expected shape, so the error only needs to say which way the count is wrong.
+// validateArgs checks the number of arguments. Optional arguments may be left
+// out; a variadic last argument takes any number.
 func (c command) validateArgs(args []string) error {
 	required := 0
 	for _, arg := range c.Arguments {

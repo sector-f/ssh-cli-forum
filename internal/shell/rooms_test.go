@@ -122,3 +122,14 @@ func TestRoomsAreLeaves(t *testing.T) {
 		t.Errorf("ls of a room printed %q, want ENOTDIR", got)
 	}
 }
+
+func TestLookLeavesOutPermissionsAndShowKeepsThem(t *testing.T) {
+	alice := newTestForum(t, "alice").model("alice")
+	run(alice, "cd /self/room")
+	if got := run(alice, "look"); strings.Contains(got, "Who may") {
+		t.Errorf("look shows permission lines:\n%s", got)
+	}
+	if got := run(alice, "show"); !strings.Contains(got, "Who may enter this room: everyone.") {
+		t.Errorf("show on a room is missing its permissions:\n%s", got)
+	}
+}
