@@ -52,7 +52,7 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 		t.Fatalf("/users/alice/room resolved to %#v, want room %d", personal.object, aliceRoom.ID)
 	}
 
-	entries, err := childEntries(fs, rootDirectory{})
+	entries, err := rootDirectory{}.ReadDir(fs)
 	check(t, err)
 	var names []string
 	for _, entry := range entries {

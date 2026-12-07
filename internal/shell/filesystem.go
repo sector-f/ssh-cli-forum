@@ -22,9 +22,9 @@ var (
 // a displayable resource, or both. An object never knows the path at which it is
 // exposed; paths live in pathNode, so the same object can appear at several
 // locations. A new resource type implements filesystemObject plus whichever of
-// the optional interfaces below fit it: directory or staticDirectory to be
-// navigable, displayable for "show", and inheritedCommandProvider to lend
-// commands to its subtree.
+// the optional interfaces below fit it: directory to be navigable, displayable
+// for "show", inheritedCommandProvider to lend commands to its subtree, and
+// permissioned and enterable as needed.
 type filesystemObject interface {
 	// Commands returns the commands that become available while this object is
 	// the current location, such as "new" inside a board. Return nil when the
@@ -32,11 +32,11 @@ type filesystemObject interface {
 	Commands() []command
 }
 
-// directory is a service-backed directory that resolves and enumerates its own
-// children. Implement it when resolving a single child is cheaper than listing
-// every child or needs its own query — for example looking a room up by slug
-// rather than scanning all rooms. A directory whose children are a fixed,
-// in-memory set should implement the simpler staticDirectory instead.
+// directory is an object that resolves and enumerates its own children. A
+// directory whose children are a fixed list writes ReadDir as that list and
+// resolves with lookupIn; one backed by the database resolves a single child
+// with its own query rather than listing every child. Each directory type's doc
+// comment says which kind it is.
 type directory interface {
 	filesystemObject
 	// Lookup resolves one child by its exact name and returns the object exposed
@@ -47,18 +47,6 @@ type directory interface {
 	// ReadDir returns every child, in display order, as one filesystemEntry each.
 	// It backs "ls" and path completion.
 	ReadDir(virtualFilesystem) ([]filesystemEntry, error)
-}
-
-// staticDirectory is a directory whose children are a fixed set known without
-// I/O. It declares them once in Children; the filesystem derives both name
-// resolution and listing from that single list, so a static directory cannot
-// list a child it cannot resolve, or resolve one it would not list.
-type staticDirectory interface {
-	filesystemObject
-	// Children returns the complete, fixed set of children in display order. It
-	// backs both listing the directory and resolving a child by name, so it must
-	// not depend on I/O or on which of the two operations is in progress.
-	Children() []filesystemEntry
 }
 
 // displayable is a filesystemObject that "show" can render. A directory may also
@@ -110,9 +98,9 @@ type enterable interface {
 }
 
 var (
-	_ staticDirectory = (*rootDirectory)(nil)
+	_ directory = (*rootDirectory)(nil)
 
-	_ staticDirectory          = (*roomObject)(nil)
+	_ directory                = (*roomObject)(nil)
 	_ displayable              = (*roomObject)(nil)
 	_ inheritedCommandProvider = (*roomObject)(nil)
 	_ permissioned             = (*roomObject)(nil)
@@ -141,6 +129,8 @@ var (
 	_ displayable = (*userObject)(nil)
 )
 
+// usersDirectory lists the members. Dynamic directory: its children come from
+// the database.
 type usersDirectory struct{}
 
 func (d usersDirectory) Commands() []command { return nil }
@@ -172,6 +162,8 @@ func (d usersDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error)
 	return entries, nil
 }
 
+// userObject is one member: their room, and for the viewer their conversations.
+// Dynamic directory: its children come from the database.
 type userObject struct {
 	username string
 }
@@ -272,56 +264,40 @@ type virtualFilesystem struct {
 	root  *pathNode
 }
 
-// lookupChild resolves one child of a navigable object by name, bridging the two
-// directory kinds: a directory resolves its own child, while a staticDirectory's
-// child is found in its fixed Children list. Callers confirm the object is
-// navigable (isDirectory) first; a non-directory is reported defensively.
-func lookupChild(fs virtualFilesystem, object filesystemObject, name string) (filesystemObject, error) {
-	switch dir := object.(type) {
-	case directory:
-		return dir.Lookup(fs, name)
-	case staticDirectory:
-		for _, child := range dir.Children() {
-			if child.name == name {
-				return child.object, nil
-			}
+// lookupIn finds a child in a fixed list of entries.
+func lookupIn(entries []filesystemEntry, name string) (filesystemObject, error) {
+	for _, e := range entries {
+		if e.name == name {
+			return e.object, nil
 		}
-		return nil, errNoEnt
-	default:
-		return nil, errNotDir
 	}
+	return nil, errNoEnt
 }
 
-// childEntries enumerates the children of a navigable object, bridging the two
-// directory kinds. Callers confirm the object is navigable (isDirectory) first.
-func childEntries(fs virtualFilesystem, object filesystemObject) ([]filesystemEntry, error) {
-	switch dir := object.(type) {
-	case directory:
-		return dir.ReadDir(fs)
-	case staticDirectory:
-		return dir.Children(), nil
-	default:
-		return nil, errNotDir
-	}
-}
-
+// rootDirectory is the top of the tree. Static directory: its children are
+// fixed.
 type rootDirectory struct {
 	currentUsername string
 }
 
 func (rootDirectory) Commands() []command { return nil }
 
-func (r rootDirectory) Children() []filesystemEntry {
+func (r rootDirectory) ReadDir(virtualFilesystem) ([]filesystemEntry, error) {
 	return []filesystemEntry{
 		{name: "boards", object: boardsDirectory{}},
 		{name: "users", object: usersDirectory{}},
 		{name: "chat", object: roomObject{id: service.ChatRoomID}},
 		{name: "self", object: userObject{username: r.currentUsername}},
-	}
+	}, nil
+}
+
+func (r rootDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	entries, _ := r.ReadDir(fs)
+	return lookupIn(entries, name)
 }
 
 // roomObject is a member's personal room or the chat room; they are the same kind of
-// thing and differ only in their data.
+// thing and differ only in their data. Static directory: its children are fixed.
 type roomObject struct {
 	id int
 }
@@ -345,10 +321,15 @@ func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service
 	return session.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
 }
 
-func (r roomObject) Children() []filesystemEntry {
+func (r roomObject) ReadDir(virtualFilesystem) ([]filesystemEntry, error) {
 	return []filesystemEntry{
 		{name: "items", object: itemsDirectory{roomID: r.id}},
-	}
+	}, nil
+}
+
+func (r roomObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+	entries, _ := r.ReadDir(fs)
+	return lookupIn(entries, name)
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
@@ -397,6 +378,8 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
+// itemsDirectory holds a room's items, named by their slugs. Dynamic directory:
+// its children come from the database.
 type itemsDirectory struct {
 	roomID int
 }
@@ -441,6 +424,8 @@ func (i itemObject) Display(fs virtualFilesystem) (string, error) {
 	return fmt.Sprintf("%s\n%s\n%s\nPlaced by %s.", item.Name, strings.Repeat("-", len([]rune(item.Name))), item.Description, item.Creator), nil
 }
 
+// boardsDirectory lists the boards. Dynamic directory: its children come from
+// the database.
 type boardsDirectory struct{}
 
 func (boardsDirectory) Commands() []command { return nil }
@@ -493,6 +478,8 @@ func (boardsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) 
 	return entries, nil
 }
 
+// boardObject is one board, holding its threads. Dynamic directory: its children
+// come from the database.
 type boardObject struct {
 	id int
 }
@@ -633,7 +620,8 @@ func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 }
 
 // messagesDirectory holds the viewer's own conversations, named by their IDs.
-// It exists only under the viewer's own user directory.
+// It exists only under the viewer's own user directory. Dynamic directory: its
+// children come from the database.
 type messagesDirectory struct{}
 
 func (messagesDirectory) Commands() []command { return messagesDirectoryCommands() }
@@ -770,10 +758,11 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 				current = parent
 			}
 		default:
-			if !isDirectory(current.object) {
+			dir, ok := current.object.(directory)
+			if !ok {
 				return nil, fmt.Errorf("%s: %w", current.Path(), errNotDir)
 			}
-			object, err := lookupChild(fs, current.object, component)
+			object, err := dir.Lookup(fs, component)
 			if isNotFound(err) {
 				return nil, fmt.Errorf("%s: %w", path.Join(current.Path(), component), errNoEnt)
 			}
@@ -795,10 +784,11 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 // path node. The directory object itself remains unaware of the resulting path.
 
 func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
-	if !isDirectory(parent.object) {
+	dir, ok := parent.object.(directory)
+	if !ok {
 		return nil, fmt.Errorf("%s: %w", parent.Path(), errNotDir)
 	}
-	entries, err := childEntries(fs, parent.object)
+	entries, err := dir.ReadDir(fs)
 	if err != nil {
 		return nil, err
 	}
@@ -826,13 +816,8 @@ func isNotFound(err error) bool {
 	return false
 }
 
-// isDirectory reports whether object can be navigated into, i.e. it implements
-// either directory or staticDirectory.
+// isDirectory reports whether object can be navigated into.
 func isDirectory(object filesystemObject) bool {
-	switch object.(type) {
-	case directory, staticDirectory:
-		return true
-	default:
-		return false
-	}
+	_, ok := object.(directory)
+	return ok
 }
