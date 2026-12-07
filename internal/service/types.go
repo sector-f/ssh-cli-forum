@@ -101,6 +101,7 @@ type User struct {
 	CreatedAt  time.Time
 	LastSeenAt time.Time
 	Timezone   string // an IANA zone name, such as "America/New_York"
+	Bio        string
 }
 
 // Location returns the member's time zone, or UTC if the stored name no longer
@@ -119,6 +120,7 @@ type UserProfile struct {
 	Role       string
 	JoinedAt   time.Time
 	LastSeenAt time.Time
+	Bio        string
 }
 
 type Board struct {

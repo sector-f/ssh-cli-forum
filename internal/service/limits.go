@@ -9,11 +9,13 @@ import (
 const (
 	MaxTitleLength = 120    // thread titles, conversation subjects
 	MaxBodyLength  = 20_000 // thread bodies, replies, conversation messages
+	MaxBioLength   = 1000   // a member's bio
 )
 
 var (
 	ErrTitleTooLong = fmt.Errorf("titles are limited to %d characters", MaxTitleLength)
 	ErrBodyTooLong  = fmt.Errorf("posts are limited to %d characters", MaxBodyLength)
+	ErrBioTooLong   = fmt.Errorf("bios are limited to %d characters", MaxBioLength)
 )
 
 // ValidateTitle checks a thread title or conversation subject.

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 	// tzdata embeds the time zone database, so zone names work on servers that
 	// don't have one installed.
 	_ "time/tzdata"
@@ -70,7 +71,21 @@ func publicUserProfile(user User) UserProfile {
 		Role:       user.Role,
 		JoinedAt:   user.CreatedAt,
 		LastSeenAt: user.LastSeenAt,
+		Bio:        user.Bio,
 	}
+}
+
+// SetBio sets the bio shown on the member's profile. An empty bio removes it.
+func (s *Session) SetBio(ctx context.Context, bio string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	bio = strings.TrimSpace(bio)
+	if utf8.RuneCountInString(bio) > MaxBioLength {
+		return ErrBioTooLong
+	}
+	return s.forum.store.SetUserBio(ctx, user.ID, bio)
 }
 
 // SetTimezone sets the time zone the member's times are shown in.

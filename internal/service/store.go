@@ -30,6 +30,9 @@ type Store interface {
 	// for an unknown username and refuses an empty key.
 	SetUserKey(ctx context.Context, username string, pubKey []byte) error
 
+	// SetUserBio stores the text shown on the user's profile.
+	SetUserBio(ctx context.Context, userID int, bio string) error
+
 	// SetUserTimezone stores the name of the time zone the user's times are shown
 	// in.
 	SetUserTimezone(ctx context.Context, userID int, name string) error

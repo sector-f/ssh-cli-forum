@@ -112,6 +112,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `whoami` | Show who you're signed in as. |
 | `config show` | Show your settings. |
 | `config timezone <zone>` | Show times in another time zone. |
+| `config bio` | Write the bio others see on your profile. |
 | `help [command]` | Show available commands or details for one command. |
 
 The forum is organized as a browsable path tree:
@@ -119,7 +120,7 @@ The forum is organized as a browsable path tree:
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, status, and description.
 - `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
 - `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
-- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
+- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile: the member's bio, when they joined, and when they were last seen (their last login).
 - `/chat` is the chat room that everyone shares.
 - `/users/<username>/room` is that member's own room.
 
@@ -217,7 +218,7 @@ An administrator closes a board to posting, or locks a single thread, with `acce
 
 ### Settings
 
-`config show` prints your settings.
+`config show` prints your settings, including your bio.
 
 Times are shown in UTC until you choose a time zone. `config timezone <zone>` takes an IANA name such as `America/New_York`, `Europe/London`, or `UTC`:
 
@@ -226,6 +227,8 @@ config timezone America/New_York
 ```
 
 The choice applies to every connection you have, from your next command. Other members can't see your time zone.
+
+`config bio` writes the bio that appears on your profile, using the same editor as a post: end it with a line containing only `.`, or type `/cancel` to keep the bio you have. A bio can be up to 1,000 characters. An empty bio removes it.
 
 ## Administrator commands
 

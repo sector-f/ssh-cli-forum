@@ -154,6 +154,11 @@ func commandRegistry() []command {
 					},
 					Handler: (*shell).setTimezone,
 				},
+				{
+					Name:        "bio",
+					Description: "Write the bio others see on your profile.",
+					Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.writeBio(ctx) },
+				},
 			},
 		},
 		{
