@@ -40,10 +40,9 @@ func (r Rule) Allows(userID int) bool {
 	return excepted // nobody, except these
 }
 
-// Permission names one configurable permission. ObjectType and Key are what is
-// stored in permission_rules (the object type is a stable string, deliberately
-// decoupled from the Go type name so a rename never orphans stored rows); Key is
-// also the word typed after `access`.
+// Permission names one configurable permission. ObjectType and Key are stored
+// in the database, so never change an existing one. Key is also the word typed
+// after `access`.
 type Permission struct {
 	ObjectType string
 	Key        string
@@ -65,13 +64,9 @@ func (Thread) Permissions() []Permission { return []Permission{ThreadPost} }
 // PermissionSetting is the resolved form of one rule that the terminal sees:
 // usernames, never user IDs.
 type PermissionSetting struct {
-	// Key identifies which permission this is; it matches the Permission's Key.
-	Key string
-	// Label is the human-readable description shown when listing permissions.
-	Label string
-	// Base is the rule's default stance before exceptions are applied.
-	Base Audience
-	// Except names the members who flip the base stance, by username.
+	Key    string
+	Label  string
+	Base   Audience
 	Except []string
 }
 
@@ -204,13 +199,9 @@ func (s *Session) SetRoomPermission(ctx context.Context, roomID int, key string,
 	if err := s.setRule(ctx, room.Permissions(), roomID, key, base, except); err != nil {
 		return err
 	}
-	// Presence must stay honest: anyone inside who the new rule keeps out is
-	// removed, which ends their subscription so they stop hearing the room and
-	// can no longer say anything in it. Owners and administrators always pass
-	// canEnter, so they are never evicted. Only the enter rule can evict (place
-	// leaves canEnter unchanged), so this runs after every rule change. It all
-	// runs under admission, which keeps a concurrent JoinRoom from slipping in
-	// after the occupant snapshot.
+	// Move out anyone the new rule no longer lets in. Owners and administrators
+	// always pass, so they stay. This runs under admission so a JoinRoom can't
+	// slip in after the occupant list is read.
 	var evict []int
 	for _, occupant := range s.forum.hub.Occupants(roomID) {
 		occupantUser, err := s.forum.store.GetUserByID(ctx, occupant.UserID)

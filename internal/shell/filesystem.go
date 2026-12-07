@@ -18,12 +18,9 @@ var (
 	errNotDir = errors.New("not a directory")           // ENOTDIR
 )
 
-// filesystemObject is anything exposed in the virtual filesystem — a directory,
-// a displayable resource, or both. An object never knows the path at which it is
-// exposed; paths live in pathNode, so the same object can appear at several
-// locations. A new resource type implements filesystemObject plus whichever of
-// the optional interfaces below fit it: directory to be navigable, displayable
-// for "show", and permissioned and enterable as needed.
+// filesystemObject is anything exposed in the virtual filesystem: a directory,
+// a displayable resource, or both. An object never knows the path at which it
+// is exposed; paths live in pathNode.
 type filesystemObject interface {
 	// Commands returns the commands that become available while this object is
 	// the current location, such as "new" inside a board. Return nil when the
@@ -31,11 +28,7 @@ type filesystemObject interface {
 	Commands() []command
 }
 
-// directory is an object that resolves and enumerates its own children. A
-// directory whose children are a fixed list writes ReadDir as that list and
-// resolves with lookupIn; one backed by the database resolves a single child
-// with its own query rather than listing every child. Each directory type's doc
-// comment says which kind it is.
+// directory is an object that resolves and enumerates its own children.
 type directory interface {
 	filesystemObject
 	// Lookup resolves one child by its exact name and returns the object exposed
@@ -48,16 +41,7 @@ type directory interface {
 	ReadDir(virtualFilesystem) ([]filesystemEntry, error)
 }
 
-// displayable is a filesystemObject that "show" can render. A directory may also
-// be displayable — a board both lists its threads and shows its description — so
-// the two interfaces are independent.
-//
-// A displayable stores only the immutable identity it needs to find itself again
-// (an id or slug), never a snapshot of its mutable fields. Display loads the
-// current record from the service every time. This is why "show" cannot print
-// stale data: there is no captured field for it to read instead of reloading, so
-// freshness is a property of the type's shape rather than a rule each Display has
-// to remember.
+// A displayable stores only an ID or slug and loads the current record in Display.
 type displayable interface {
 	filesystemObject
 	// Display loads this object's current state from the service and returns the
@@ -79,8 +63,7 @@ type permissioned interface {
 }
 
 // enterable is an optional interface for an object that decides who may navigate
-// onto it. Resolve consults it, so whatever it refuses can't be reached by cd,
-// ls, show or path completion.
+// onto it.
 type enterable interface {
 	filesystemObject
 	CanEnter(virtualFilesystem) error
@@ -637,9 +620,6 @@ func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
-// Resolve interprets paths by traversing directory-provided lookups. Relative
-// paths are anchored at the supplied path node; absolute paths start at root.
-
 func (sh *shell) currentLocation() *pathNode {
 	return sh.location
 }
@@ -666,6 +646,8 @@ func (sh *shell) filesystem() virtualFilesystem {
 
 func (fs virtualFilesystem) Root() *pathNode { return fs.root }
 
+// Resolve interprets paths by traversing directory-provided lookups. Relative
+// paths are anchored at the supplied path node; absolute paths start at root.
 func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, error) {
 	if target == "" {
 		return base, nil
@@ -711,7 +693,6 @@ func (fs virtualFilesystem) Resolve(base *pathNode, target string) (*pathNode, e
 
 // Children enumerates a directory and attaches each returned object to a new
 // path node. The directory object itself remains unaware of the resulting path.
-
 func (fs virtualFilesystem) Children(parent *pathNode) ([]*pathNode, error) {
 	dir, ok := parent.object.(directory)
 	if !ok {

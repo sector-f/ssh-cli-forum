@@ -39,9 +39,8 @@ type ConversationMessage struct {
 	PostedAt time.Time
 }
 
-// A conversation is only ever looked up through the actor's own membership, so
-// a conversation the actor is not in simply does not exist for them. There is
-// deliberately no administrator override.
+// Conversations are looked up through the member's own membership, so other
+// people's conversations are not found. Administrators can't read them either.
 
 // StartConversation always creates a new conversation with the named member,
 // with body as its first message.

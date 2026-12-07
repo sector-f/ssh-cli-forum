@@ -197,11 +197,6 @@ func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 
 // printEvent shows a room event to the member whose ID is self.
 func (sh *shell) printEvent(event service.RoomEvent, self int) {
-	// Strip control characters from the event text BEFORE it is written.
-	// writeLines splits on newlines, so a newline left in a message would become
-	// a second output line with no "name:" prefix and let one member forge
-	// another's line. This is not redundant with writeLines's own cleaning; do
-	// not remove it.
 	switch event.Kind {
 	case service.EventEnter, service.EventLeave:
 		// Your own arrival and departure are implied by what you just did.
@@ -213,6 +208,8 @@ func (sh *shell) printEvent(event service.RoomEvent, self int) {
 			writeLines(sh.events, "* "+cleanTerminalText(event.Username)+" "+verb+".")
 		}
 	default: // EventSay
+		// Clean each field before joining them, so a newline in a message can't
+		// start a fake line from someone else.
 		writeLines(sh.events, cleanTerminalText(event.Username)+": "+cleanTerminalText(event.Body))
 	}
 }

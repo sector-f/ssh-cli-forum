@@ -8,10 +8,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// commandArgument declares one positional argument of a command. A command's
-// []commandArgument is the single source of truth for its usage text, its
-// tab-completion, and its argument-count validation, so adding a command means
-// describing its arguments here and nothing else.
+// commandArgument is one positional argument. Usage text, tab completion and
+// argument-count checks are all built from a command's Arguments.
 type commandArgument struct {
 	Name        string
 	Description string
@@ -226,12 +224,8 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 	return command{}, false
 }
 
-// refreshActor reloads the acting user's account so that role changes and
-// account suspensions take effect within an existing session. It is called once
-// at each command-handling entry point (execute, completeInput), which keeps
-// the admin checks that follow to a single database read per command run or
-// completion request, rather than one per command inspected. An error means the
-// session can no longer act (for example, the account was suspended).
+// refreshActor reloads the member's account, so a suspension or role change
+// takes effect on their next command or Tab.
 func (sh *shell) refreshActor() error {
 	user, err := sh.session.Me(sh.ctx)
 	if err != nil {
@@ -241,9 +235,7 @@ func (sh *shell) refreshActor() error {
 	return nil
 }
 
-// commandAllowed reports whether the acting user may use the command. It is a
-// pure check over the already-refreshed account: it performs no I/O, so it is
-// safe to call repeatedly while listing or completing commands.
+// commandAllowed reports whether the member may use cmd. It does no I/O.
 func (sh *shell) commandAllowed(cmd command) bool {
 	return !cmd.AdminOnly || sh.user.IsAdmin()
 }
@@ -308,8 +300,7 @@ func (sh *shell) lookupContextCommand(name string) (command, bool) {
 	return lookupCommand(sh.contextCommands(), name)
 }
 
-// lookupAvailableCommand resolves only over commands the user may run, so one
-// they may not run is simply absent.
+// lookupAvailableCommand resolves only over commands the member may run.
 func (sh *shell) lookupAvailableCommand(name string) (command, bool) {
 	return lookupCommand(sh.availableCommands(), name)
 }
@@ -328,11 +319,8 @@ var (
 	errTooManyArguments = errors.New("too many arguments")
 )
 
-// validateArgs checks the given positional arguments against the command's
-// declared Arguments — the one place its arity is specified. Required (non-
-// optional) arguments set the minimum; a trailing variadic argument removes the
-// maximum. The accompanying usage line (printed by the dispatcher) shows the
-// expected shape, so the error only needs to say which way the count is wrong.
+// validateArgs checks the number of arguments. Optional arguments may be left
+// out; a variadic last argument takes any number.
 func (c command) validateArgs(args []string) error {
 	required := 0
 	for _, arg := range c.Arguments {
