@@ -81,7 +81,7 @@ func newShell(session *service.Session, user service.User) *shell {
 		session: session, user: user,
 		out: io.Discard, events: io.Discard,
 		location: root,
-		fs:       virtualFilesystem{session: session, username: user.Username, root: root, timezone: time.UTC},
+		fs:       virtualFilesystem{session: session, username: user.Username, root: root, timezone: user.Location()},
 	}
 }
 

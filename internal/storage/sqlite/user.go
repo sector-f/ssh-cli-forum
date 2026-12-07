@@ -124,7 +124,7 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (service
 // userScan so the column list and its conversion live in one place: adding a
 // column to service.User means editing userColumns, dest, and finish, and nothing
 // else.
-const userColumns = `u.id, u.username, u.role, u.status, u.created_at, u.last_seen_at`
+const userColumns = `u.id, u.username, u.role, u.status, u.created_at, u.last_seen_at, u.timezone`
 
 const userSelect = `SELECT ` + userColumns + ` FROM users u`
 
@@ -133,7 +133,7 @@ const userSelect = `SELECT ` + userColumns + ` FROM users u`
 type userScan struct{ created, last sql.NullInt64 }
 
 func (s *userScan) dest(u *service.User) []any {
-	return []any{&u.ID, &u.Username, &u.Role, &u.Status, &s.created, &s.last}
+	return []any{&u.ID, &u.Username, &u.Role, &u.Status, &s.created, &s.last, &u.Timezone}
 }
 
 func (s *userScan) finish(u *service.User) {
@@ -218,6 +218,22 @@ func (s *Store) SetUserKey(ctx context.Context, username string, pubKey []byte) 
 		return errors.New("public key cannot be empty")
 	}
 	res, err := s.db.ExecContext(ctx, "UPDATE users SET pubkey = ? WHERE username = ? COLLATE NOCASE", pubKey, username)
+	if err != nil {
+		return err
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		return service.ErrUserNotFound
+	}
+	return nil
+}
+
+// SetUserTimezone stores the name of the time zone a member's times are shown in.
+func (s *Store) SetUserTimezone(ctx context.Context, userID int, name string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE users SET timezone = ? WHERE id = ?", name, userID)
 	if err != nil {
 		return err
 	}

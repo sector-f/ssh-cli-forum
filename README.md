@@ -110,6 +110,8 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `show [path]` | Display the board, thread, room, or profile at `path`. With no path, display the current one. |
 | `recent` | Show recently active threads. A thread is at `/boards/<board>/<id>`. |
 | `whoami` | Show who you're signed in as. |
+| `config show` | Show your settings. |
+| `config timezone <zone>` | Show times in another time zone. |
 | `help [command]` | Show available commands or details for one command. |
 
 The forum is organized as a browsable path tree:
@@ -133,7 +135,7 @@ show
 
 You can also pass a path directly to `show` or `ls` without changing your current location. Absolute paths begin with `/`; relative paths begin at your current location. Use `cd ..` to move to the parent directory.
 
-Times are shown as `2026-12-06 14:05 UTC`: date, time, and time zone. Times such as "5m ago" in `recent` and in thread lists are relative.
+Times are shown as `2026-12-06 14:05 UTC`: date, time, and time zone, in your own time zone (see [Settings](#settings)). Times such as "5m ago" in `recent` and in thread lists are relative.
 
 ### The command line
 
@@ -212,6 +214,18 @@ access <permission> everyone-except <user>...
 If an owner or administrator changes `enter` so that someone already inside can no longer enter, that person is moved out of the room and stops hearing it.
 
 An administrator closes a board to posting, or locks a single thread, with `access post nobody` while standing in it; `access post everyone` reopens it. Archiving a board stops all posting, including by administrators.
+
+### Settings
+
+`config show` prints your settings.
+
+Times are shown in UTC until you choose a time zone. `config timezone <zone>` takes an IANA name such as `America/New_York`, `Europe/London`, or `UTC`:
+
+```text
+config timezone America/New_York
+```
+
+The choice applies to every connection you have, from your next command. Other members can't see your time zone.
 
 ## Administrator commands
 
