@@ -37,7 +37,12 @@ func messagesDirectoryCommands() []command {
 	}
 }
 
-func completeCurrentDirectory(ctx context.Context, sh *shell, preceding []string, prefix string) ([]completionCandidate, error) {
+func completeCurrentDirectory(
+	ctx context.Context,
+	sh *shell,
+	preceding []string,
+	prefix string,
+) ([]completionCandidate, error) {
 	return completeDirectory(sh.location.Path())(ctx, sh, preceding, prefix)
 }
 
