@@ -104,18 +104,16 @@ type usersDirectory struct{}
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name string) (filesystemObject, error) {
-	session := fs.model.session
 	// Confirm the account exists so navigation fails on a bad name; the object
 	// keeps only the username and reloads the profile when displayed.
-	if _, err := session.UserProfile(ctx, name); err != nil {
+	if _, err := fs.session.UserProfile(ctx, name); err != nil {
 		return nil, err
 	}
 	return userObject{username: name}, nil
 }
 
 func (d usersDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]filesystemEntry, error) {
-	session := fs.model.session
-	profiles, err := session.ListUserProfiles(ctx)
+	profiles, err := fs.session.ListUserProfiles(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -170,12 +168,11 @@ func (u userObject) ReadDir(ctx context.Context, fs virtualFilesystem) ([]filesy
 }
 
 func (u userObject) isViewer(fs virtualFilesystem) bool {
-	return strings.EqualFold(u.username, fs.model.user.Username)
+	return strings.EqualFold(u.username, fs.username)
 }
 
 func (u userObject) room(ctx context.Context, fs virtualFilesystem) (filesystemEntry, error) {
-	session := fs.model.session
-	room, err := session.UserRoom(ctx, u.username)
+	room, err := fs.session.UserRoom(ctx, u.username)
 	if err != nil {
 		return filesystemEntry{}, err
 	}
@@ -183,8 +180,7 @@ func (u userObject) room(ctx context.Context, fs virtualFilesystem) (filesystemE
 }
 
 func (u userObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	profile, err := session.UserProfile(ctx, u.username)
+	profile, err := fs.session.UserProfile(ctx, u.username)
 	if err != nil {
 		return "", err
 	}
@@ -227,9 +223,12 @@ type filesystemEntry struct {
 	object filesystemObject
 }
 
+// virtualFilesystem is the tree of boards, threads, rooms and members that
+// cd, ls and show move around in, as one member sees it.
 type virtualFilesystem struct {
-	model *shell
-	root  *pathNode
+	session  *service.Session
+	username string // the member looking
+	root     *pathNode
 }
 
 // lookupIn finds a child in a fixed list of entries.
@@ -274,18 +273,15 @@ type roomObject struct {
 func (roomObject) Commands() []command { return roomCommands() }
 
 func (r roomObject) CanEnter(ctx context.Context, fs virtualFilesystem) error {
-	session := fs.model.session
-	return session.CanEnterRoom(ctx, r.id)
+	return fs.session.CanEnterRoom(ctx, r.id)
 }
 
 func (r roomObject) Permissions(ctx context.Context, fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	session := fs.model.session
-	return session.RoomPermissions(ctx, r.id)
+	return fs.session.RoomPermissions(ctx, r.id)
 }
 
 func (r roomObject) SetPermission(ctx context.Context, fs virtualFilesystem, key string, base service.Audience, except []string) error {
-	session := fs.model.session
-	return session.SetRoomPermission(ctx, r.id, key, base, except)
+	return fs.session.SetRoomPermission(ctx, r.id, key, base, except)
 }
 
 func (r roomObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
@@ -295,16 +291,15 @@ func (r roomObject) Display(ctx context.Context, fs virtualFilesystem) (string, 
 // render describes the room: its title, description, items and people, and the
 // permission rules when withPermissions is set.
 func (r roomObject) render(ctx context.Context, fs virtualFilesystem, withPermissions bool) (string, error) {
-	session := fs.model.session
-	room, err := session.Room(ctx, r.id)
+	room, err := fs.session.Room(ctx, r.id)
 	if err != nil {
 		return "", err
 	}
-	items, err := session.ListItems(ctx, r.id)
+	items, err := fs.session.ListItems(ctx, r.id)
 	if err != nil {
 		return "", err
 	}
-	occupants, err := session.Occupants(ctx, r.id)
+	occupants, err := fs.session.Occupants(ctx, r.id)
 	if err != nil {
 		return "", err
 	}
@@ -354,8 +349,7 @@ func (boardsDirectory) Commands() []command { return nil }
 
 // Display returns the board listing as a table.
 func (boardsDirectory) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	boards, err := session.ListBoards(ctx)
+	boards, err := fs.session.ListBoards(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -371,8 +365,7 @@ func (boardsDirectory) Display(ctx context.Context, fs virtualFilesystem) (strin
 }
 
 func (boardsDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name string) (filesystemObject, error) {
-	session := fs.model.session
-	board, err := session.BoardBySlug(ctx, name)
+	board, err := fs.session.BoardBySlug(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -380,8 +373,7 @@ func (boardsDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name st
 }
 
 func (boardsDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]filesystemEntry, error) {
-	session := fs.model.session
-	boards, err := session.ListBoards(ctx)
+	boards, err := fs.session.ListBoards(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -404,22 +396,19 @@ type boardObject struct {
 func (boardObject) Commands() []command { return boardCommands() }
 
 func (b boardObject) Permissions(ctx context.Context, fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	session := fs.model.session
-	return session.BoardPermissions(ctx, b.id)
+	return fs.session.BoardPermissions(ctx, b.id)
 }
 
 func (b boardObject) SetPermission(ctx context.Context, fs virtualFilesystem, key string, base service.Audience, except []string) error {
-	session := fs.model.session
-	return session.SetBoardPermission(ctx, b.id, key, base, except)
+	return fs.session.SetBoardPermission(ctx, b.id, key, base, except)
 }
 
 func (b boardObject) Lookup(ctx context.Context, fs virtualFilesystem, name string) (filesystemObject, error) {
-	session := fs.model.session
 	id, err := strconv.Atoi(name)
 	if err != nil {
 		return nil, errNoEnt
 	}
-	thread, err := session.Thread(ctx, id)
+	thread, err := fs.session.Thread(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +419,7 @@ func (b boardObject) Lookup(ctx context.Context, fs virtualFilesystem, name stri
 }
 
 func (b boardObject) ReadDir(ctx context.Context, fs virtualFilesystem) ([]filesystemEntry, error) {
-	threads, err := fs.model.session.ListThreads(ctx, b.id)
+	threads, err := fs.session.ListThreads(ctx, b.id)
 	if err != nil {
 		return nil, err
 	}
@@ -447,8 +436,7 @@ func (b boardObject) ReadDir(ctx context.Context, fs virtualFilesystem) ([]files
 // Display returns the board metadata followed by its threads. The directory
 // entries remain independently available through ls and path navigation.
 func (b boardObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	board, err := session.Board(ctx, b.id)
+	board, err := fs.session.Board(ctx, b.id)
 	if err != nil {
 		return "", err
 	}
@@ -468,7 +456,7 @@ func (b boardObject) Display(ctx context.Context, fs virtualFilesystem) (string,
 	}
 	writePermissions(&content, settings)
 
-	threads, err := session.ListThreads(ctx, b.id)
+	threads, err := fs.session.ListThreads(ctx, b.id)
 	if err != nil {
 		return "", err
 	}
@@ -495,24 +483,21 @@ type threadObject struct {
 func (threadObject) Commands() []command { return threadCommands() }
 
 func (t threadObject) Permissions(ctx context.Context, fs virtualFilesystem) ([]service.PermissionSetting, error) {
-	session := fs.model.session
-	return session.ThreadPermissions(ctx, t.id)
+	return fs.session.ThreadPermissions(ctx, t.id)
 }
 
 func (t threadObject) SetPermission(ctx context.Context, fs virtualFilesystem, key string, base service.Audience, except []string) error {
-	session := fs.model.session
-	return session.SetThreadPermission(ctx, t.id, key, base, except)
+	return fs.session.SetThreadPermission(ctx, t.id, key, base, except)
 }
 
 // Display returns the thread's opening post and all replies.
 func (t threadObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	thread, err := session.Thread(ctx, t.id)
+	thread, err := fs.session.Thread(ctx, t.id)
 	if err != nil {
 		return "", err
 	}
 
-	replies, err := session.ListReplies(ctx, t.id)
+	replies, err := fs.session.ListReplies(ctx, t.id)
 	if err != nil {
 		return "", err
 	}
@@ -549,8 +534,7 @@ func (messagesDirectory) Commands() []command { return messagesDirectoryCommands
 
 // Display lists the conversations as a table, most recently active first.
 func (d messagesDirectory) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	listings, err := session.ListConversations(ctx)
+	listings, err := fs.session.ListConversations(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -568,8 +552,7 @@ func (d messagesDirectory) Display(ctx context.Context, fs virtualFilesystem) (s
 }
 
 func (d messagesDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]filesystemEntry, error) {
-	session := fs.model.session
-	listings, err := session.ListConversations(ctx)
+	listings, err := fs.session.ListConversations(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -588,8 +571,7 @@ func (d messagesDirectory) Lookup(ctx context.Context, fs virtualFilesystem, nam
 	if err != nil || id < 1 {
 		return nil, errNoEnt
 	}
-	session := fs.model.session
-	if _, err := session.Conversation(ctx, id); err != nil {
+	if _, err := fs.session.Conversation(ctx, id); err != nil {
 		return nil, err
 	}
 	return conversationObject{id: id}, nil
@@ -604,13 +586,12 @@ func (conversationObject) Commands() []command { return conversationCommands() }
 
 // Display returns the subject and every message.
 func (c conversationObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	conversation, err := session.Conversation(ctx, c.id)
+	conversation, err := fs.session.Conversation(ctx, c.id)
 	if err != nil {
 		return "", err
 	}
 
-	messages, err := session.ListMessages(ctx, c.id)
+	messages, err := fs.session.ListMessages(ctx, c.id)
 	if err != nil {
 		return "", err
 	}
@@ -650,12 +631,6 @@ func (sh *shell) currentThread() (threadObject, bool) {
 	return loc, ok
 }
 
-func (sh *shell) filesystem() virtualFilesystem {
-	return virtualFilesystem{model: sh, root: sh.filesystemRoot}
-}
-
-func (fs virtualFilesystem) Root() *pathNode { return fs.root }
-
 // Resolve interprets paths by traversing directory-provided lookups. Relative
 // paths are anchored at the supplied path node; absolute paths start at root.
 func (fs virtualFilesystem) Resolve(ctx context.Context, base *pathNode, target string) (*pathNode, error) {
@@ -663,12 +638,12 @@ func (fs virtualFilesystem) Resolve(ctx context.Context, base *pathNode, target 
 		return base, nil
 	}
 	if base == nil {
-		base = fs.Root()
+		base = fs.root
 	}
 
 	current := base
 	if path.IsAbs(target) {
-		current = fs.Root()
+		current = fs.root
 	}
 	for _, component := range strings.Split(target, "/") {
 		switch component {

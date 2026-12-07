@@ -36,8 +36,8 @@ type shell struct {
 	// error when the member presses Ctrl-C or Ctrl-D, or the connection ends.
 	readLine func(prompt string) (string, error)
 
-	location       *pathNode
-	filesystemRoot *pathNode
+	location *pathNode
+	fs       virtualFilesystem
 
 	roomID   int
 	presence *service.Presence
@@ -77,7 +77,8 @@ func newShell(session *service.Session, user service.User) *shell {
 	return &shell{
 		session: session, user: user,
 		out: io.Discard, events: io.Discard,
-		location: root, filesystemRoot: root,
+		location: root,
+		fs:       virtualFilesystem{session: session, username: user.Username, root: root},
 	}
 }
 
@@ -344,7 +345,7 @@ func (sh *shell) writeCommandHelp(cmd command, prefix string) {
 func (sh *shell) listLocation(ctx context.Context, args []string) {
 	target := sh.currentLocation()
 	if len(args) == 1 {
-		resolved, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), args[0])
+		resolved, err := sh.fs.Resolve(ctx, sh.currentLocation(), args[0])
 		if err != nil {
 			sh.fail(err)
 			return
@@ -352,7 +353,7 @@ func (sh *shell) listLocation(ctx context.Context, args []string) {
 		target = resolved
 	}
 
-	children, err := sh.filesystem().Children(ctx, target)
+	children, err := sh.fs.Children(ctx, target)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -400,7 +401,7 @@ func (sh *shell) showCurrent(ctx context.Context) {
 func (sh *shell) showLocation(ctx context.Context, args []string) {
 	target := sh.currentLocation()
 	if len(args) == 1 {
-		resolved, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), args[0])
+		resolved, err := sh.fs.Resolve(ctx, sh.currentLocation(), args[0])
 		if err != nil {
 			sh.fail(err)
 			return
@@ -413,7 +414,7 @@ func (sh *shell) showLocation(ctx context.Context, args []string) {
 		sh.addOutput(fmt.Sprintf("Nothing to show at %s.", target.Path()))
 		return
 	}
-	content, err := object.Display(ctx, sh.filesystem())
+	content, err := object.Display(ctx, sh.fs)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -430,7 +431,7 @@ func (sh *shell) changeDirectory(ctx context.Context, args []string) {
 	if len(args) > 0 {
 		target = args[0]
 	}
-	node, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), target)
+	node, err := sh.fs.Resolve(ctx, sh.currentLocation(), target)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -502,7 +503,7 @@ func (sh *shell) startNewThread(ctx context.Context) {
 		return
 	}
 	sh.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
-	target, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), strconv.Itoa(threadID))
+	target, err := sh.fs.Resolve(ctx, sh.currentLocation(), strconv.Itoa(threadID))
 	if err != nil {
 		sh.fail(err)
 		return

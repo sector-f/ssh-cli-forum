@@ -54,24 +54,24 @@ func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
 		"warehouse": testLeafObject{},
 	}}
 	root := &pathNode{object: testDirectoryObject{children: map[string]filesystemObject{"rooms": rooms}}}
-	model := &shell{location: root, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
+	model := &shell{location: root, fs: virtualFilesystem{root: root}, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
 
-	relative := model.completionOptions(context.Background(),[]string{"cd"}, "rooms/w")
+	relative := model.completionOptions(context.Background(), []string{"cd"}, "rooms/w")
 	if got, want := candidateNames(relative), []string{"rooms/warehouse", "rooms/workshop/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("nested relative candidates = %v, want %v", got, want)
 	}
 
-	absolute := model.completionOptions(context.Background(),[]string{"cd"}, "/rooms/w")
+	absolute := model.completionOptions(context.Background(), []string{"cd"}, "/rooms/w")
 	if got, want := candidateNames(absolute), []string{"/rooms/warehouse", "/rooms/workshop/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("nested absolute candidates = %v, want %v", got, want)
 	}
 
-	current, err := model.filesystem().Resolve(context.Background(), root, "rooms")
+	current, err := model.fs.Resolve(context.Background(), root, "rooms")
 	if err != nil {
 		t.Fatal(err)
 	}
 	model.location = current
-	local := model.completionOptions(context.Background(),[]string{"cd"}, "w")
+	local := model.completionOptions(context.Background(), []string{"cd"}, "w")
 	if got, want := candidateNames(local), []string{"warehouse", "workshop/"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("current-directory candidates = %v, want %v", got, want)
 	}
@@ -85,8 +85,8 @@ func TestPathCompletionOffersParentFromNonDirectoryLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &shell{location: thread, filesystemRoot: root, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
-	got := model.completionOptions(context.Background(),[]string{"cd"}, "..")
+	model := &shell{location: thread, fs: virtualFilesystem{root: root}, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
+	got := model.completionOptions(context.Background(), []string{"cd"}, "..")
 	if values := candidateNames(got); !reflect.DeepEqual(values, []string{".."}) {
 		t.Fatalf("parent completion from a resource = %v, want [..]", values)
 	}
@@ -131,7 +131,7 @@ func candidateNames(candidates []completionCandidate) []string {
 
 func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	got := candidateNames(member.completionOptions(context.Background(),[]string{"help"}, ""))
+	got := candidateNames(member.completionOptions(context.Background(), []string{"help"}, ""))
 	for _, want := range []string{"help", "ls", "cd"} {
 		if !contains(got, want) {
 			t.Errorf("member help completion is missing %q: %v", want, got)
@@ -142,27 +142,27 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 	}
 
 	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	if got := candidateNames(admin.completionOptions(context.Background(),[]string{"help"}, "")); !contains(got, "board") {
+	if got := candidateNames(admin.completionOptions(context.Background(), []string{"help"}, "")); !contains(got, "board") {
 		t.Errorf("admin help completion is missing admin-only command: %v", got)
 	}
 
-	for _, name := range candidateNames(member.completionOptions(context.Background(),[]string{"help"}, "c")) {
+	for _, name := range candidateNames(member.completionOptions(context.Background(), []string{"help"}, "c")) {
 		if !strings.HasPrefix(name, "c") {
 			t.Errorf("prefix %q completion returned %q", "c", name)
 		}
 	}
-	if got := candidateNames(member.completionOptions(context.Background(),[]string{"help"}, "c")); len(got) == 0 {
+	if got := candidateNames(member.completionOptions(context.Background(), []string{"help"}, "c")); len(got) == 0 {
 		t.Error("prefix completion returned nothing")
 	}
 
-	if got, want := candidateNames(member.completionOptions(context.Background(),[]string{"?"}, "")), candidateNames(member.completionOptions(context.Background(),[]string{"help"}, "")); strings.Join(got, " ") != strings.Join(want, " ") {
+	if got, want := candidateNames(member.completionOptions(context.Background(), []string{"?"}, "")), candidateNames(member.completionOptions(context.Background(), []string{"help"}, "")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("alias completion = %v, want %v", got, want)
 	}
 }
 
 func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	got := candidateNames(admin.completionOptions(context.Background(),[]string{"help", "board"}, ""))
+	got := candidateNames(admin.completionOptions(context.Background(), []string{"help", "board"}, ""))
 	for _, want := range []string{"create", "archive"} {
 		if !contains(got, want) {
 			t.Errorf("admin help board completion is missing %q: %v", want, got)
@@ -171,18 +171,18 @@ func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	if contains(got, "restore") {
 		t.Errorf("help board completion offers a subcommand board does not define: %v", got)
 	}
-	if got, want := candidateNames(admin.completionOptions(context.Background(),[]string{"help", "board"}, "arc")), []string{"archive"}; !reflect.DeepEqual(got, want) {
+	if got, want := candidateNames(admin.completionOptions(context.Background(), []string{"help", "board"}, "arc")), []string{"archive"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("prefix completion = %v, want %v", got, want)
 	}
-	if got := candidateNames(admin.completionOptions(context.Background(),[]string{"help", "ls"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions(context.Background(), []string{"help", "ls"}, "")); len(got) != 0 {
 		t.Errorf("command without subcommands completed %v", got)
 	}
-	if got := candidateNames(admin.completionOptions(context.Background(),[]string{"help", "not-a-command"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions(context.Background(), []string{"help", "not-a-command"}, "")); len(got) != 0 {
 		t.Errorf("unknown command completed %v", got)
 	}
 
 	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	if got := candidateNames(member.completionOptions(context.Background(),[]string{"help", "board"}, "")); len(got) != 0 {
+	if got := candidateNames(member.completionOptions(context.Background(), []string{"help", "board"}, "")); len(got) != 0 {
 		t.Errorf("member completed admin-only subcommands %v", got)
 	}
 }

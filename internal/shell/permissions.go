@@ -44,7 +44,7 @@ func (sh *shell) access(ctx context.Context, args []string) {
 		sh.addOutput("'" + word + "' does not take user names.")
 		return
 	}
-	if err := object.SetPermission(ctx, sh.filesystem(), key, base, users); err != nil {
+	if err := object.SetPermission(ctx, sh.fs, key, base, users); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -65,7 +65,7 @@ func followsListAudience(preceding []string) bool {
 // showPermissions prints the object's permission with the given key, or all of
 // them when key is empty.
 func (sh *shell) showPermissions(ctx context.Context, object permissioned, key string) {
-	settings, err := object.Permissions(ctx, sh.filesystem())
+	settings, err := object.Permissions(ctx, sh.fs)
 	if err != nil {
 		sh.fail(err)
 		return

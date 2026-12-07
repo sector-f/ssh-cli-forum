@@ -110,18 +110,18 @@ func TestAccessRefusals(t *testing.T) {
 func TestAccessCompletion(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin := f.model("admin")
-	if got := candidateNames(admin.completionOptions(context.Background(),[]string{"access"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions(context.Background(), []string{"access"}, "")); len(got) != 0 {
 		t.Errorf("permission keys at the root = %v, want none", got)
 	}
 	run(admin, "cd /boards/general")
-	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(),[]string{"access"}, "")), " "); got != "post" {
+	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), []string{"access"}, "")), " "); got != "post" {
 		t.Errorf("permission keys = %q, want %q", got, "post")
 	}
-	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(),[]string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
+	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), []string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
 		t.Errorf("audience words = %q, want %q", got, "everyone everyone-except")
 	}
 	run(admin, "cd /chat")
-	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(),[]string{"access"}, "")), " "); got != "enter place" {
+	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), []string{"access"}, "")), " "); got != "enter place" {
 		t.Errorf("room permission keys = %q, want %q", got, "enter place")
 	}
 }
@@ -179,7 +179,7 @@ func TestChatRoomEntry(t *testing.T) {
 
 func (sh *shell) roomIDAt(t *testing.T, path string) int {
 	t.Helper()
-	node, err := sh.filesystem().Resolve(context.Background(), sh.currentLocation(), path)
+	node, err := sh.fs.Resolve(context.Background(), sh.currentLocation(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,12 +261,12 @@ func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
 		{"access", "post", "only"},
 		{"access", "post", "everyone-except", "alice"},
 	} {
-		if got := strings.Join(candidateNames(admin.completionOptions(context.Background(),before, "b")), " "); got != "bob" {
+		if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), before, "b")), " "); got != "bob" {
 			t.Errorf("completion after %v = %q, want %q", before, got, "bob")
 		}
 	}
 	for _, word := range []string{"everyone", "nobody"} {
-		if got := candidateNames(admin.completionOptions(context.Background(),[]string{"access", "post", word}, "")); len(got) != 0 {
+		if got := candidateNames(admin.completionOptions(context.Background(), []string{"access", "post", word}, "")); len(got) != 0 {
 			t.Errorf("completion after %q = %v, want none", word, got)
 		}
 	}

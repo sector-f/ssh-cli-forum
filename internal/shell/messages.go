@@ -86,7 +86,7 @@ func (sh *shell) startConversationReplyInCurrent(ctx context.Context) {
 // just its ID. Resolving through the filesystem applies the same visibility
 // rules as cd, so a conversation that is not listed here cannot be replied to.
 func (sh *shell) startConversationReplyTo(ctx context.Context, path string) {
-	target, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), path)
+	target, err := sh.fs.Resolve(ctx, sh.currentLocation(), path)
 	if err != nil {
 		sh.fail(err)
 		return

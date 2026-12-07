@@ -73,7 +73,7 @@ func (sh *shell) lookRoom(ctx context.Context) {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	content, err := room.render(ctx, sh.filesystem(), false)
+	content, err := room.render(ctx, sh.fs, false)
 	if err != nil {
 		sh.fail(err)
 		return

@@ -41,7 +41,7 @@ func conversationMessages(t *testing.T, m *shell, id int) []string {
 
 func entryNames(t *testing.T, fs virtualFilesystem, path string) string {
 	t.Helper()
-	node, err := fs.Resolve(context.Background(),fs.root, path)
+	node, err := fs.Resolve(context.Background(), fs.root, path)
 	if err != nil {
 		t.Fatalf("Resolve(%q): %v", path, err)
 	}
@@ -57,7 +57,7 @@ func entryNames(t *testing.T, fs virtualFilesystem, path string) string {
 }
 
 func TestMessagesDirectoryListsOwnConversations(t *testing.T) {
-	fs := newConversationForum(t).model("alice").filesystem()
+	fs := newConversationForum(t).model("alice").fs
 	for _, path := range []string{"/self/messages", "/users/alice/messages"} {
 		if got := entryNames(t, fs, path); got != "3 2 1" {
 			t.Errorf("%s lists %q, want %q", path, got, "3 2 1")
@@ -69,20 +69,20 @@ func TestMessagesDirectoryListsOwnConversations(t *testing.T) {
 }
 
 func TestOtherUsersHaveNoMessagesDirectory(t *testing.T) {
-	fs := newConversationForum(t).model("alice").filesystem()
+	fs := newConversationForum(t).model("alice").fs
 	if got := entryNames(t, fs, "/users/bob"); got != "room" {
 		t.Errorf("/users/bob lists %q, want only %q", got, "room")
 	}
 	for _, path := range []string{"/users/bob/messages", "/users/bob/messages/1"} {
-		if _, err := fs.Resolve(context.Background(),fs.root, path); !errors.Is(err, errNoEnt) {
+		if _, err := fs.Resolve(context.Background(), fs.root, path); !errors.Is(err, errNoEnt) {
 			t.Errorf("Resolve(%q) error = %v, want errNoEnt", path, err)
 		}
 	}
 }
 
 func TestConversationResolvesAndDisplays(t *testing.T) {
-	fs := newConversationForum(t).model("alice").filesystem()
-	node, err := fs.Resolve(context.Background(),fs.root, "/self/messages/1")
+	fs := newConversationForum(t).model("alice").fs
+	node, err := fs.Resolve(context.Background(), fs.root, "/self/messages/1")
 	check(t, err)
 	conversation, ok := node.object.(conversationObject)
 	if !ok || conversation.id != 1 {
@@ -96,7 +96,7 @@ func TestConversationResolvesAndDisplays(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"/self/messages/9", "/self/messages/abc", "/self/messages/0"} {
-		if _, err := fs.Resolve(context.Background(),fs.root, bad); !errors.Is(err, errNoEnt) && !errors.Is(err, service.ErrConversationNotFound) {
+		if _, err := fs.Resolve(context.Background(), fs.root, bad); !errors.Is(err, errNoEnt) && !errors.Is(err, service.ErrConversationNotFound) {
 			t.Errorf("Resolve(%q) error = %v, want not found", bad, err)
 		}
 	}
@@ -182,7 +182,7 @@ func TestReplyInsideConversationSendsToIt(t *testing.T) {
 }
 
 func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
-	content, err := messagesDirectory{}.Display(context.Background(), newConversationForum(t).model("alice").filesystem())
+	content, err := messagesDirectory{}.Display(context.Background(), newConversationForum(t).model("alice").fs)
 	check(t, err)
 	lines := strings.Split(content, "\n")
 	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3   bob") || !strings.HasSuffix(lines[1], "Again") || !strings.Contains(lines[3], "2") {
@@ -192,7 +192,7 @@ func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
 
 func TestMsgCompletesUsernames(t *testing.T) {
 	m := newConversationForum(t).model("alice")
-	got := candidateNames(m.completionOptions(context.Background(),[]string{"msg"}, "al"))
+	got := candidateNames(m.completionOptions(context.Background(), []string{"msg"}, "al"))
 	if want := []string{"alice", "alicia"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("msg completion = %v, want %v", got, want)
 	}
@@ -241,7 +241,7 @@ func TestReplyInsideConversationStillShowsIt(t *testing.T) {
 func TestReplyCompletesConversationIDs(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages")
-	got := candidateNames(m.completionOptions(context.Background(),[]string{"reply"}, ""))
+	got := candidateNames(m.completionOptions(context.Background(), []string{"reply"}, ""))
 	if want := []string{"1", "2", "3"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("reply completion = %v, want %v", got, want)
 	}

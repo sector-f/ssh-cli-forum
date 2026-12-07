@@ -116,7 +116,7 @@ func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
 }
 
 func completeFilesystemPaths(ctx context.Context, sh *shell, _ []string, prefix string) ([]completionCandidate, error) {
-	fs := sh.filesystem()
+	fs := sh.fs
 	parent := sh.currentLocation()
 	directoryPart := ""
 	if slash := strings.LastIndex(prefix, "/"); slash >= 0 {
@@ -124,7 +124,7 @@ func completeFilesystemPaths(ctx context.Context, sh *shell, _ []string, prefix 
 	}
 	if directoryPart != "" {
 		if path.IsAbs(directoryPart) {
-			parent = fs.Root()
+			parent = fs.root
 		}
 		resolved, err := fs.Resolve(ctx, parent, directoryPart)
 		if err != nil {
@@ -181,8 +181,8 @@ func completeHelpSubcommands(_ context.Context, sh *shell, preceding []string, _
 
 func completeDirectory(directoryPath string) completionProvider {
 	return func(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
-		fs := sh.filesystem()
-		parent, err := fs.Resolve(ctx, fs.Root(), directoryPath)
+		fs := sh.fs
+		parent, err := fs.Resolve(ctx, fs.root, directoryPath)
 		if err != nil {
 			return nil, err
 		}
@@ -268,7 +268,7 @@ func completePermissionKeys(ctx context.Context, sh *shell, _ []string, _ string
 	if !ok {
 		return nil, nil
 	}
-	settings, err := object.Permissions(ctx, sh.filesystem())
+	settings, err := object.Permissions(ctx, sh.fs)
 	if err != nil {
 		return nil, err
 	}
