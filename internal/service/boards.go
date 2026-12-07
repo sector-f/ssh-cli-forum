@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func (s *Session) ListBoards(ctx context.Context) ([]BoardListing, error) {
+func (s *Session) ListBoards(ctx context.Context) ([]Board, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
 	}

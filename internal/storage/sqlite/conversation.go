@@ -41,22 +41,15 @@ func (s *Store) CreateConversation(ctx context.Context, subject, body string, st
 	return int(id), nil
 }
 
-const conversationListingSelect = `SELECT c.id, c.subject, o.username, c.last_activity_at,
-	(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id)
-	FROM conversation_members m
-	JOIN conversations c ON c.id = m.conversation_id
-	JOIN conversation_members om ON om.conversation_id = c.id AND om.user_id <> m.user_id
-	JOIN users o ON o.id = om.user_id
-	WHERE m.user_id = ?`
-
-const conversationListingOrder = " ORDER BY c.last_activity_at DESC, c.id DESC"
-
 func (s *Store) ListUserConversations(ctx context.Context, userID int) ([]service.ConversationListing, error) {
-	return s.queryConversationListings(ctx, conversationListingSelect+conversationListingOrder, userID)
-}
-
-func (s *Store) queryConversationListings(ctx context.Context, query string, args ...any) ([]service.ConversationListing, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.subject, o.username, c.last_activity_at,
+		(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id)
+		FROM conversation_members m
+		JOIN conversations c ON c.id = m.conversation_id
+		JOIN conversation_members om ON om.conversation_id = c.id AND om.user_id <> m.user_id
+		JOIN users o ON o.id = om.user_id
+		WHERE m.user_id = ?
+		ORDER BY c.last_activity_at DESC, c.id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}

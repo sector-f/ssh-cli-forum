@@ -110,14 +110,6 @@ type UserProfile struct {
 	LastSeenAt time.Time
 }
 
-type BoardListing struct {
-	ID          int
-	Slug        string
-	Name        string
-	Description string
-	Status      string
-}
-
 type Board struct {
 	ID          int
 	Slug        string
@@ -127,15 +119,9 @@ type Board struct {
 }
 
 type ThreadListing struct {
-	ID             int
-	BoardID        int
-	BoardSlug      string
-	Title          string
-	Author         User
-	Body           string
-	ReplyCount     int
-	CreatedAt      time.Time
-	LastActivityAt time.Time
+	Thread
+	BoardSlug  string
+	ReplyCount int
 }
 
 type Thread struct {

@@ -49,11 +49,7 @@ func (s *Store) GetThreadByID(ctx context.Context, id int) (service.Thread, erro
 	if err != nil {
 		return service.Thread{}, err
 	}
-	return service.Thread{
-		ID: listing.ID, BoardID: listing.BoardID, Title: listing.Title,
-		Author: listing.Author, Body: listing.Body,
-		CreatedAt: listing.CreatedAt, LastActivityAt: listing.LastActivityAt,
-	}, nil
+	return listing.Thread, nil
 }
 
 func (s *Store) ListThreads(ctx context.Context, boardID int) ([]service.ThreadListing, error) {

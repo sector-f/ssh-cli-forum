@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -15,45 +14,43 @@ func (s *Store) CreateBoard(ctx context.Context, slug, name, description string)
 	return err
 }
 
-func (s *Store) ListBoards(ctx context.Context) ([]service.BoardListing, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id, slug, name, description, status FROM boards ORDER BY name COLLATE NOCASE")
+const boardSelect = "SELECT id, slug, name, description, status FROM boards"
+
+func (s *Store) ListBoards(ctx context.Context) ([]service.Board, error) {
+	rows, err := s.db.QueryContext(ctx, boardSelect+" ORDER BY name COLLATE NOCASE")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var boards []service.BoardListing
+	var boards []service.Board
 	for rows.Next() {
-		var b service.BoardListing
-		if err := rows.Scan(&b.ID, &b.Slug, &b.Name, &b.Description, &b.Status); err != nil {
+		board, err := scanBoard(rows)
+		if err != nil {
 			return nil, err
 		}
-		boards = append(boards, b)
+		boards = append(boards, board)
 	}
 	return boards, rows.Err()
 }
 
 func (s *Store) GetBoardByID(ctx context.Context, id int) (service.Board, error) {
-	return s.getBoard(ctx, "id", id)
+	return scanBoard(s.db.QueryRowContext(ctx, boardSelect+" WHERE id = ?", id))
 }
 
 func (s *Store) GetBoardBySlug(ctx context.Context, slug string) (service.Board, error) {
-	return s.getBoard(ctx, "slug", slug)
+	return scanBoard(s.db.QueryRowContext(ctx, boardSelect+" WHERE slug = ?", slug))
 }
 
-func (s *Store) getBoard(ctx context.Context, column string, value interface{}) (service.Board, error) {
-	if column != "id" && column != "slug" {
-		return service.Board{}, errors.New("invalid board lookup")
-	}
-	var b service.Board
-	err := s.db.QueryRowContext(ctx, fmt.Sprintf("SELECT id, slug, name, description, status FROM boards WHERE %s = ?", column), value).
-		Scan(&b.ID, &b.Slug, &b.Name, &b.Description, &b.Status)
+func scanBoard(row rowScanner) (service.Board, error) {
+	var board service.Board
+	err := row.Scan(&board.ID, &board.Slug, &board.Name, &board.Description, &board.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.Board{}, service.ErrBoardNotFound
 	}
 	if err != nil {
 		return service.Board{}, err
 	}
-	return b, nil
+	return board, nil
 }
 
 func (s *Store) SetBoardStatus(ctx context.Context, slug, status string) error {

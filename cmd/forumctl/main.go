@@ -11,21 +11,11 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
 	"github.com/spf13/cobra"
-	"go.uber.org/zap"
 )
 
 var dbPath string
-var logger *zap.Logger
 
 func main() {
-	var err error
-	logger, err = zap.NewProduction()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	defer logger.Sync()
-
 	root := &cobra.Command{
 		Use:          "forumctl",
 		Short:        "Manage the SSH community forum database",

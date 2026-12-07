@@ -47,7 +47,7 @@ type Store interface {
 
 	CreateBoard(ctx context.Context, slug, name, description string) error
 	SetBoardStatus(ctx context.Context, slug, status string) error
-	ListBoards(ctx context.Context) ([]BoardListing, error)
+	ListBoards(ctx context.Context) ([]Board, error)
 	GetBoardByID(ctx context.Context, id int) (Board, error)
 	GetBoardBySlug(ctx context.Context, slug string) (Board, error)
 	GetThreadByID(ctx context.Context, id int) (Thread, error)
