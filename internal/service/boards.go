@@ -96,11 +96,13 @@ func (s *Session) CreateThread(ctx context.Context, boardID int, title, body str
 	if err != nil {
 		return 0, err
 	}
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return 0, ErrEmptyThreadTitle
+	if err := ValidateTitle(title); err != nil {
+		return 0, err
 	}
-	return s.forum.store.CreateThreadWithBody(ctx, title, body, boardID, user.ID)
+	if err := validateBody(body); err != nil {
+		return 0, err
+	}
+	return s.forum.store.CreateThreadWithBody(ctx, strings.TrimSpace(title), body, boardID, user.ID)
 }
 
 // CanReply returns nil if the actor may reply in the thread.
@@ -155,6 +157,9 @@ func (s *Session) CreateReply(ctx context.Context, threadID int, body string) er
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return ErrEmptyReplyBody
+	}
+	if err := validateBody(body); err != nil {
+		return err
 	}
 	return s.forum.store.CreateReply(ctx, threadID, user.ID, body)
 }

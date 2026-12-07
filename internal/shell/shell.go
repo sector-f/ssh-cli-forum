@@ -441,19 +441,24 @@ func (sh *shell) changeDirectory(ctx context.Context, args []string) {
 	sh.syncPresence(ctx)
 }
 
-// ask prompts until the member enters something. ok is false if they cancel
-// with /cancel or Ctrl-C.
-func (sh *shell) ask(prompt, required string) (answer string, ok bool) {
+// ask prompts until the member enters something that validate accepts. ok is
+// false if they cancel with /cancel or Ctrl-C.
+func (sh *shell) ask(prompt, required string, validate func(string) error) (answer string, ok bool) {
 	for {
 		line, err := sh.readLine(prompt)
 		line = strings.TrimSpace(line)
 		if err != nil || line == "/cancel" {
 			return "", false
 		}
-		if line != "" {
-			return line, true
+		if line == "" {
+			sh.addOutput(required)
+			continue
 		}
-		sh.addOutput(required)
+		if err := validate(line); err != nil {
+			sh.fail(err)
+			continue
+		}
+		return line, true
 	}
 }
 
@@ -487,7 +492,7 @@ func (sh *shell) startNewThread(ctx context.Context) {
 		sh.fail(err)
 		return
 	}
-	title, ok := sh.ask("Thread title: ", "A thread title is required.")
+	title, ok := sh.ask("Thread title: ", "A thread title is required.", service.ValidateTitle)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return
