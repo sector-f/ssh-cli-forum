@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"context"
 	"reflect"
 	"strconv"
 	"strings"
@@ -201,7 +200,7 @@ func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 		t.Fatalf("pwd dispatch failed: quit=%t output=%q", quit, got)
 	}
 
-	quit = member.execute("board list")
+	quit = member.execute("board archive general")
 	if got := take(member); quit || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
 		t.Fatalf("administrator command was not denied: quit=%t output=%q", quit, got)
 	}
@@ -219,7 +218,7 @@ func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
 	// cannot use the parent command: both report permission denied, so the set of
 	// real subcommands is not enumerable.
 	want := "Error: " + service.ErrPermissionDenied.Error()
-	for _, line := range []string{"board list", "board frobnicate", "board"} {
+	for _, line := range []string{"board archive general", "board frobnicate", "board"} {
 		got := run(member, line)
 		if got != want {
 			t.Fatalf("%q = %q, want only %q", line, got, want)
@@ -227,16 +226,6 @@ func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
 		if strings.Contains(got, "subcommand") {
 			t.Fatalf("%q leaked subcommand information: %q", line, got)
 		}
-	}
-}
-
-func TestAdminBoardListUsesFilesystemListing(t *testing.T) {
-	f := newTestForum(t)
-	check(t, f.store.CreateBoard(context.Background(), "general", "General", ""))
-	check(t, f.store.CreateBoard(context.Background(), "development", "Development", ""))
-
-	if got, want := run(f.model("admin"), "board list"), "development/\ngeneral/"; got != want {
-		t.Fatalf("board list output = %q, want filesystem entries %q", got, want)
 	}
 }
 

@@ -151,7 +151,6 @@ func commandRegistry() []command {
 			Name: "board", Group: "Administration", AdminOnly: true,
 			Description: "Manage forum boards.",
 			Subcommands: []command{
-				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(sh *shell) { sh.listAdminBoards() })},
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(sh *shell, args []string) { sh.createAdminBoard(args) })},
 				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(sh *shell, args []string) { sh.archiveAdminBoard(args) })},
 			},

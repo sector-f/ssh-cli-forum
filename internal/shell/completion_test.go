@@ -163,7 +163,7 @@ func TestHelpCompletesAvailableCommandNames(t *testing.T) {
 func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
 	got := candidateNames(admin.completionOptions([]string{"help", "board"}, ""))
-	for _, want := range []string{"list", "create", "archive"} {
+	for _, want := range []string{"create", "archive"} {
 		if !contains(got, want) {
 			t.Errorf("admin help board completion is missing %q: %v", want, got)
 		}

@@ -361,8 +361,7 @@ type boardsDirectory struct{}
 
 func (boardsDirectory) Commands() []command { return nil }
 
-// Display returns the board listing in the same tabular format used by the
-// former board-list command.
+// Display returns the board listing as a table.
 func (boardsDirectory) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
 	boards, err := session.ListBoards(fs.model.ctx)

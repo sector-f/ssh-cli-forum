@@ -215,7 +215,6 @@ Administrator accounts have additional commands in the SSH interface:
 
 | Command | Description |
 | --- | --- |
-| `board list` | List boards. |
 | `board create <slug> <name> [description]` | Create a board. |
 | `board archive <slug>` | Archive a board. |
 | `invite create [duration]` | Create an invitation. The default duration is seven days. |
