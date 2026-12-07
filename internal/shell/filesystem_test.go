@@ -334,8 +334,8 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 	for _, want := range []string{
 		"Username: alice",
 		"Role: member",
-		"Joined: " + profile.JoinedAt.Format(time.DateTime),
-		"Last seen: " + profile.LastSeenAt.Format("2006-01-02 15:04"),
+		"Joined: " + profile.JoinedAt.Format("2006-01-02 15:04 MST"),
+		"Last seen: " + profile.LastSeenAt.Format("2006-01-02 15:04 MST"),
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("profile display is missing %q:\n%s", want, content)
@@ -419,5 +419,20 @@ func TestBoardShowsItsStatusOnlyWhenArchived(t *testing.T) {
 	check(t, f.store.SetBoardStatus(context.Background(), "general", service.BoardArchived))
 	if got := run(alice, "show /boards/general"); !strings.Contains(got, "Status: archived") {
 		t.Errorf("an archived board shows:\n%s", got)
+	}
+}
+
+func TestFormatTime(t *testing.T) {
+	fs := virtualFilesystem{timezone: time.UTC}
+	if got := fs.formatTime(time.Time{}); got != "never" {
+		t.Errorf("formatTime(zero) = %q, want never", got)
+	}
+	at := time.Date(2026, 12, 6, 14, 5, 59, 0, time.UTC)
+	if got, want := fs.formatTime(at), "2026-12-06 14:05 UTC"; got != want {
+		t.Errorf("formatTime(%v) = %q, want %q", at, got, want)
+	}
+	fs.timezone = time.FixedZone("EST", -5*60*60)
+	if got, want := fs.formatTime(at), "2026-12-06 09:05 EST"; got != want {
+		t.Errorf("formatTime(%v) in EST = %q, want %q", at, got, want)
 	}
 }

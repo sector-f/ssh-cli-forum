@@ -100,6 +100,18 @@ type User struct {
 	Status     string
 	CreatedAt  time.Time
 	LastSeenAt time.Time
+	Timezone   string // an IANA zone name, such as "America/New_York"
+	Bio        string
+}
+
+// Location returns the member's time zone, or UTC if the stored name no longer
+// loads.
+func (u User) Location() *time.Location {
+	location, err := time.LoadLocation(u.Timezone)
+	if err != nil {
+		return time.UTC
+	}
+	return location
 }
 
 // UserProfile is what other members may see of an account.
@@ -108,6 +120,7 @@ type UserProfile struct {
 	Role       string
 	JoinedAt   time.Time
 	LastSeenAt time.Time
+	Bio        string
 }
 
 type Board struct {

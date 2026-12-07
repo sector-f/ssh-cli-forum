@@ -187,11 +187,10 @@ func (u userObject) Display(ctx context.Context, fs virtualFilesystem) (string, 
 	var content strings.Builder
 	fmt.Fprintf(&content, "Username: %s\n", profile.Username)
 	fmt.Fprintf(&content, "Role: %s\n", profile.Role)
-	fmt.Fprintf(&content, "Joined: %s\n", profile.JoinedAt.Format(time.DateTime))
-	if profile.LastSeenAt.IsZero() {
-		content.WriteString("Last seen: never")
-	} else {
-		fmt.Fprintf(&content, "Last seen: %s", profile.LastSeenAt.Format("2006-01-02 15:04"))
+	fmt.Fprintf(&content, "Joined: %s\n", fs.formatTime(profile.JoinedAt))
+	fmt.Fprintf(&content, "Last seen: %s", fs.formatTime(profile.LastSeenAt))
+	if profile.Bio != "" {
+		content.WriteString("\n\n" + profile.Bio)
 	}
 	return content.String(), nil
 }
@@ -229,6 +228,15 @@ type virtualFilesystem struct {
 	session  *service.Session
 	username string // the member looking
 	root     *pathNode
+	timezone *time.Location // the zone the member's times are shown in
+}
+
+// formatTime shows t in the member's time zone, or "never" for the zero time.
+func (fs virtualFilesystem) formatTime(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return t.In(fs.timezone).Format("2006-01-02 15:04 MST")
 }
 
 // lookupIn finds a child in a fixed list of entries.
@@ -506,7 +514,7 @@ func (t threadObject) Display(ctx context.Context, fs virtualFilesystem) (string
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "#%d %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
-		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), plural(len(replies), "reply", "replies"))
+		thread.Author.Username, fs.formatTime(thread.CreatedAt), plural(len(replies), "reply", "replies"))
 	settings, err := t.Permissions(ctx, fs)
 	if err != nil {
 		return "", err
@@ -518,7 +526,7 @@ func (t threadObject) Display(ctx context.Context, fs virtualFilesystem) (string
 	fmt.Fprintf(&content, "%s\n", separator)
 	for _, reply := range replies {
 		fmt.Fprintf(&content, "#%d %s · %s\n",
-			reply.ID, reply.Author.Username, reply.PostedAt.Format("2006-01-02 15:04"))
+			reply.ID, reply.Author.Username, fs.formatTime(reply.PostedAt))
 		fmt.Fprintf(&content, "%s\n", reply.Body)
 		fmt.Fprintf(&content, "%s\n", separator)
 	}
@@ -545,7 +553,7 @@ func (d messagesDirectory) Display(ctx context.Context, fs virtualFilesystem) (s
 	for _, listing := range listings {
 		rows = append(rows, []string{
 			strconv.Itoa(listing.ID), listing.OtherUsername, strconv.Itoa(listing.MessageCount),
-			listing.LastActivityAt.Format("2006-01-02 15:04"), listing.Subject,
+			fs.formatTime(listing.LastActivityAt), listing.Subject,
 		})
 	}
 	return strings.Join(columns(rows), "\n"), nil
@@ -600,11 +608,11 @@ func (c conversationObject) Display(ctx context.Context, fs virtualFilesystem) (
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", conversation.ID, conversation.Subject)
 	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
-		conversation.StartedBy.Username, conversation.CreatedAt.Format("2006-01-02 15:04"),
+		conversation.StartedBy.Username, fs.formatTime(conversation.CreatedAt),
 		plural(len(messages), "message", "messages"))
 	fmt.Fprintf(&content, "%s\n", separator)
 	for _, message := range messages {
-		fmt.Fprintf(&content, "%s · %s\n", message.Author.Username, message.PostedAt.Format("2006-01-02 15:04"))
+		fmt.Fprintf(&content, "%s · %s\n", message.Author.Username, fs.formatTime(message.PostedAt))
 		fmt.Fprintf(&content, "%s\n", message.Body)
 		fmt.Fprintf(&content, "%s\n", separator)
 	}

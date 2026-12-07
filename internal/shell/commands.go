@@ -137,6 +137,31 @@ func commandRegistry() []command {
 			},
 		},
 		{
+			Name:        "config",
+			Group:       "General",
+			Description: "Change your settings.",
+			Subcommands: []command{
+				{
+					Name:        "show",
+					Description: "Show your settings.",
+					Handler:     func(sh *shell, _ context.Context, _ []string) { sh.showSettings() },
+				},
+				{
+					Name:        "timezone",
+					Description: "Show times in another time zone.",
+					Arguments: []commandArgument{
+						argument("zone", "A name such as America/New_York, Europe/London or UTC."),
+					},
+					Handler: (*shell).setTimezone,
+				},
+				{
+					Name:        "bio",
+					Description: "Write the bio others see on your profile.",
+					Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.writeBio(ctx) },
+				},
+			},
+		},
+		{
 			Name:        "msg",
 			Group:       "Messages",
 			Description: "Start a private conversation with a member.",
@@ -321,14 +346,15 @@ func lookupSubcommand(parent command, name string) (command, bool) {
 	return command{}, false
 }
 
-// refreshActor reloads the member's account, so a suspension or role change
-// takes effect on their next command or Tab.
+// refreshActor reloads the member's account, so a suspension, a role change or a
+// new time zone takes effect on their next command or Tab.
 func (sh *shell) refreshActor(ctx context.Context) error {
 	user, err := sh.session.Me(ctx)
 	if err != nil {
 		return err
 	}
 	sh.user = user
+	sh.fs.timezone = user.Location()
 	return nil
 }
 

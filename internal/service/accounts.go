@@ -4,10 +4,17 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
+	// tzdata embeds the time zone database, so zone names work on servers that
+	// don't have one installed.
+	_ "time/tzdata"
 
 	"github.com/sector-f/ssh-cli-forum/internal/token"
 )
+
+var ErrUnknownTimezone = errors.New("unknown time zone; use a name like America/New_York or Europe/London")
 
 const (
 	minUsernameLength = 3
@@ -64,7 +71,38 @@ func publicUserProfile(user User) UserProfile {
 		Role:       user.Role,
 		JoinedAt:   user.CreatedAt,
 		LastSeenAt: user.LastSeenAt,
+		Bio:        user.Bio,
 	}
+}
+
+// SetBio sets the bio shown on the member's profile. An empty bio removes it.
+func (s *Session) SetBio(ctx context.Context, bio string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	bio = strings.TrimSpace(bio)
+	if utf8.RuneCountInString(bio) > MaxBioLength {
+		return ErrBioTooLong
+	}
+	return s.forum.store.SetUserBio(ctx, user.ID, bio)
+}
+
+// SetTimezone sets the time zone the member's times are shown in.
+func (s *Session) SetTimezone(ctx context.Context, name string) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	name = strings.TrimSpace(name)
+	// LoadLocation accepts "" as UTC and "Local" as the server's own zone.
+	if name == "" || name == "Local" {
+		return ErrUnknownTimezone
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return ErrUnknownTimezone
+	}
+	return s.forum.store.SetUserTimezone(ctx, user.ID, name)
 }
 
 func (s *Session) ListUsers(ctx context.Context) ([]User, error) {
