@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"strings"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -11,13 +12,13 @@ func roomCommands() []command {
 		{
 			Name: "look", Group: "Room",
 			Description: "Look around the current room.",
-			Handler:     commandCallNoArgs(func(sh *shell) { sh.lookRoom() }),
+			Handler:     commandCallNoArgs(func(sh *shell, ctx context.Context) { sh.lookRoom(ctx) }),
 		},
 		{
 			Name: "say", Group: "Room",
 			Description: "Say something to everyone in the current room.",
 			Arguments:   []commandArgument{variadicArgument("message", "Message to send.")},
-			Handler:     commandCall(func(sh *shell, args []string) { sh.sayInRoom(args) }),
+			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.sayInRoom(ctx, args) }),
 		},
 		{
 			Name: "place-item", Group: "Room",
@@ -26,25 +27,25 @@ func roomCommands() []command {
 				argument("name", "Item name."),
 				variadicArgument("description", "Item description."),
 			},
-			Handler: commandCall(func(sh *shell, args []string) { sh.placeItem(args) }),
+			Handler: commandCall(func(sh *shell, ctx context.Context, args []string) { sh.placeItem(ctx, args) }),
 		},
 		{
 			Name: "describe", Group: "Room",
 			Description: "Change the current room's description.",
 			Arguments:   []commandArgument{variadicArgument("description", "New room description.")},
-			Handler:     commandCall(func(sh *shell, args []string) { sh.describeRoom(args) }),
+			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.describeRoom(ctx, args) }),
 		},
 		{
 			Name: "examine", Group: "Room",
 			Description: "Read an item's description.",
 			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeRoomItems)},
-			Handler:     commandCall(func(sh *shell, args []string) { sh.examineItem(args) }),
+			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.examineItem(ctx, args) }),
 		},
 		{
 			Name: "remove-item", Group: "Room",
 			Description: "Remove an item you placed, or any item in a room you own.",
 			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeRoomItems)},
-			Handler:     commandCall(func(sh *shell, args []string) { sh.removeItem(args) }),
+			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.removeItem(ctx, args) }),
 		},
 	}
 }
@@ -66,13 +67,13 @@ func (sh *shell) requireRoom() (roomObject, bool) {
 	return room, true
 }
 
-func (sh *shell) lookRoom() {
+func (sh *shell) lookRoom(ctx context.Context) {
 	room, ok := sh.currentRoom()
 	if !ok {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	content, err := room.render(sh.filesystem(), false)
+	content, err := room.render(ctx, sh.filesystem(), false)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -80,46 +81,46 @@ func (sh *shell) lookRoom() {
 	sh.addOutput(content)
 }
 
-func (sh *shell) sayInRoom(args []string) {
+func (sh *shell) sayInRoom(ctx context.Context, args []string) {
 	if sh.presence == nil {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	if err := sh.presence.Say(sh.ctx, strings.Join(args, " ")); err != nil {
+	if err := sh.presence.Say(ctx, strings.Join(args, " ")); err != nil {
 		sh.fail(err)
 	}
 }
 
-func (sh *shell) placeItem(args []string) {
+func (sh *shell) placeItem(ctx context.Context, args []string) {
 	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	if err := sh.session.CreateItem(sh.ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
+	if err := sh.session.CreateItem(ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput("Placed " + args[0] + ".")
 }
 
-func (sh *shell) describeRoom(args []string) {
+func (sh *shell) describeRoom(ctx context.Context, args []string) {
 	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	if err := sh.session.SetRoomDescription(sh.ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := sh.session.SetRoomDescription(ctx, room.id, strings.Join(args, " ")); err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput("Room description updated.")
 }
 
-func (sh *shell) examineItem(args []string) {
+func (sh *shell) examineItem(ctx context.Context, args []string) {
 	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	item, err := sh.session.Item(sh.ctx, room.id, args[0])
+	item, err := sh.session.Item(ctx, room.id, args[0])
 	if err != nil {
 		sh.fail(err)
 		return
@@ -130,12 +131,12 @@ func (sh *shell) examineItem(args []string) {
 	sh.addOutput("Placed by " + item.Creator + ".")
 }
 
-func (sh *shell) removeItem(args []string) {
+func (sh *shell) removeItem(ctx context.Context, args []string) {
 	room, ok := sh.requireRoom()
 	if !ok {
 		return
 	}
-	if err := sh.session.DeleteItem(sh.ctx, room.id, args[0]); err != nil {
+	if err := sh.session.DeleteItem(ctx, room.id, args[0]); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -144,7 +145,7 @@ func (sh *shell) removeItem(args []string) {
 
 // syncPresence joins the room the member is standing in, and leaves the one they
 // were in before.
-func (sh *shell) syncPresence() {
+func (sh *shell) syncPresence(ctx context.Context) {
 	room, ok := sh.currentRoom()
 	roomID := 0
 	if ok {
@@ -158,7 +159,7 @@ func (sh *shell) syncPresence() {
 	if roomID == 0 {
 		return
 	}
-	presence, err := sh.session.JoinRoom(sh.ctx, roomID)
+	presence, err := sh.session.JoinRoom(ctx, roomID)
 	if err != nil {
 		sh.roomID = 0
 		sh.fail(err)

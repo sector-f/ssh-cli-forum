@@ -83,7 +83,7 @@ func (f testForum) model(username string) *shell {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	m := newShell(ctx, session, user)
+	m := newShell(session, user)
 	m.out, m.events = &syncBuffer{}, &syncBuffer{}
 	m.readLine = typing()
 	// A room's event goroutine outlives a test unless it is told to stop.
@@ -113,7 +113,7 @@ func takeEvents(m *shell) string { return m.events.(*syncBuffer).take() }
 // run executes one command line and returns what it printed.
 func run(m *shell, line string) string {
 	take(m)
-	m.execute(line)
+	m.execute(context.Background(), line)
 	return take(m)
 }
 

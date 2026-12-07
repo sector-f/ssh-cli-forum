@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -31,13 +32,13 @@ func TestCommandAllowed(t *testing.T) {
 func TestSuspendedMemberIsDisconnectedAtTheNextCommand(t *testing.T) {
 	f := newTestForum(t, "alice")
 	model := f.model("alice")
-	if model.execute("pwd") {
+	if model.execute(context.Background(), "pwd") {
 		t.Fatal("an active member was disconnected")
 	}
 
-	check(t, f.store.SetUserStatus(model.ctx, "alice", service.StatusSuspended))
+	check(t, f.store.SetUserStatus(context.Background(), "alice", service.StatusSuspended))
 	take(model)
-	if !model.execute("pwd") {
+	if !model.execute(context.Background(), "pwd") {
 		t.Fatal("a suspended member stayed connected")
 	}
 	if got := take(model); got != "Your account is suspended." {
@@ -51,7 +52,7 @@ func TestFailedAccountRefreshDisconnects(t *testing.T) {
 	check(t, f.store.Close())
 
 	take(model)
-	if !model.execute("pwd") {
+	if !model.execute(context.Background(), "pwd") {
 		t.Fatal("a member whose account could not be loaded stayed connected")
 	}
 	if got := take(model); !strings.HasPrefix(got, "Error:") {

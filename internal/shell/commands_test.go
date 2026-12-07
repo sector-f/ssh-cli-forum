@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -196,17 +197,17 @@ func helpHasCommand(help, name string) bool {
 func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	member := newTestForum(t, "alice").model("alice")
 	run(member, "cd /boards")
-	quit := member.execute("pwd")
+	quit := member.execute(context.Background(), "pwd")
 	if got := take(member); quit || got != "/boards" {
 		t.Fatalf("pwd dispatch failed: quit=%t output=%q", quit, got)
 	}
 
-	quit = member.execute("board archive general")
+	quit = member.execute(context.Background(), "board archive general")
 	if got := take(member); quit || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
 		t.Fatalf("administrator command was not denied: quit=%t output=%q", quit, got)
 	}
 
-	quit = member.execute("quit")
+	quit = member.execute(context.Background(), "quit")
 	if !quit {
 		t.Fatal("quit alias did not invoke the exit handler")
 	}
@@ -304,29 +305,29 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 
 func TestCompletionUsesAvailableCommands(t *testing.T) {
 	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	rootCommands := candidateNames(member.completionOptions(nil, ""))
+	rootCommands := candidateNames(member.completionOptions(context.Background(),nil, ""))
 	if !contains(rootCommands, "pwd") || !contains(rootCommands, "recent") || contains(rootCommands, "new") || contains(rootCommands, "reply") {
 		t.Fatalf("root completion has incorrect commands: %v", rootCommands)
 	}
 
 	member.location = boardNode(service.Board{ID: 1, Slug: "general"})
-	boardCommandsForUser := candidateNames(member.completionOptions(nil, ""))
+	boardCommandsForUser := candidateNames(member.completionOptions(context.Background(),nil, ""))
 	if !contains(boardCommandsForUser, "new") || contains(boardCommandsForUser, "threads") || contains(boardCommandsForUser, "reply") {
 		t.Fatalf("board completion has incorrect commands: %v", boardCommandsForUser)
 	}
 
 	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
-	threadCommandsForUser := candidateNames(member.completionOptions(nil, ""))
+	threadCommandsForUser := candidateNames(member.completionOptions(context.Background(),nil, ""))
 	if !contains(threadCommandsForUser, "reply") || !contains(threadCommandsForUser, "delete-reply") || contains(threadCommandsForUser, "new") {
 		t.Fatalf("thread completion has incorrect commands: %v", threadCommandsForUser)
 	}
 
 	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	adminCommands := candidateNames(admin.completionOptions(nil, ""))
+	adminCommands := candidateNames(admin.completionOptions(context.Background(),nil, ""))
 	if !contains(adminCommands, "board") || !contains(adminCommands, "invite") {
 		t.Fatalf("admin completion is missing privileged commands: %v", adminCommands)
 	}
-	subcommands := candidateNames(admin.completionOptions([]string{"board"}, ""))
+	subcommands := candidateNames(admin.completionOptions(context.Background(),[]string{"board"}, ""))
 	if !contains(subcommands, "create") || !contains(subcommands, "archive") || contains(subcommands, "restore") {
 		t.Fatalf("admin completion has incorrect board subcommands: %v", subcommands)
 	}
@@ -387,7 +388,7 @@ func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
 		location:       start,
 		filesystemRoot: start.parent,
 	}
-	m.changeDirectory(nil)
+	m.changeDirectory(context.Background(), nil)
 	if got := m.currentLocation().Path(); got != "/" {
 		t.Fatalf("cd with no argument went to %q, want /", got)
 	}

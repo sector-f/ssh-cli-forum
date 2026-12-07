@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"io"
 	"strings"
 	"testing"
@@ -120,11 +121,23 @@ func TestEvictionWhileAtThePromptAppliesToTheNextCommand(t *testing.T) {
 		}
 		return "", io.EOF
 	}
-	bob.serve(func(string) {})
+	bob.serve(context.Background(), func(string) {})
 
 	lines := strings.Split(take(bob), "\n")
 	if got := lines[len(lines)-1]; got != "/users/alice" {
 		t.Errorf("pwd printed %q, want /users/alice", got)
+	}
+}
+
+func TestEndingTheSessionLeavesTheRoom(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	alice, bob := f.model("alice"), f.model("bob")
+	run(alice, "cd /chat")
+	bob.readLine = typing("cd /chat") // then Ctrl-D
+	bob.serve(context.Background(), func(string) {})
+
+	if got := run(alice, "look"); strings.Contains(got, "bob") {
+		t.Errorf("bob is still in the room after his session ended:\n%s", got)
 	}
 }
 

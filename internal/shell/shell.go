@@ -22,7 +22,6 @@ import (
 )
 
 type shell struct {
-	ctx     context.Context
 	session *service.Session
 	user    service.User
 
@@ -52,7 +51,7 @@ type shell struct {
 
 // Run serves one connection until the member exits or disconnects.
 func Run(ctx context.Context, rl *readline.Instance, session *service.Session, user service.User) error {
-	sh := newShell(ctx, session, user)
+	sh := newShell(session, user)
 	sh.out, sh.events = rl, rl
 	sh.readLine = func(prompt string) (string, error) {
 		rl.SetPrompt(prompt)
@@ -62,22 +61,21 @@ func Run(ctx context.Context, rl *readline.Instance, session *service.Session, u
 	// The completer needs the model, and the model needs the readline instance,
 	// so the completer is installed once both exist.
 	cfg := rl.GetConfig()
-	cfg.AutoComplete = completer{sh}
+	cfg.AutoComplete = completer{sh: sh, ctx: ctx}
 	if err := rl.SetConfig(cfg); err != nil {
 		return err
 	}
 
-	defer sh.leaveRoom()
-	sh.serve(func(line string) { _ = rl.SaveToHistory(line) })
+	sh.serve(ctx, func(line string) { _ = rl.SaveToHistory(line) })
 	return nil
 }
 
 // newShell builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newShell(ctx context.Context, session *service.Session, user service.User) *shell {
+func newShell(session *service.Session, user service.User) *shell {
 	root := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &shell{
-		ctx: ctx, session: session, user: user,
+		session: session, user: user,
 		out: io.Discard, events: io.Discard,
 		location: root, filesystemRoot: root,
 	}
@@ -85,7 +83,8 @@ func newShell(ctx context.Context, session *service.Session, user service.User) 
 
 // serve reads and runs commands until the member leaves. It saves each command
 // to history, but never the text of a post being written.
-func (sh *shell) serve(saveHistory func(string)) {
+func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
+	defer sh.leaveRoom()
 	sh.addOutput("Welcome, " + sh.user.Username + ".")
 	sh.addOutput("Type 'help' to see what you can do.")
 
@@ -102,7 +101,7 @@ func (sh *shell) serve(saveHistory func(string)) {
 			continue
 		}
 		saveHistory(line)
-		if sh.execute(line) {
+		if sh.execute(ctx, line) {
 			return
 		}
 	}
@@ -156,7 +155,7 @@ func (sh *shell) fail(err error) {
 }
 
 // execute runs one command line and reports whether the member asked to leave.
-func (sh *shell) execute(line string) bool {
+func (sh *shell) execute(ctx context.Context, line string) bool {
 	args, err := splitCommand(line)
 	if err != nil {
 		sh.fail(err)
@@ -169,7 +168,7 @@ func (sh *shell) execute(line string) bool {
 	// Refresh the acting user once for this command so the admin check below
 	// reads a current account without hitting the database again. A member who
 	// can no longer act is disconnected.
-	if err := sh.refreshActor(); err != nil {
+	if err := sh.refreshActor(ctx); err != nil {
 		if errors.Is(err, service.ErrUserSuspended) {
 			sh.addOutput("Your account is suspended.")
 		} else {
@@ -216,7 +215,7 @@ func (sh *shell) execute(line string) bool {
 		sh.addOutput("Command is not available.")
 		return false
 	}
-	return cmd.Handler(sh, cmdArgs)
+	return cmd.Handler(sh, ctx, cmdArgs)
 }
 
 func (sh *shell) help(args []string) {
@@ -342,10 +341,10 @@ func (sh *shell) writeCommandHelp(cmd command, prefix string) {
 	}
 }
 
-func (sh *shell) listLocation(args []string) {
+func (sh *shell) listLocation(ctx context.Context, args []string) {
 	target := sh.currentLocation()
 	if len(args) == 1 {
-		resolved, err := sh.filesystem().Resolve(sh.currentLocation(), args[0])
+		resolved, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), args[0])
 		if err != nil {
 			sh.fail(err)
 			return
@@ -353,7 +352,7 @@ func (sh *shell) listLocation(args []string) {
 		target = resolved
 	}
 
-	children, err := sh.filesystem().Children(target)
+	children, err := sh.filesystem().Children(ctx, target)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -373,8 +372,8 @@ func (sh *shell) listLocation(args []string) {
 
 const recentThreadLimit = 100
 
-func (sh *shell) listRecentThreads() {
-	threads, err := sh.session.RecentThreads(sh.ctx, recentThreadLimit)
+func (sh *shell) listRecentThreads(ctx context.Context) {
+	threads, err := sh.session.RecentThreads(ctx, recentThreadLimit)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -394,14 +393,14 @@ func (sh *shell) listRecentThreads() {
 	sh.writeColumns(rows)
 }
 
-func (sh *shell) showCurrent() {
-	sh.showLocation(nil)
+func (sh *shell) showCurrent(ctx context.Context) {
+	sh.showLocation(ctx, nil)
 }
 
-func (sh *shell) showLocation(args []string) {
+func (sh *shell) showLocation(ctx context.Context, args []string) {
 	target := sh.currentLocation()
 	if len(args) == 1 {
-		resolved, err := sh.filesystem().Resolve(sh.currentLocation(), args[0])
+		resolved, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), args[0])
 		if err != nil {
 			sh.fail(err)
 			return
@@ -414,7 +413,7 @@ func (sh *shell) showLocation(args []string) {
 		sh.addOutput(fmt.Sprintf("Nothing to show at %s.", target.Path()))
 		return
 	}
-	content, err := object.Display(sh.filesystem())
+	content, err := object.Display(ctx, sh.filesystem())
 	if err != nil {
 		sh.fail(err)
 		return
@@ -426,18 +425,18 @@ func (sh *shell) showLocation(args []string) {
 	sh.addOutput(content)
 }
 
-func (sh *shell) changeDirectory(args []string) {
+func (sh *shell) changeDirectory(ctx context.Context, args []string) {
 	target := "/"
 	if len(args) > 0 {
 		target = args[0]
 	}
-	node, err := sh.filesystem().Resolve(sh.currentLocation(), target)
+	node, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), target)
 	if err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.location = node
-	sh.syncPresence()
+	sh.syncPresence(ctx)
 }
 
 // ask prompts until the member enters something. ok is false if they cancel
@@ -475,14 +474,14 @@ func (sh *shell) readBody() (body string, ok bool) {
 	}
 }
 
-func (sh *shell) startNewThread() {
+func (sh *shell) startNewThread(ctx context.Context) {
 	currentBoard, ok := sh.currentBoard()
 	if !ok {
 		sh.addOutput("'new' is only available inside a board.")
 		return
 	}
 	// Refuse before the member writes anything; the service checks again on save.
-	if err := sh.session.CanCreateThread(sh.ctx, currentBoard.id); err != nil {
+	if err := sh.session.CanCreateThread(ctx, currentBoard.id); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -497,29 +496,29 @@ func (sh *shell) startNewThread() {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	threadID, err := sh.session.CreateThread(sh.ctx, currentBoard.id, title, body)
+	threadID, err := sh.session.CreateThread(ctx, currentBoard.id, title, body)
 	if err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
-	target, err := sh.filesystem().Resolve(sh.currentLocation(), strconv.Itoa(threadID))
+	target, err := sh.filesystem().Resolve(ctx, sh.currentLocation(), strconv.Itoa(threadID))
 	if err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.location = target
-	sh.showCurrent()
+	sh.showCurrent(ctx)
 }
 
-func (sh *shell) startReply() {
+func (sh *shell) startReply(ctx context.Context) {
 	thread, ok := sh.currentThread()
 	if !ok {
 		sh.addOutput("'reply' is only available inside a thread.")
 		return
 	}
 	// Refuse before the member writes anything; the service checks again on save.
-	if err := sh.session.CanReply(sh.ctx, thread.id); err != nil {
+	if err := sh.session.CanReply(ctx, thread.id); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -529,12 +528,12 @@ func (sh *shell) startReply() {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	if err := sh.session.CreateReply(sh.ctx, thread.id, body); err != nil {
+	if err := sh.session.CreateReply(ctx, thread.id, body); err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput("Reply posted.")
-	sh.showCurrent()
+	sh.showCurrent(ctx)
 }
 
 // composeHint tells the member how to finish writing. noun is "post" or
@@ -543,13 +542,13 @@ func composeHint(noun string) string {
 	return "Write your " + noun + ". End with a line containing only '.'; type /cancel to give up."
 }
 
-func (sh *shell) deleteOwnThread(args []string) {
+func (sh *shell) deleteOwnThread(ctx context.Context, args []string) {
 	id, err := sh.targetID(args)
 	if err != nil {
 		sh.fail(err)
 		return
 	}
-	if err := sh.session.DeleteThread(sh.ctx, id); err != nil {
+	if err := sh.session.DeleteThread(ctx, id); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -559,13 +558,13 @@ func (sh *shell) deleteOwnThread(args []string) {
 	}
 }
 
-func (sh *shell) deleteOwnReply(args []string) {
+func (sh *shell) deleteOwnReply(ctx context.Context, args []string) {
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
 		sh.fail(fmt.Errorf("invalid reply number %q", args[0]))
 		return
 	}
-	if err := sh.session.DeleteReply(sh.ctx, id); err != nil {
+	if err := sh.session.DeleteReply(ctx, id); err != nil {
 		sh.fail(err)
 		return
 	}

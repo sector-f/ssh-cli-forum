@@ -186,7 +186,7 @@ func (s *Session) DeleteItem(ctx context.Context, roomID int, slug string) error
 }
 
 // JoinRoom puts the actor in the room and returns the handle that holds their
-// place there.
+// place there. The caller must call Leave when the member leaves.
 func (s *Session) JoinRoom(ctx context.Context, roomID int) (*Presence, error) {
 	user, err := s.actor(ctx)
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Session) JoinRoom(ctx context.Context, roomID int) (*Presence, error) {
 	if err := s.canEnter(ctx, user, room); err != nil {
 		return nil, err
 	}
-	presence := s.forum.hub.Join(ctx, roomID, user.ID, user.Username)
+	presence := s.forum.hub.Join(roomID, user.ID, user.Username)
 	presence.session = s
 	return presence, nil
 }
@@ -309,9 +309,10 @@ func NewHub() *Hub {
 	return &Hub{rooms: make(map[int]map[uint64]subscriber)}
 }
 
-func (h *Hub) Join(ctx context.Context, roomID int, userID int, username string) *Presence {
+// Join adds a member to a room. The presence ends when Leave is called or the
+// room evicts the member, and in no other way.
+func (h *Hub) Join(roomID int, userID int, username string) *Presence {
 	events := make(chan RoomEvent, eventBuffer)
-	done := make(chan struct{})
 	var once sync.Once
 	h.mu.Lock()
 	h.nextID++
@@ -337,7 +338,6 @@ func (h *Hub) Join(ctx context.Context, roomID int, userID int, username string)
 			if !stillPresent {
 				h.Publish(RoomEvent{Kind: EventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
 			}
-			close(done)
 		})
 	}
 	h.rooms[roomID][subID] = subscriber{user: Occupant{UserID: userID, Username: username}, events: events, cancel: cancel}
@@ -345,15 +345,6 @@ func (h *Hub) Join(ctx context.Context, roomID int, userID int, username string)
 	h.mu.Unlock()
 	if !alreadyPresent {
 		h.Publish(RoomEvent{Kind: EventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
-	}
-	if ctx != nil {
-		go func() {
-			select {
-			case <-ctx.Done():
-				cancel()
-			case <-done:
-			}
-		}()
 	}
 	return &Presence{Events: events, Occupants: occupants, roomID: roomID, hub: h, subID: subID, cancel: cancel}
 }

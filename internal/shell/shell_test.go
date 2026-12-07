@@ -55,7 +55,7 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 	// "new" asks for a title and a body, which must not reach history.
 	m.readLine = typing("cd /boards/general", "", "new", "Title", "Body", ".", "pwd", "exit", "pwd")
 	var history []string
-	m.serve(func(line string) { history = append(history, line) })
+	m.serve(context.Background(), func(line string) { history = append(history, line) })
 
 	if want := []string{"cd /boards/general", "new", "pwd", "exit"}; !reflect.DeepEqual(history, want) {
 		t.Errorf("history = %q, want %q", history, want)
@@ -71,7 +71,7 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 func TestServeEndsWhenInputEnds(t *testing.T) {
 	m := newTestForum(t, "alice").model("alice")
 	m.readLine = typing("pwd") // then Ctrl-D
-	m.serve(func(string) {})
+	m.serve(context.Background(), func(string) {})
 	if !strings.Contains(take(m), "/") {
 		t.Error("the command before the end of input did not run")
 	}
