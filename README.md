@@ -187,6 +187,8 @@ cd /users/alice/room
 access
 ```
 
+Each rule is shown as `everyone`, `nobody`, `only alice, bob`, or `everyone except bob`.
+
 To change one rule, name the permission and say who it applies to:
 
 ```text

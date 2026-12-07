@@ -82,13 +82,13 @@ func permissionSentence(setting service.PermissionSetting) string {
 	var audience string
 	switch {
 	case setting.Base == service.AudienceNobody && names == "":
-		audience = "closed"
+		audience = "nobody"
 	case setting.Base == service.AudienceNobody:
 		audience = "only " + names
 	case names == "":
-		audience = "anyone"
+		audience = "everyone"
 	default:
-		audience = "anyone except " + names
+		audience = "everyone except " + names
 	}
 	return fmt.Sprintf("%s: %s.", setting.Label, audience)
 }
