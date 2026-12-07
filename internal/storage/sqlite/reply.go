@@ -26,19 +26,19 @@ func (s *Store) CreateReply(ctx context.Context, threadID, authorID int, body st
 
 func (s *Store) ListReplies(ctx context.Context, threadID int) ([]service.Reply, error) {
 	rows, err := s.db.QueryContext(ctx, replySelect+`
-		WHERE c.thread_id = ? AND c.deleted_at IS NULL
-		ORDER BY c.id ASC`, threadID)
+		WHERE r.thread_id = ? AND r.deleted_at IS NULL
+		ORDER BY r.id ASC`, threadID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var replies []service.Reply
 	for rows.Next() {
-		c, err := scanReply(rows)
+		reply, err := scanReply(rows)
 		if err != nil {
 			return nil, err
 		}
-		replies = append(replies, c)
+		replies = append(replies, reply)
 	}
 	return replies, rows.Err()
 }
@@ -59,24 +59,24 @@ func (s *Store) DeleteReply(ctx context.Context, id int) error {
 }
 
 func (s *Store) GetReplyByID(ctx context.Context, id int) (service.Reply, error) {
-	return scanReply(s.db.QueryRowContext(ctx, replySelect+" WHERE c.id = ? AND c.deleted_at IS NULL", id))
+	return scanReply(s.db.QueryRowContext(ctx, replySelect+" WHERE r.id = ? AND r.deleted_at IS NULL", id))
 }
 
-const replySelect = `SELECT c.id, c.thread_id, c.body, c.created_at, ` + userColumns + `
-	FROM replies c JOIN users u ON u.id = c.author_id`
+const replySelect = `SELECT r.id, r.thread_id, r.body, r.created_at, ` + userColumns + `
+	FROM replies r JOIN users u ON u.id = r.author_id`
 
 func scanReply(row rowScanner) (service.Reply, error) {
-	var c service.Reply
+	var reply service.Reply
 	var posted sql.NullInt64
 	var author userScan
-	dest := append([]any{&c.ID, &c.ThreadID, &c.Body, &posted}, author.dest(&c.Author)...)
+	dest := append([]any{&reply.ID, &reply.ThreadID, &reply.Body, &posted}, author.dest(&reply.Author)...)
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return service.Reply{}, service.ErrReplyNotFound
 		}
 		return service.Reply{}, err
 	}
-	c.PostedAt = fromUnix(posted)
-	author.finish(&c.Author)
-	return c, nil
+	reply.PostedAt = fromUnix(posted)
+	author.finish(&reply.Author)
+	return reply, nil
 }

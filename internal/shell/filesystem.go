@@ -402,17 +402,17 @@ type boardObject struct {
 
 func (boardObject) Commands() []command { return boardCommands() }
 
-func (l boardObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+func (b boardObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
 	session := fs.model.session
-	return session.BoardPermissions(fs.model.ctx, l.id)
+	return session.BoardPermissions(fs.model.ctx, b.id)
 }
 
-func (l boardObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
+func (b boardObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
-	return session.SetBoardPermission(fs.model.ctx, l.id, key, base, except)
+	return session.SetBoardPermission(fs.model.ctx, b.id, key, base, except)
 }
 
-func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
+func (b boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
 	session := fs.model.session
 	id, err := strconv.Atoi(name)
 	if err != nil {
@@ -422,14 +422,14 @@ func (l boardObject) Lookup(fs virtualFilesystem, name string) (filesystemObject
 	if err != nil {
 		return nil, err
 	}
-	if thread.BoardID != l.id {
+	if thread.BoardID != b.id {
 		return nil, errNoEnt
 	}
 	return threadObject{id: id}, nil
 }
 
-func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	threads, err := fs.model.session.ListThreads(fs.model.ctx, l.id)
+func (b boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
+	threads, err := fs.model.session.ListThreads(fs.model.ctx, b.id)
 	if err != nil {
 		return nil, err
 	}
@@ -445,9 +445,9 @@ func (l boardObject) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
 
 // Display returns the board metadata followed by its threads. The directory
 // entries remain independently available through ls and path navigation.
-func (l boardObject) Display(fs virtualFilesystem) (string, error) {
+func (b boardObject) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
-	board, err := session.Board(fs.model.ctx, l.id)
+	board, err := session.Board(fs.model.ctx, b.id)
 	if err != nil {
 		return "", err
 	}
@@ -461,13 +461,13 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	if board.Status == service.BoardArchived {
 		content.WriteString("Status: archived\n")
 	}
-	settings, err := l.Permissions(fs)
+	settings, err := b.Permissions(fs)
 	if err != nil {
 		return "", err
 	}
 	writePermissions(&content, settings)
 
-	threads, err := session.ListThreads(fs.model.ctx, l.id)
+	threads, err := session.ListThreads(fs.model.ctx, b.id)
 	if err != nil {
 		return "", err
 	}
@@ -493,25 +493,25 @@ type threadObject struct {
 
 func (threadObject) Commands() []command { return threadCommands() }
 
-func (l threadObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
+func (t threadObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetting, error) {
 	session := fs.model.session
-	return session.ThreadPermissions(fs.model.ctx, l.id)
+	return session.ThreadPermissions(fs.model.ctx, t.id)
 }
 
-func (l threadObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
+func (t threadObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
-	return session.SetThreadPermission(fs.model.ctx, l.id, key, base, except)
+	return session.SetThreadPermission(fs.model.ctx, t.id, key, base, except)
 }
 
 // Display returns the thread's opening post and all replies.
-func (l threadObject) Display(fs virtualFilesystem) (string, error) {
+func (t threadObject) Display(fs virtualFilesystem) (string, error) {
 	session := fs.model.session
-	thread, err := session.Thread(fs.model.ctx, l.id)
+	thread, err := session.Thread(fs.model.ctx, t.id)
 	if err != nil {
 		return "", err
 	}
 
-	replies, err := session.ListReplies(fs.model.ctx, l.id)
+	replies, err := session.ListReplies(fs.model.ctx, t.id)
 	if err != nil {
 		return "", err
 	}
@@ -521,7 +521,7 @@ func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 	fmt.Fprintf(&content, "#%d %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
 		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), plural(len(replies), "reply", "replies"))
-	settings, err := l.Permissions(fs)
+	settings, err := t.Permissions(fs)
 	if err != nil {
 		return "", err
 	}
