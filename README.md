@@ -246,6 +246,13 @@ go run ./cmd/forumctl --db ./forum.db admin bootstrap \
 
 The server applies pending migrations when it starts. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
 
+### Restore a backup
+
+1. Stop the server.
+2. Copy the backup over the database file.
+3. Delete the `-wal` and `-shm` files next to the database file (for `forum.db`, those are `forum.db-wal` and `forum.db-shm`). SQLite would otherwise apply them to the restored database.
+4. Start the server.
+
 ## Recover access
 
 A member who loses their SSH key can't connect, and if that member is the only administrator, nobody can sign in to fix it. On the server's machine, replace the key with `forumctl`:
