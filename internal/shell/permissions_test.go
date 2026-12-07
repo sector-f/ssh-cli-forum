@@ -64,7 +64,7 @@ func TestAccessClosesABoard(t *testing.T) {
 
 	run(admin, "cd /boards/general")
 	run(admin, "access post everyone")
-	expectOutput(t, "member's new after reopening", run(bob, "new"), "Creating a thread")
+	expectOutput(t, "member's new after reopening", runTyping(bob, "new", "Notice", "Body", "."), "Thread created")
 }
 
 func TestAccessLocksAThread(t *testing.T) {
@@ -89,7 +89,7 @@ func TestAccessRefusals(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin, bob := f.model("admin"), f.model("bob")
 
-	if got, want := run(admin, "access"), "This location has no configurable permissions."; got != want {
+	if got, want := run(admin, "access"), "Nothing here has permissions to change."; got != want {
 		t.Errorf("access at the root = %q, want %q", got, want)
 	}
 
@@ -247,8 +247,8 @@ func TestAccessOnly(t *testing.T) {
 		t.Errorf("rule after a rejected change = %q, want %q", got, want)
 	}
 
-	expectOutput(t, "listed member", run(alice, "new"), "Creating a thread")
-	expectOutput(t, "administrator", run(admin, "new"), "Creating a thread")
+	expectOutput(t, "listed member", runTyping(alice, "new", "Title", "Body", "."), "Thread created")
+	expectOutput(t, "administrator", runTyping(admin, "new", "Title", "Body", "."), "Thread created")
 	expectOutput(t, "other member", run(bob, "new"), service.ErrBoardClosed.Error())
 }
 

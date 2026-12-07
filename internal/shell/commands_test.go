@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -262,7 +263,7 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
 	}
 	boardContent := run(member, "show")
-	for _, want := range []string{"General Discussion — A place for general threads.", "Board status: active", "ID  THREAD", thread, "Thread 001"} {
+	for _, want := range []string{"General Discussion: A place for general threads.", "ID  THREAD", thread, "Thread 001"} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("show on a board is missing %q:\n%s", want, boardContent)
 		}
@@ -446,5 +447,35 @@ func TestInviteListShowsExpiryOnlyForUsableInvites(t *testing.T) {
 	}
 	if redeemed == "" || strings.Contains(redeemed, ":") {
 		t.Errorf("a redeemed invitation is missing or shows an expiry: %q", redeemed)
+	}
+}
+
+func TestRecentNamesTheBoardOfEachThread(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	addBoard(t, f, 1, 0)
+	lines := strings.Split(run(f.model("bob"), "recent"), "\n")
+	if len(lines) != 3 || !strings.HasPrefix(lines[1], "ID  BOARD") || !strings.HasPrefix(lines[2], "1   general  Thread 001") {
+		t.Errorf("recent printed:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestAdminMessagesNameTheMember(t *testing.T) {
+	f := newTestForum(t, "bob")
+	admin := f.model("admin")
+	if got := run(admin, "user suspend bob"); got != "bob is suspended." {
+		t.Errorf("user suspend = %q", got)
+	}
+	if got := run(admin, "user activate bob"); got != "bob is active again." {
+		t.Errorf("user activate = %q", got)
+	}
+}
+
+func TestDeleteReplyRejectsANonNumber(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	_, threadID := addBoard(t, f, 1, 0)
+	m := f.model("alice")
+	run(m, fmt.Sprintf("cd /boards/general/%d", threadID))
+	if got, want := run(m, "delete-reply x"), `Error: invalid reply number "x"`; got != want {
+		t.Errorf("delete-reply x = %q, want %q", got, want)
 	}
 }

@@ -3,6 +3,8 @@ package shell
 import (
 	"strings"
 	"time"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func (sh *shell) createAdminBoard(args []string) {
@@ -22,7 +24,7 @@ func (sh *shell) archiveAdminBoard(args []string) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("Board status updated.")
+	sh.addOutput("Board archived.")
 }
 
 func (sh *shell) listAdminInvites() {
@@ -80,7 +82,11 @@ func (sh *shell) setAdminUserStatus(args []string, status string) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("User updated.")
+	if status == service.StatusSuspended {
+		sh.addOutput(args[0] + " is suspended.")
+	} else {
+		sh.addOutput(args[0] + " is active again.")
+	}
 }
 
 func (sh *shell) listUsers() {

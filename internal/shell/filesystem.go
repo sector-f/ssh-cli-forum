@@ -288,6 +288,12 @@ func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
+	return r.render(fs, true)
+}
+
+// render describes the room: its title, description, items and people, and the
+// permission rules when withPermissions is set.
+func (r roomObject) render(fs virtualFilesystem, withPermissions bool) (string, error) {
 	session := fs.model.session
 	room, err := session.Room(fs.model.ctx, r.id)
 	if err != nil {
@@ -302,18 +308,19 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		return "", err
 	}
 
-	settings, err := r.Permissions(fs)
-	if err != nil {
-		return "", err
-	}
-
 	var content strings.Builder
 	title := room.Title()
 	fmt.Fprintf(&content, "%s\n%s\n", title, strings.Repeat("-", len([]rune(title))))
 	if room.Description != "" {
 		fmt.Fprintf(&content, "%s\n", room.Description)
 	}
-	writePermissions(&content, settings)
+	if withPermissions {
+		settings, err := r.Permissions(fs)
+		if err != nil {
+			return "", err
+		}
+		writePermissions(&content, settings)
+	}
 	content.WriteString("\nItems:\n")
 	if len(items) == 0 {
 		content.WriteString("  (none)\n")
@@ -447,11 +454,13 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 
 	var content strings.Builder
 	if board.Description != "" {
-		fmt.Fprintf(&content, "%s — %s\n", board.Name, board.Description)
+		fmt.Fprintf(&content, "%s: %s\n", board.Name, board.Description)
 	} else {
 		fmt.Fprintf(&content, "%s\n", board.Name)
 	}
-	fmt.Fprintf(&content, "Board status: %s\n", board.Status)
+	if board.Status == service.BoardArchived {
+		content.WriteString("Status: archived\n")
+	}
 	settings, err := l.Permissions(fs)
 	if err != nil {
 		return "", err
@@ -464,7 +473,7 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 	}
 
 	if len(threads) == 0 {
-		content.WriteString("No threads found.")
+		content.WriteString("No threads yet. Type 'new' to start one.")
 		return strings.TrimRight(content.String(), "\n"), nil
 	}
 

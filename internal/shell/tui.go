@@ -80,12 +80,8 @@ func newShell(ctx context.Context, session *service.Session, user service.User) 
 // serve reads and runs commands until the member leaves. It saves each command
 // to history, but never the text of a post being written.
 func (sh *shell) serve(saveHistory func(string)) {
-	sh.addOutput("SSH Community")
-	sh.addOutput("-------------")
 	sh.addOutput("Welcome, " + sh.user.Username + ".")
-	sh.addOutput("Type 'help' for available commands.")
-	sh.addOutput("")
-	sh.addOutput("Use 'ls' to list entries, 'cd' to navigate, and 'show' to display resource content.")
+	sh.addOutput("Type 'help' to see what you can do.")
 
 	for {
 		sh.moveOutOfEvictedRoom()
@@ -244,7 +240,7 @@ func (sh *shell) help(args []string) {
 	}
 
 	if len(cmd.Subcommands) > 0 {
-		sh.addOutput(cmd.Name + " — " + cmd.Description)
+		sh.addOutput(cmd.Name + ": " + strings.ToLower(cmd.Description[:1]) + cmd.Description[1:])
 		sh.addOutput("Usage: " + cmd.Name + " <subcommand>")
 		if cmd.AdminOnly {
 			sh.addOutput("Administrators only.")
@@ -382,10 +378,11 @@ func (sh *shell) listRecentThreads() {
 		return
 	}
 	sh.addOutput("RECENT ACTIVITY")
-	rows := [][]string{{"ID", "THREAD", "REPLIES", "LAST ACTIVITY"}}
+	rows := [][]string{{"ID", "BOARD", "THREAD", "REPLIES", "LAST ACTIVITY"}}
 	for _, thread := range threads {
 		rows = append(rows, []string{
-			strconv.Itoa(thread.ID), truncate(thread.Title, 46), strconv.Itoa(thread.ReplyCount), relativeTime(thread.LastActivityAt),
+			strconv.Itoa(thread.ID), thread.BoardSlug, truncate(thread.Title, 46),
+			strconv.Itoa(thread.ReplyCount), relativeTime(thread.LastActivityAt),
 		})
 	}
 	sh.writeColumns(rows)
@@ -483,13 +480,12 @@ func (sh *shell) startNewThread() {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("Creating a thread. Enter /cancel at any prompt to abort.")
 	title, ok := sh.ask("Thread title: ", "A thread title is required.")
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	sh.addOutput("Thread body. Enter a single '.' on a line to finish; use /cancel to abort.")
+	sh.addOutput(composeHint("post"))
 	body, ok := sh.readBody()
 	if !ok {
 		sh.addOutput("Cancelled.")
@@ -521,7 +517,7 @@ func (sh *shell) startReply() {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("Reply body. Enter a single '.' on a line to post; use /cancel to abort.")
+	sh.addOutput(composeHint("post"))
 	body, ok := sh.readBody()
 	if !ok {
 		sh.addOutput("Cancelled.")
@@ -533,6 +529,12 @@ func (sh *shell) startReply() {
 	}
 	sh.addOutput("Reply posted.")
 	sh.showCurrent()
+}
+
+// composeHint tells the member how to finish writing. noun is "post" or
+// "message".
+func composeHint(noun string) string {
+	return "Write your " + noun + ". End with a line containing only '.'; type /cancel to give up."
 }
 
 func (sh *shell) deleteOwnThread(args []string) {
@@ -554,7 +556,7 @@ func (sh *shell) deleteOwnThread(args []string) {
 func (sh *shell) deleteOwnReply(args []string) {
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		sh.addOutput("Invalid reply ID.")
+		sh.fail(fmt.Errorf("invalid reply number %q", args[0]))
 		return
 	}
 	if err := sh.session.DeleteReply(sh.ctx, id); err != nil {

@@ -12,7 +12,7 @@ import (
 func (sh *shell) access(args []string) {
 	object, ok := sh.currentLocation().object.(permissioned)
 	if !ok {
-		sh.addOutput("This location has no configurable permissions.")
+		sh.addOutput("Nothing here has permissions to change.")
 		return
 	}
 	switch len(args) {

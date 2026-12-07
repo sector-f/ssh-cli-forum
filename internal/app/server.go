@@ -116,16 +116,16 @@ func loggingMiddleware(logger *zap.Logger) wish.Middleware {
 			pty, _, _ := sess.Pty()
 			logger.Info("Connected",
 				zap.String("user", sess.User()),
-				zap.String("remote-addr", sess.RemoteAddr().String()),
+				zap.String("remote_addr", sess.RemoteAddr().String()),
 				zap.String("term", pty.Term),
 				zap.Int("width", pty.Window.Width),
 				zap.Int("height", pty.Window.Height),
-				zap.String("client-version", sess.Context().ClientVersion()),
+				zap.String("client_version", sess.Context().ClientVersion()),
 			)
 			next(sess)
 			logger.Info("Disconnected",
 				zap.String("user", sess.User()),
-				zap.String("remote-addr", sess.RemoteAddr().String()),
+				zap.String("remote_addr", sess.RemoteAddr().String()),
 				zap.Duration("duration", time.Since(started)),
 			)
 		}

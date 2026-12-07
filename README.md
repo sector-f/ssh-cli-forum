@@ -106,7 +106,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `ls [path]` | List what is in the current directory, or in `path`. |
 | `cd [path]` | Go to `path`. With no path, go to `/`. |
 | `show [path]` | Display the board, thread, room, or profile at `path`. With no path, display the current one. |
-| `recent` | Show recently active threads. |
+| `recent` | Show recently active threads. A thread is at `/boards/<board>/<id>`. |
 | `whoami` | Show who you're signed in as. |
 | `help [command]` | Show available commands or details for one command. |
 

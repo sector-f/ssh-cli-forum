@@ -97,22 +97,22 @@ func commandRegistry() []command {
 			Handler: commandCall(func(sh *shell, args []string) { sh.help(args) }),
 		},
 		{
-			Name: "pwd", Group: "Navigation", Description: "Show the current location.",
+			Name: "pwd", Group: "Navigation", Description: "Print the path you are at.",
 			Handler: commandCallNoArgs(func(sh *shell) { sh.addOutput(sh.currentLocation().Path()) }),
 		},
 		{
-			Name: "ls", Group: "Navigation", Description: "List immediate entries in a directory.",
-			Arguments: []commandArgument{optionalArgument("path", "Location to list.").completedBy(completeFilesystemPaths)},
+			Name: "ls", Group: "Navigation", Description: "List what is in the current directory, or in path.",
+			Arguments: []commandArgument{optionalArgument("path", "Directory to list; defaults to the current directory.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.listLocation(args) }),
 		},
 		{
-			Name: "cd", Group: "Navigation", Description: "Change the current location.",
-			Arguments: []commandArgument{optionalArgument("path", "Destination; use .. for the parent location. Defaults to /.").completedBy(completeFilesystemPaths)},
+			Name: "cd", Group: "Navigation", Description: "Go to path. With no path, go to /.",
+			Arguments: []commandArgument{optionalArgument("path", "Where to go; .. is the parent directory.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.changeDirectory(args) }),
 		},
 		{
-			Name: "show", Group: "Navigation", Description: "Display content for the current resource or a path.",
-			Arguments: []commandArgument{optionalArgument("path", "Location to display; defaults to the current location.").completedBy(completeFilesystemPaths)},
+			Name: "show", Group: "Navigation", Description: "Display the board, thread, room, or profile at path. With no path, display the current one.",
+			Arguments: []commandArgument{optionalArgument("path", "What to display; defaults to the current one.").completedBy(completeFilesystemPaths)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.showLocation(args) }),
 		},
 		{
@@ -131,7 +131,7 @@ func commandRegistry() []command {
 			Handler:   commandCall(func(sh *shell, args []string) { sh.startConversation(args) }),
 		},
 		{
-			Name: "delete-thread", Group: "Posting", Description: "Delete a thread by ID: your own, or any thread as an administrator.",
+			Name: "delete-thread", Group: "Posting", Description: "Delete a thread you started.",
 			Arguments: []commandArgument{argument("thread-id", "Thread to delete.").completedBy(completeRecentThreadIDs)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnThread(args) }),
 		},
@@ -147,7 +147,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "board", Group: "Administration", AdminOnly: true,
-			Description: "Manage forum boards.",
+			Description: "Manage boards.",
 			Subcommands: []command{
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(sh *shell, args []string) { sh.createAdminBoard(args) })},
 				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(sh *shell, args []string) { sh.archiveAdminBoard(args) })},
@@ -177,7 +177,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "exit", Aliases: []string{"quit"}, Group: "General",
-			Description: "Disconnect from the SSH session.",
+			Description: "Leave the forum.",
 			Handler: func(sh *shell, _ []string) bool {
 				sh.addOutput("Disconnecting.")
 				return true
@@ -202,12 +202,12 @@ func threadCommands() []command {
 			Handler: commandCallNoArgs(func(sh *shell) { sh.startReply() }),
 		},
 		{
-			Name: "delete-thread", Group: "Thread", Description: "Delete the current thread or another by ID: your own, or any as an administrator.",
+			Name: "delete-thread", Group: "Thread", Description: "Delete this thread, or another by number.",
 			Arguments: []commandArgument{optionalArgument("thread-id", "Thread to delete; defaults to the current thread.").completedBy(completeRecentThreadIDs)},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnThread(args) }),
 		},
 		{
-			Name: "delete-reply", Group: "Thread", Description: "Delete a reply: your own, or any reply as an administrator.",
+			Name: "delete-reply", Group: "Thread", Description: "Delete one of your replies, by number.",
 			Arguments: []commandArgument{argument("reply-id", "Reply to delete.")},
 			Handler:   commandCall(func(sh *shell, args []string) { sh.deleteOwnReply(args) }),
 		},

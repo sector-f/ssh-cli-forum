@@ -52,13 +52,13 @@ func (sh *shell) startConversation(args []string) {
 		sh.fail(service.ErrConversationWithSelf)
 		return
 	}
-	sh.addOutput("Messaging " + profile.Username + ". Enter /cancel at any prompt to abort.")
+	sh.addOutput("Messaging " + profile.Username + ".")
 	subject, ok := sh.ask("Subject: ", "A subject is required.")
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	sh.addOutput("Message body. Enter a single '.' on a line to send; use /cancel to abort.")
+	sh.addOutput(composeHint("message"))
 	body, ok := sh.readBody()
 	if !ok {
 		sh.addOutput("Cancelled.")
@@ -99,7 +99,7 @@ func (sh *shell) startConversationReplyTo(path string) {
 }
 
 func (sh *shell) startConversationReply(conversationID int) {
-	sh.addOutput("Reply body. Enter a single '.' on a line to send; use /cancel to abort.")
+	sh.addOutput(composeHint("message"))
 	body, ok := sh.readBody()
 	if !ok {
 		sh.addOutput("Cancelled.")

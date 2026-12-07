@@ -72,7 +72,7 @@ func (sh *shell) lookRoom() {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	content, err := room.Display(sh.filesystem())
+	content, err := room.render(sh.filesystem(), false)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -190,7 +190,7 @@ func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 		sh.printEvent(event, self)
 	}
 	if p.Evicted() {
-		writeLines(sh.events, "You can no longer enter this room; you have been moved out.")
+		writeLines(sh.events, "This room has been closed to you. You step out.")
 		sh.evicted.Store(p)
 	}
 }
