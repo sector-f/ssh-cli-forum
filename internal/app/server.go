@@ -62,23 +62,9 @@ func Run(ctx context.Context, cfg Config) error {
 	forum := service.NewForum(store)
 
 	var running sessions
-	server, err := wish.NewServer(
-		wish.WithAddress(cfg.ListenAddress),
-		wish.WithHostKeyPath(cfg.HostKeyPath),
-		wish.WithPublicKeyAuth(authHandler(logger, forum)),
-		// wish runs middleware last to first: trackSessions, activeterm, logging,
-		// signup, then the shell. Signup must run before the shell, because the
-		// shell would look up an account called "signup".
-		wish.WithMiddleware(
-			shellMiddleware(logger, forum),
-			signupMiddleware(logger, forum),
-			loggingMiddleware(logger),
-			activeterm.Middleware(),
-			trackSessions(&running),
-		),
-	)
+	server, err := newServer(cfg, logger, forum, &running)
 	if err != nil {
-		return fmt.Errorf("create SSH server: %w", err)
+		return err
 	}
 
 	ln, err := net.Listen("tcp", cfg.ListenAddress)
@@ -92,6 +78,30 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("run SSH server: %w", err)
 	}
 	return nil
+}
+
+// newServer returns the SSH server that Run serves: authentication, and every
+// middleware in order.
+func newServer(cfg Config, logger *zap.Logger, forum *service.Forum, running *sessions) (*ssh.Server, error) {
+	server, err := wish.NewServer(
+		wish.WithAddress(cfg.ListenAddress),
+		wish.WithHostKeyPath(cfg.HostKeyPath),
+		wish.WithPublicKeyAuth(authHandler(logger, forum)),
+		// wish runs middleware last to first: trackSessions, activeterm, logging,
+		// signup, then the shell. Signup must run before the shell, because the
+		// shell would look up an account called "signup".
+		wish.WithMiddleware(
+			shellMiddleware(logger, forum),
+			signupMiddleware(logger, forum),
+			loggingMiddleware(logger),
+			activeterm.Middleware(),
+			trackSessions(running),
+		),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create SSH server: %w", err)
+	}
+	return server, nil
 }
 
 // sessions counts running session handlers. Once closed, it turns new ones
