@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/ssh"
@@ -21,9 +24,11 @@ type Config struct {
 	HostKeyPath   string
 }
 
-// Run initializes the application and serves SSH sessions until the server
-// stops.
-func Run(cfg Config) error {
+// shutdownGrace is how long Run waits for sessions to finish after ctx is done.
+const shutdownGrace = 10 * time.Second
+
+// Run initializes the application and serves SSH sessions until ctx is done.
+func Run(ctx context.Context, cfg Config) error {
 	if cfg.ListenAddress == "" {
 		return fmt.Errorf("listen address cannot be empty")
 	}
@@ -56,28 +61,84 @@ func Run(cfg Config) error {
 
 	forum := service.NewForum(store)
 
+	var running sync.WaitGroup
 	server, err := wish.NewServer(
 		wish.WithAddress(cfg.ListenAddress),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, forum)),
-		// wish runs middleware last to first: activeterm, logging, signup, then
-		// the shell. Signup must run before the shell, because the shell would
-		// look up an account called "signup".
+		// wish runs middleware last to first: trackSessions, activeterm, logging,
+		// signup, then the shell. Signup must run before the shell, because the
+		// shell would look up an account called "signup".
 		wish.WithMiddleware(
 			shellMiddleware(logger, forum),
 			signupMiddleware(logger, forum),
 			loggingMiddleware(logger),
 			activeterm.Middleware(),
+			trackSessions(&running),
 		),
 	)
 	if err != nil {
 		return fmt.Errorf("create SSH server: %w", err)
 	}
 
+	ln, err := net.Listen("tcp", cfg.ListenAddress)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+
 	logger.Info("Starting server", zap.String("address", cfg.ListenAddress))
-	if err := server.ListenAndServe(); err != nil {
+	if err := serve(ctx, logger, server, ln, &running, shutdownGrace); err != nil {
 		logger.Error("Failed to run server", zap.Error(err))
 		return fmt.Errorf("run SSH server: %w", err)
+	}
+	return nil
+}
+
+// trackSessions counts running session handlers, so shutdown can wait for them.
+func trackSessions(running *sync.WaitGroup) wish.Middleware {
+	return func(next ssh.Handler) ssh.Handler {
+		return func(sess ssh.Session) {
+			running.Add(1)
+			defer running.Done()
+			next(sess)
+		}
+	}
+}
+
+// serve runs server on ln until ctx is done. Then it closes every connection
+// and waits up to grace for the session handlers to return.
+func serve(
+	ctx context.Context,
+	logger *zap.Logger,
+	server *ssh.Server,
+	ln net.Listener,
+	running *sync.WaitGroup,
+	grace time.Duration,
+) error {
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(ln) }()
+
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+
+	logger.Info("Shutting down")
+	_ = server.Close()
+	if err := <-served; err != nil && !errors.Is(err, ssh.ErrServerClosed) {
+		return err
+	}
+
+	finished := make(chan struct{})
+	go func() {
+		running.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(grace):
+		logger.Warn("Sessions did not finish before the grace period ended", zap.Duration("grace", grace))
 	}
 	return nil
 }

@@ -32,6 +32,8 @@ go run ./cmd/server
 
 The server listens on `127.0.0.1:2222` by default and uses `./forum.db`, relative to its working directory. The server applies pending database migrations when it starts.
 
+Ctrl-C or SIGTERM disconnects everyone and stops the server. It waits up to 10 seconds for sessions to finish before it closes the database. A second Ctrl-C stops it at once.
+
 On first startup, the server creates an Ed25519 SSH host key pair at `id_ed25519` and `id_ed25519.pub` in the working directory. Keep the private key file: clients use it to identify the server, and replacing it changes the server's host key.
 
 The server accepts these flags:
