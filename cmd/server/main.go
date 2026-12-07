@@ -1,3 +1,9 @@
+// Command server runs the forum's SSH server. It applies any pending database
+// migrations before it starts listening.
+//
+// Usage:
+//
+//	server [--listen 127.0.0.1:2222] [--db ./forum.db] [--host-key-path id_ed25519]
 package main
 
 import (
