@@ -250,7 +250,7 @@ Administrator accounts have additional commands in the SSH interface:
 
 ## Manage the database with forumctl
 
-`forumctl` works directly on the SQLite database. Boards, invitations, and accounts are managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
+`forumctl` works directly on the SQLite database, for setting it up, backing it up, and getting back in after a lost key. Everything else, including boards, invitations, and accounts, is managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
 
 ```sh
 # Apply pending schema migrations

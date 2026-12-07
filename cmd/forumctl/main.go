@@ -1,6 +1,7 @@
 // Command forumctl works on the forum's database directly, without the server:
-// it applies migrations, shows which have run, takes backups, and creates the
-// first administrator. Everything else is done over SSH.
+// it applies migrations, shows which have run, takes backups, creates the first
+// administrator, and replaces a member's lost SSH key. Everything else is done
+// over SSH.
 package main
 
 import (
