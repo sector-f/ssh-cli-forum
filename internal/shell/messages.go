@@ -11,8 +11,10 @@ import (
 func conversationCommands() []command {
 	return []command{
 		{
-			Name: "reply", Group: "Conversation", Description: "Reply to the current conversation.",
-			Handler: commandCallNoArgs(func(sh *shell, ctx context.Context) { sh.startConversationReplyInCurrent(ctx) }),
+			Name:        "reply",
+			Group:       "Conversation",
+			Description: "Reply to the current conversation.",
+			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.startConversationReplyInCurrent(ctx) },
 		},
 	}
 }
@@ -22,9 +24,15 @@ func conversationCommands() []command {
 func messagesDirectoryCommands() []command {
 	return []command{
 		{
-			Name: "reply", Group: "Messages", Description: "Reply to a conversation without opening it.",
-			Arguments: []commandArgument{argument("id", "Conversation to reply to.").completedBy(completeCurrentDirectory)},
-			Handler:   commandCall(func(sh *shell, ctx context.Context, args []string) { sh.startConversationReplyTo(ctx, args[0]) }),
+			Name:        "reply",
+			Group:       "Messages",
+			Description: "Reply to a conversation without opening it.",
+			Arguments: []commandArgument{
+				argument("id", "Conversation to reply to.").completedBy(completeCurrentDirectory),
+			},
+			Handler: func(sh *shell, ctx context.Context, args []string) {
+				sh.startConversationReplyTo(ctx, args[0])
+			},
 		},
 	}
 }

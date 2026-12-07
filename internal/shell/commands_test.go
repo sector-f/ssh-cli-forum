@@ -197,18 +197,18 @@ func helpHasCommand(help, name string) bool {
 func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	member := newTestForum(t, "alice").model("alice")
 	run(member, "cd /boards")
-	quit := member.execute(context.Background(), "pwd")
-	if got := take(member); quit || got != "/boards" {
-		t.Fatalf("pwd dispatch failed: quit=%t output=%q", quit, got)
+	member.execute(context.Background(), "pwd")
+	if got := take(member); member.done || got != "/boards" {
+		t.Fatalf("pwd dispatch failed: done=%t output=%q", member.done, got)
 	}
 
-	quit = member.execute(context.Background(), "board archive general")
-	if got := take(member); quit || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
-		t.Fatalf("administrator command was not denied: quit=%t output=%q", quit, got)
+	member.execute(context.Background(), "board archive general")
+	if got := take(member); member.done || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
+		t.Fatalf("administrator command was not denied: done=%t output=%q", member.done, got)
 	}
 
-	quit = member.execute(context.Background(), "quit")
-	if !quit {
+	member.execute(context.Background(), "quit")
+	if !member.done {
 		t.Fatal("quit alias did not invoke the exit handler")
 	}
 }

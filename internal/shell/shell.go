@@ -47,6 +47,9 @@ type shell struct {
 	// evicted holds the presence the room dropped. The goroutine reading events
 	// sets it; the main loop acts on it, so only one goroutine moves location.
 	evicted atomic.Pointer[service.Presence]
+	// done is set by a command that ends the session. serve returns once the
+	// command that set it has finished.
+	done bool
 }
 
 // Run serves one connection until the member exits or disconnects.
@@ -102,7 +105,8 @@ func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 			continue
 		}
 		saveHistory(line)
-		if sh.execute(ctx, line) {
+		sh.execute(ctx, line)
+		if sh.done {
 			return
 		}
 	}
@@ -155,15 +159,15 @@ func (sh *shell) fail(err error) {
 	}
 }
 
-// execute runs one command line and reports whether the member asked to leave.
-func (sh *shell) execute(ctx context.Context, line string) bool {
+// execute runs one command line. A command that ends the session sets done.
+func (sh *shell) execute(ctx context.Context, line string) {
 	args, err := splitCommand(line)
 	if err != nil {
 		sh.fail(err)
-		return false
+		return
 	}
 	if len(args) == 0 {
-		return false
+		return
 	}
 
 	// Refresh the acting user once for this command so the admin check below
@@ -175,18 +179,19 @@ func (sh *shell) execute(ctx context.Context, line string) bool {
 		} else {
 			sh.fail(err)
 		}
-		return true
+		sh.done = true
+		return
 	}
 
 	cmd, ok := sh.lookupContextCommand(args[0])
 	if !ok {
 		sh.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
-		return false
+		return
 	}
 
 	if !sh.commandAllowed(cmd) {
 		sh.fail(service.ErrPermissionDenied)
-		return false
+		return
 	}
 
 	cmdArgs := args[1:]
@@ -194,13 +199,13 @@ func (sh *shell) execute(ctx context.Context, line string) bool {
 	if len(cmd.Subcommands) > 0 {
 		if len(cmdArgs) == 0 {
 			sh.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
-			return false
+			return
 		}
 
 		subcommand, found := lookupSubcommand(cmd, cmdArgs[0])
 		if !found {
 			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
-			return false
+			return
 		}
 		prefix = cmd.Name
 		cmd = subcommand
@@ -210,13 +215,9 @@ func (sh *shell) execute(ctx context.Context, line string) bool {
 	if err := cmd.validateArgs(cmdArgs); err != nil {
 		sh.addOutput("Error: " + err.Error())
 		sh.addOutput("Usage: " + commandUsage(cmd, prefix))
-		return false
+		return
 	}
-	if cmd.Handler == nil {
-		sh.addOutput("Command is not available.")
-		return false
-	}
-	return cmd.Handler(sh, ctx, cmdArgs)
+	cmd.Handler(sh, ctx, cmdArgs)
 }
 
 func (sh *shell) help(args []string) {
@@ -574,10 +575,8 @@ func (sh *shell) deleteOwnReply(ctx context.Context, args []string) {
 
 func (sh *shell) targetID(args []string) (int, error) {
 	if len(args) == 0 {
-		if current, ok := sh.currentThread(); ok {
-			return current.id, nil
-		}
-		return 0, fmt.Errorf("delete-thread requires a thread ID outside a thread location")
+		thread, _ := sh.currentThread()
+		return thread.id, nil
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {

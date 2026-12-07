@@ -10,42 +10,48 @@ import (
 func roomCommands() []command {
 	return []command{
 		{
-			Name: "look", Group: "Room",
+			Name:        "look",
+			Group:       "Room",
 			Description: "Look around the current room.",
-			Handler:     commandCallNoArgs(func(sh *shell, ctx context.Context) { sh.lookRoom(ctx) }),
+			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.lookRoom(ctx) },
 		},
 		{
-			Name: "say", Group: "Room",
+			Name:        "say",
+			Group:       "Room",
 			Description: "Say something to everyone in the current room.",
 			Arguments:   []commandArgument{variadicArgument("message", "Message to send.")},
-			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.sayInRoom(ctx, args) }),
+			Handler:     (*shell).sayInRoom,
 		},
 		{
-			Name: "place-item", Group: "Room",
+			Name:        "place-item",
+			Group:       "Room",
 			Description: "Place an item in the current room.",
 			Arguments: []commandArgument{
 				argument("name", "Item name."),
 				variadicArgument("description", "Item description."),
 			},
-			Handler: commandCall(func(sh *shell, ctx context.Context, args []string) { sh.placeItem(ctx, args) }),
+			Handler: (*shell).placeItem,
 		},
 		{
-			Name: "describe", Group: "Room",
+			Name:        "describe",
+			Group:       "Room",
 			Description: "Change the current room's description.",
 			Arguments:   []commandArgument{variadicArgument("description", "New room description.")},
-			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.describeRoom(ctx, args) }),
+			Handler:     (*shell).describeRoom,
 		},
 		{
-			Name: "examine", Group: "Room",
+			Name:        "examine",
+			Group:       "Room",
 			Description: "Read an item's description.",
 			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeRoomItems)},
-			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.examineItem(ctx, args) }),
+			Handler:     (*shell).examineItem,
 		},
 		{
-			Name: "remove-item", Group: "Room",
+			Name:        "remove-item",
+			Group:       "Room",
 			Description: "Remove an item you placed, or any item in a room you own.",
 			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeRoomItems)},
-			Handler:     commandCall(func(sh *shell, ctx context.Context, args []string) { sh.removeItem(ctx, args) }),
+			Handler:     (*shell).removeItem,
 		},
 	}
 }
