@@ -72,6 +72,12 @@ func (f *Forum) BootstrapAdmin(ctx context.Context, username string, key []byte)
 	return f.store.BootstrapAdmin(ctx, username, key)
 }
 
+// SetUserKey replaces a member's SSH public key. Like BootstrapAdmin it acts
+// without a session, for the operator who runs forumctl.
+func (f *Forum) SetUserKey(ctx context.Context, username string, key []byte) error {
+	return f.store.SetUserKey(ctx, username, key)
+}
+
 // SessionFor returns the session of an already-authenticated member, looked up
 // by username. It refuses a suspended account.
 func (f *Forum) SessionFor(ctx context.Context, username string) (*Session, error) {

@@ -59,7 +59,7 @@ func (sh *shell) startConversation(ctx context.Context, args []string) {
 		return
 	}
 	sh.addOutput("Messaging " + profile.Username + ".")
-	subject, ok := sh.ask("Subject: ", "A subject is required.")
+	subject, ok := sh.ask("Subject: ", "A subject is required.", service.ValidateTitle)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return

@@ -32,6 +32,8 @@ go run ./cmd/server
 
 The server listens on `127.0.0.1:2222` by default and uses `./forum.db`, relative to its working directory. The server applies pending database migrations when it starts.
 
+Ctrl-C or SIGTERM disconnects everyone and stops the server. It waits up to 10 seconds for sessions to finish before it closes the database. A second Ctrl-C stops it at once.
+
 On first startup, the server creates an Ed25519 SSH host key pair at `id_ed25519` and `id_ed25519.pub` in the working directory. Keep the private key file: clients use it to identify the server, and replacing it changes the server's host key.
 
 The server accepts these flags:
@@ -86,7 +88,7 @@ On the member's machine, connect using the SSH key that should be associated wit
 ssh -i ~/.ssh/id_ed25519 -p 2222 signup@127.0.0.1
 ```
 
-Enter the invitation code when prompted, then choose a username. Usernames must be 3–20 characters and may contain letters, numbers, underscores, and hyphens.
+Enter the invitation code when prompted, then choose a username. Usernames must be 3–20 characters and may contain letters, numbers, underscores, and hyphens. If the name is not valid or is already taken, signup asks for another. An invalid or expired invitation ends signup with an error. When the account is created, signup tells you to connect again as the new member.
 
 After signup, connect using the new username and the same SSH key:
 
@@ -137,7 +139,7 @@ The prompt supports line editing. Press Tab to complete a command, a path, a use
 
 ### Create threads and replies
 
-From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
+From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects are limited to 120 characters, and bodies, replies, and messages to 20,000.
 
 From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage. `show` prints a number next to each reply (`#7 bob · …`), and `delete-reply` takes that number.
 
@@ -245,6 +247,25 @@ go run ./cmd/forumctl --db ./forum.db admin bootstrap \
 ```
 
 The server applies pending migrations when it starts. Database files and backups contain member and forum data; limit filesystem access to trusted administrators.
+
+### Restore a backup
+
+1. Stop the server.
+2. Copy the backup over the database file.
+3. Delete the `-wal` and `-shm` files next to the database file (for `forum.db`, those are `forum.db-wal` and `forum.db-shm`). SQLite would otherwise apply them to the restored database.
+4. Start the server.
+
+## Recover access
+
+A member who loses their SSH key can't connect, and if that member is the only administrator, nobody can sign in to fix it. On the server's machine, replace the key with `forumctl`:
+
+```sh
+go run ./cmd/forumctl --db ./forum.db user set-key \
+  --username admin \
+  --public-key-file ~/.ssh/new_key.pub
+```
+
+The old key stops working and the member connects with the new one. A session that is already open stays open.
 
 ## Development
 

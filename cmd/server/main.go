@@ -7,11 +7,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/sector-f/ssh-cli-forum/internal/app"
 	"github.com/spf13/pflag"
@@ -25,7 +28,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := app.Run(cfg); err != nil {
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		// Once the context is done, call stop, so a second Ctrl-C ends the
+		// process at once.
+		stop()
+	}()
+
+	if err := app.Run(ctx, cfg); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -212,6 +212,25 @@ func (s *Store) ListUsers(ctx context.Context) ([]service.User, error) {
 	return users, rows.Err()
 }
 
+// SetUserKey replaces an account's public key.
+func (s *Store) SetUserKey(ctx context.Context, username string, pubKey []byte) error {
+	if len(pubKey) == 0 {
+		return errors.New("public key cannot be empty")
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE users SET pubkey = ? WHERE username = ? COLLATE NOCASE", pubKey, username)
+	if err != nil {
+		return err
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		return service.ErrUserNotFound
+	}
+	return nil
+}
+
 // SetUserStatus updates an account's status. Suspending the last active
 // administrator is refused; the count and the update share one transaction so
 // concurrent suspensions cannot leave the forum with no active admin.

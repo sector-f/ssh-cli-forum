@@ -480,3 +480,15 @@ func TestDeleteReplyRejectsANonNumber(t *testing.T) {
 		t.Errorf("delete-reply x = %q, want %q", got, want)
 	}
 }
+
+func TestNewAsksAgainForATitleThatIsTooLong(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	addBoard(t, f, 0, 0)
+	m := f.model("alice")
+	run(m, "cd /boards/general")
+	long := strings.Repeat("x", service.MaxTitleLength+1)
+	got := runTyping(m, "new", long, "Short title", "Body", ".")
+	if !strings.Contains(got, service.ErrTitleTooLong.Error()) || !strings.Contains(got, "Thread created") {
+		t.Errorf("new with a long title printed:\n%s", got)
+	}
+}

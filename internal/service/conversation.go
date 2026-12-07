@@ -60,9 +60,15 @@ func (s *Session) StartConversation(ctx context.Context, otherUsername, subject,
 	if subject == "" {
 		return 0, ErrEmptyConversationSubject
 	}
+	if err := ValidateTitle(subject); err != nil {
+		return 0, err
+	}
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return 0, ErrEmptyConversationMessage
+	}
+	if err := validateBody(body); err != nil {
+		return 0, err
 	}
 	return s.forum.store.CreateConversation(ctx, subject, body, user.ID, other.ID)
 }
@@ -95,6 +101,9 @@ func (s *Session) SendMessage(ctx context.Context, conversationID int, body stri
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return ErrEmptyConversationMessage
+	}
+	if err := validateBody(body); err != nil {
+		return err
 	}
 	return s.forum.store.CreateConversationMessage(ctx, conversation.ID, user.ID, body)
 }

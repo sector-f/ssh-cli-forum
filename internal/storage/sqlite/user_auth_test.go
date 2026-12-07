@@ -105,3 +105,33 @@ func TestAuthenticateUserVerifiesKeyWithoutApplyingAccountPolicy(t *testing.T) {
 		t.Errorf("UpdateLastSeen for unknown user error = %v, want %v", err, service.ErrUserNotFound)
 	}
 }
+
+func TestSetUserKeyReplacesTheKey(t *testing.T) {
+	store := openTestStore(t) // alice, bob and admin all have the key {1}
+	defer store.Close()
+	ctx := context.Background()
+	newKey := []byte{9, 9}
+
+	if err := store.SetUserKey(ctx, "ALICE", newKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.AuthenticateUser(ctx, "alice", newKey); err != nil || !ok {
+		t.Errorf("the new key was not accepted: ok=%t, err=%v", ok, err)
+	}
+	if _, ok, err := store.AuthenticateUser(ctx, "alice", []byte{1}); err != nil || ok {
+		t.Errorf("the old key still works: ok=%t, err=%v", ok, err)
+	}
+	if _, ok, err := store.AuthenticateUser(ctx, "bob", []byte{1}); err != nil || !ok {
+		t.Errorf("another member's key changed: ok=%t, err=%v", ok, err)
+	}
+
+	if err := store.SetUserKey(ctx, "nobody", newKey); !errors.Is(err, service.ErrUserNotFound) {
+		t.Errorf("unknown member: error = %v, want %v", err, service.ErrUserNotFound)
+	}
+	if err := store.SetUserKey(ctx, "alice", nil); err == nil {
+		t.Error("an empty key was accepted")
+	}
+	if _, ok, _ := store.AuthenticateUser(ctx, "alice", newKey); !ok {
+		t.Error("a refused change replaced the key")
+	}
+}
