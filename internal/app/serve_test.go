@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"net"
-	"sync"
 	"testing"
 	"time"
 
@@ -50,7 +49,7 @@ func TestServeClosesConnectionsAndWaitsForSessionsToFinish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var running sync.WaitGroup
+	var running sessions
 	started, finished := make(chan struct{}), make(chan struct{})
 	server := &ssh.Server{Handler: trackSessions(&running)(func(sess ssh.Session) {
 		defer close(finished) // deferred code that a killed process would never run
@@ -81,7 +80,7 @@ func TestServeGivesUpWaitingAfterTheGracePeriod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var running sync.WaitGroup
+	var running sessions
 	started, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	server := &ssh.Server{Handler: trackSessions(&running)(func(ssh.Session) {
@@ -99,5 +98,49 @@ func TestServeGivesUpWaitingAfterTheGracePeriod(t *testing.T) {
 	cancel()
 	if err := receive(t, done, "serve to return"); err != nil {
 		t.Fatalf("serve returned %v, want nil", err)
+	}
+}
+
+func TestSessionsTurnAwayNewSessionsOnceClosed(t *testing.T) {
+	var running sessions
+	if !running.start() {
+		t.Fatal("start refused a session before close")
+	}
+	running.done()
+	<-running.close()
+	if running.start() {
+		t.Error("start accepted a session after close")
+	}
+}
+
+func TestSessionsCloseWaitsForRunningSessions(t *testing.T) {
+	var running sessions
+	if !running.start() {
+		t.Fatal("start refused a session before close")
+	}
+	finished := running.close()
+	select {
+	case <-finished:
+		t.Fatal("close's channel was closed while a session was running")
+	default:
+	}
+	running.done()
+	receive(t, finished, "the channel to close after the session ended")
+}
+
+func TestTrackSessionsDoesNotRunAHandlerAfterClose(t *testing.T) {
+	var running sessions
+	ran := false
+	handler := trackSessions(&running)(func(ssh.Session) { ran = true })
+
+	handler(nil)
+	if !ran {
+		t.Fatal("the handler did not run before close")
+	}
+	ran = false
+	<-running.close()
+	handler(nil) // a late session; the middleware never touches it
+	if ran {
+		t.Error("the handler ran after close")
 	}
 }

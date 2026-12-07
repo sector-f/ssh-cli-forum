@@ -61,7 +61,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	forum := service.NewForum(store)
 
-	var running sync.WaitGroup
+	var running sessions
 	server, err := wish.NewServer(
 		wish.WithAddress(cfg.ListenAddress),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
@@ -94,25 +94,68 @@ func Run(ctx context.Context, cfg Config) error {
 	return nil
 }
 
-// trackSessions counts running session handlers, so shutdown can wait for them.
-func trackSessions(running *sync.WaitGroup) wish.Middleware {
+// sessions counts running session handlers. Once closed, it turns new ones
+// away, so shutdown waits for a set that can't grow.
+type sessions struct {
+	mu      sync.Mutex
+	closed  bool
+	running sync.WaitGroup
+}
+
+// start reports whether a new session may run. If it returns true, call done
+// when the session ends.
+func (s *sessions) start() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.running.Add(1)
+	return true
+}
+
+func (s *sessions) done() {
+	s.running.Done()
+}
+
+// close turns away new sessions. The returned channel is closed once the
+// sessions already running have finished.
+func (s *sessions) close() <-chan struct{} {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+
+	finished := make(chan struct{})
+	go func() {
+		s.running.Wait()
+		close(finished)
+	}()
+	return finished
+}
+
+// trackSessions counts running session handlers, and ends a session that starts
+// after shutdown has begun.
+func trackSessions(running *sessions) wish.Middleware {
 	return func(next ssh.Handler) ssh.Handler {
 		return func(sess ssh.Session) {
-			running.Add(1)
-			defer running.Done()
+			if !running.start() {
+				return
+			}
+			defer running.done()
 			next(sess)
 		}
 	}
 }
 
-// serve runs server on ln until ctx is done. Then it closes every connection
-// and waits up to grace for the session handlers to return.
+// serve runs server on ln until ctx is done. Then it turns away new sessions,
+// closes every connection, and waits up to grace for the running session
+// handlers to return.
 func serve(
 	ctx context.Context,
 	logger *zap.Logger,
 	server *ssh.Server,
 	ln net.Listener,
-	running *sync.WaitGroup,
+	running *sessions,
 	grace time.Duration,
 ) error {
 	served := make(chan error, 1)
@@ -125,16 +168,12 @@ func serve(
 	}
 
 	logger.Info("Shutting down")
+	finished := running.close()
 	_ = server.Close()
 	if err := <-served; err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 		return err
 	}
 
-	finished := make(chan struct{})
-	go func() {
-		running.Wait()
-		close(finished)
-	}()
 	select {
 	case <-finished:
 	case <-time.After(grace):
