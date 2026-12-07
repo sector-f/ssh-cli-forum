@@ -83,7 +83,9 @@ func (f testForum) model(username string) *shell {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	m := newShell(session, user)
+	// runShell registers each connection the same way.
+	f.t.Cleanup(f.forum.Connect(user.ID))
+	m := newShell(session, user, time.Time{})
 	m.out, m.events = &syncBuffer{}, &syncBuffer{}
 	m.readLine = typing()
 	// A room's event goroutine outlives a test unless it is told to stop.

@@ -52,7 +52,7 @@ type Store interface {
 	ListUsers(ctx context.Context) ([]User, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
 	AuthenticateUser(ctx context.Context, username string, givenKey []byte) (User, bool, error)
-	UpdateLastSeen(ctx context.Context, userID int) error
+	UpdateLastSeen(ctx context.Context, userID int) (previous time.Time, err error)
 
 	// Boards and threads
 
@@ -87,6 +87,11 @@ type Store interface {
 	// message in one transaction and returns the conversation's ID.
 	CreateConversation(ctx context.Context, subject, body string, startedBy, otherUserID int) (int, error)
 	ListUserConversations(ctx context.Context, userID int) ([]ConversationListing, error)
+
+	// ActivitySince counts what users other than userID did after since, leaving
+	// out deleted threads and replies. Conversations are counted only if userID is
+	// a member.
+	ActivitySince(ctx context.Context, userID int, since time.Time) (Activity, error)
 	// GetConversation returns ErrConversationNotFound if the user is not a member.
 	GetConversation(ctx context.Context, userID, conversationID int) (Conversation, error)
 	CreateConversationMessage(ctx context.Context, conversationID, authorID int, body string) error

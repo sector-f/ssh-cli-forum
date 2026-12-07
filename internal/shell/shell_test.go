@@ -61,7 +61,7 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 		t.Errorf("history = %q, want %q", history, want)
 	}
 	out := take(m)
-	for _, want := range []string{"Welcome, alice.", "Thread created", "Disconnecting."} {
+	for _, want := range []string{"Welcome, alice.", "Thread created: [1]", "Disconnecting."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("session output is missing %q:\n%s", want, out)
 		}

@@ -397,6 +397,20 @@ func (h *Hub) occupantsLocked(roomID int) []Occupant {
 	return occupants
 }
 
+// RoomsOf returns the IDs of the rooms the user is standing in, in order.
+func (h *Hub) RoomsOf(userID int) []int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var ids []int
+	for roomID := range h.rooms {
+		if h.userPresentLocked(roomID, userID) {
+			ids = append(ids, roomID)
+		}
+	}
+	sort.Ints(ids)
+	return ids
+}
+
 func (h *Hub) Occupants(roomID int) []Occupant {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

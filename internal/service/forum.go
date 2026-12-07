@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // Forum is the application: the store plus process-wide live state.
@@ -18,10 +19,12 @@ type Forum struct {
 	// calls; that is fine at this size.
 	// Take it before the hub's lock, never while holding it.
 	admission sync.Mutex
+
+	connections connections
 }
 
 func NewForum(store Store) *Forum {
-	return &Forum{store: store, hub: NewHub()}
+	return &Forum{store: store, hub: NewHub(), connections: connections{counts: make(map[int]int)}}
 }
 
 // Authenticate checks a login's key. An unknown user or a wrong key is
@@ -41,9 +44,10 @@ func (f *Forum) Authenticate(ctx context.Context, username string, key []byte) (
 	return user, nil
 }
 
-// RecordLogin stores the member's last-seen time. The caller logs a failure
-// and carries on: it must never lock a member out.
-func (f *Forum) RecordLogin(ctx context.Context, userID int) error {
+// RecordSeen stores the member's last-seen time and returns the one it replaced;
+// the zero time means never. The caller logs a failure and carries on: it must
+// never lock a member out.
+func (f *Forum) RecordSeen(ctx context.Context, userID int) (previous time.Time, err error) {
 	return f.store.UpdateLastSeen(ctx, userID)
 }
 

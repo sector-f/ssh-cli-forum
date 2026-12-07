@@ -137,6 +137,12 @@ func commandRegistry() []command {
 			},
 		},
 		{
+			Name:        "who",
+			Group:       "General",
+			Description: "See who's here.",
+			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.who(ctx) },
+		},
+		{
 			Name:        "config",
 			Group:       "General",
 			Description: "Change your settings.",

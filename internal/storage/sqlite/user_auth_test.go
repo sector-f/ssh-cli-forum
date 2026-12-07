@@ -90,7 +90,7 @@ func TestAuthenticateUserVerifiesKeyWithoutApplyingAccountPolicy(t *testing.T) {
 		t.Error("AuthenticateUser accepted an empty key")
 	}
 
-	if err := store.UpdateLastSeen(ctx, activeUser.ID); err != nil {
+	if _, err := store.UpdateLastSeen(ctx, activeUser.ID); err != nil {
 		t.Fatalf("UpdateLastSeen: %v", err)
 	}
 	var lastSeen sql.NullString
@@ -101,7 +101,7 @@ func TestAuthenticateUserVerifiesKeyWithoutApplyingAccountPolicy(t *testing.T) {
 	if !lastSeen.Valid {
 		t.Error("UpdateLastSeen did not persist last_seen_at")
 	}
-	if err := store.UpdateLastSeen(ctx, -1); !errors.Is(err, service.ErrUserNotFound) {
+	if _, err := store.UpdateLastSeen(ctx, -1); !errors.Is(err, service.ErrUserNotFound) {
 		t.Errorf("UpdateLastSeen for unknown user error = %v, want %v", err, service.ErrUserNotFound)
 	}
 }

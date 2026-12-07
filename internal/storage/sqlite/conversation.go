@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -129,4 +130,28 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID int
 		messages = append(messages, m)
 	}
 	return messages, rows.Err()
+}
+
+// ActivitySince counts what users other than userID did after since.
+func (s *Store) ActivitySince(ctx context.Context, userID int, since time.Time) (service.Activity, error) {
+	var activity service.Activity
+	after := since.Unix()
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM threads
+		WHERE deleted_at IS NULL AND author_id <> ? AND created_at > ?`, userID, after).Scan(&activity.Threads)
+	if err != nil {
+		return service.Activity{}, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM replies r JOIN threads t ON t.id = r.thread_id
+		WHERE r.deleted_at IS NULL AND t.deleted_at IS NULL AND r.author_id <> ? AND r.created_at > ?`,
+		userID, after).Scan(&activity.Replies)
+	if err != nil {
+		return service.Activity{}, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT cm.conversation_id) FROM conversation_messages cm
+		JOIN conversation_members m ON m.conversation_id = cm.conversation_id AND m.user_id = ?
+		WHERE cm.author_id <> ? AND cm.created_at > ?`, userID, userID, after).Scan(&activity.Conversations)
+	if err != nil {
+		return service.Activity{}, err
+	}
+	return activity, nil
 }

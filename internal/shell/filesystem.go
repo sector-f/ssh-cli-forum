@@ -188,7 +188,11 @@ func (u userObject) Display(ctx context.Context, fs virtualFilesystem) (string, 
 	fmt.Fprintf(&content, "Username: %s\n", profile.Username)
 	fmt.Fprintf(&content, "Role: %s\n", profile.Role)
 	fmt.Fprintf(&content, "Joined: %s\n", fs.formatTime(profile.JoinedAt))
-	fmt.Fprintf(&content, "Last seen: %s", fs.formatTime(profile.LastSeenAt))
+	if profile.Online {
+		content.WriteString("Last seen: online now")
+	} else {
+		fmt.Fprintf(&content, "Last seen: %s", fs.formatTime(profile.LastSeenAt))
+	}
 	if profile.Bio != "" {
 		content.WriteString("\n\n" + profile.Bio)
 	}
@@ -512,7 +516,7 @@ func (t threadObject) Display(ctx context.Context, fs virtualFilesystem) (string
 
 	var content strings.Builder
 	separator := strings.Repeat("-", 72)
-	fmt.Fprintf(&content, "#%d %s\n", thread.ID, thread.Title)
+	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
 		thread.Author.Username, fs.formatTime(thread.CreatedAt), plural(len(replies), "reply", "replies"))
 	settings, err := t.Permissions(ctx, fs)
@@ -525,7 +529,7 @@ func (t threadObject) Display(ctx context.Context, fs virtualFilesystem) (string
 	fmt.Fprintf(&content, "%s\n", thread.Body)
 	fmt.Fprintf(&content, "%s\n", separator)
 	for _, reply := range replies {
-		fmt.Fprintf(&content, "#%d %s · %s\n",
+		fmt.Fprintf(&content, "[%d] %s · %s\n",
 			reply.ID, reply.Author.Username, fs.formatTime(reply.PostedAt))
 		fmt.Fprintf(&content, "%s\n", reply.Body)
 		fmt.Fprintf(&content, "%s\n", separator)

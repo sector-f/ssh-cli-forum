@@ -110,17 +110,20 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `show [path]` | Display the board, thread, room, or profile at `path`. With no path, display the current one. |
 | `recent` | Show recently active threads. A thread is at `/boards/<board>/<id>`. |
 | `whoami` | Show who you're signed in as. |
+| `who` | See who's here: the connected members, and the room each is in. |
 | `config show` | Show your settings. |
 | `config timezone <zone>` | Show times in another time zone. |
 | `config bio` | Write the bio others see on your profile. |
 | `help [command]` | Show available commands or details for one command. |
+
+When you connect, the forum greets you and, if you have been here before, says how many new threads, replies, and conversations with new messages there have been since you were last here. If other members are in the chat room, it names them. You start at `/`.
 
 The forum is organized as a browsable path tree:
 
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, status, and description.
 - `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
 - `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
-- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile: the member's bio, when they joined, and when they were last seen (their last login).
+- `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile: the member's bio, when they joined, and when they were last seen (the last time they connected or disconnected), or "online now" while they are connected.
 - `/chat` is the chat room that everyone shares.
 - `/users/<username>/room` is that member's own room.
 
@@ -146,7 +149,7 @@ The prompt supports line editing. Press Tab to complete a command, a path, a use
 
 From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects are limited to 120 characters, and bodies, replies, and messages to 20,000.
 
-From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage. `show` prints a number next to each reply (`#7 bob · …`), and `delete-reply` takes that number.
+From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage. `show` prints a number next to each reply (`[7] bob · …`), and `delete-reply` takes that number.
 
 ### Private conversations
 
@@ -247,7 +250,7 @@ Administrator accounts have additional commands in the SSH interface:
 
 ## Manage the database with forumctl
 
-`forumctl` works directly on the SQLite database. Boards, invitations, and accounts are managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
+`forumctl` works directly on the SQLite database, for setting it up, backing it up, and getting back in after a lost key. Everything else, including boards, invitations, and accounts, is managed over SSH. Use `--db` to select the database file; it defaults to `./forum.db`.
 
 ```sh
 # Apply pending schema migrations
