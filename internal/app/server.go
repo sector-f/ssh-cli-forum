@@ -210,6 +210,8 @@ func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error 
 	if err != nil {
 		return err
 	}
+	disconnect := forum.Connect(user.ID)
+	defer disconnect()
 	lastSeen, leave := recordVisit(sess.Context(), logger, forum, user.ID)
 	defer leave()
 	rl, err := newReadline(sess, &readline.Config{

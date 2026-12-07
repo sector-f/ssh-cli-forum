@@ -19,10 +19,12 @@ type Forum struct {
 	// calls; that is fine at this size.
 	// Take it before the hub's lock, never while holding it.
 	admission sync.Mutex
+
+	connections connections
 }
 
 func NewForum(store Store) *Forum {
-	return &Forum{store: store, hub: NewHub()}
+	return &Forum{store: store, hub: NewHub(), connections: connections{counts: make(map[int]int)}}
 }
 
 // Authenticate checks a login's key. An unknown user or a wrong key is

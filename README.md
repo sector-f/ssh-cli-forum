@@ -110,6 +110,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `show [path]` | Display the board, thread, room, or profile at `path`. With no path, display the current one. |
 | `recent` | Show recently active threads. A thread is at `/boards/<board>/<id>`. |
 | `whoami` | Show who you're signed in as. |
+| `who` | See who's here: the connected members, and the room each is in. |
 | `config show` | Show your settings. |
 | `config timezone <zone>` | Show times in another time zone. |
 | `config bio` | Write the bio others see on your profile. |
