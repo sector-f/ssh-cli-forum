@@ -246,3 +246,38 @@ func TestReplyCompletesConversationIDs(t *testing.T) {
 		t.Fatalf("reply completion = %v, want %v", got, want)
 	}
 }
+
+// unreadIDs lists the conversations the table marks with a star.
+func unreadIDs(m *shell) []string {
+	var ids []string
+	for _, line := range strings.Split(run(m, "show /self/messages"), "\n") {
+		if strings.HasPrefix(line, "*") {
+			ids = append(ids, strings.Fields(line)[0])
+		}
+	}
+	return ids
+}
+
+func TestConversationTableMarksUnreadAndShowClearsIt(t *testing.T) {
+	m := newConversationForum(t).model("alice") // bob answered conversation 1
+	if got := unreadIDs(m); !reflect.DeepEqual(got, []string{"*1"}) {
+		t.Fatalf("unread rows = %v, want [*1]", got)
+	}
+	run(m, "show /self/messages/1")
+	if got := unreadIDs(m); len(got) != 0 {
+		t.Errorf("unread rows after reading = %v, want none", got)
+	}
+}
+
+func TestSendingAMessageDoesNotMarkTheConversationRead(t *testing.T) {
+	m := newConversationForum(t).model("alice")
+	run(m, "cd /self/messages")
+	runTyping(m, "reply 1", "Great.", ".") // doesn't open the conversation
+	if got := unreadIDs(m); !reflect.DeepEqual(got, []string{"*1"}) {
+		t.Errorf("unread rows after replying = %v, want [*1]", got)
+	}
+	run(m, "show 1")
+	if got := unreadIDs(m); len(got) != 0 {
+		t.Errorf("unread rows after the next show = %v, want none", got)
+	}
+}

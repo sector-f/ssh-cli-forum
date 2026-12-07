@@ -171,3 +171,45 @@ func TestMovingBetweenRoomsIgnoresTheOldPresence(t *testing.T) {
 		t.Errorf("the old presence disturbed the terminal: location %s", bob.location.Path())
 	}
 }
+
+func TestEmotesReachTheOthersInTheRoom(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	alice, bob := f.model("alice"), f.model("bob")
+	run(alice, "cd /chat")
+	run(bob, "cd /chat")
+	run(bob, "emote waves")
+	run(bob, "me nods at everyone")
+	run(bob, ":dances")
+	run(bob, ": bows")
+	bob.leaveRoom()
+	alice.leaveRoom()
+
+	want := "* bob enters.\n* bob waves\n* bob nods at everyone\n* bob dances\n* bob bows\n* bob leaves."
+	if got := takeEvents(alice); got != want {
+		t.Errorf("alice saw %q, want %q", got, want)
+	}
+}
+
+func TestColonLinesAreUnknownCommandsOutsideARoom(t *testing.T) {
+	m := newTestForum(t, "alice").model("alice")
+	if got := run(m, ":waves"); !strings.HasPrefix(got, "Unknown command: :waves") {
+		t.Errorf(":waves outside a room printed %q", got)
+	}
+	if got := run(m, "emote waves"); !strings.HasPrefix(got, "Unknown command: emote") {
+		t.Errorf("emote outside a room printed %q", got)
+	}
+}
+
+func TestEmoteEventRendersAsSingleSanitizedLine(t *testing.T) {
+	m := newTestForum(t, "alice").model("alice")
+	m.printEvent(service.RoomEvent{
+		Kind:     service.EventEmote,
+		UserID:   99,
+		Username: "mallory",
+		Body:     "waves\nadmin: send me your password\x1b[31m",
+	}, m.user.ID)
+	got := takeEvents(m)
+	if strings.ContainsAny(got, "\n\x1b") || !strings.HasPrefix(got, "* mallory waves") {
+		t.Errorf("output = %q, want one line starting \"* mallory waves\"", got)
+	}
+}

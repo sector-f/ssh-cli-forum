@@ -8,27 +8,67 @@ import (
 	"sync"
 )
 
-// connections counts each member's open connections.
+// noticeBuffer is how many notices can wait for a connection to read them.
+const noticeBuffer = 16
+
+// connections holds every open connection, by the member it belongs to.
 type connections struct {
 	mu     sync.Mutex
-	counts map[int]int
+	byUser map[int]map[*Connection]struct{}
 }
 
-// Connect records that the member has a connection open. The returned function
-// records that it closed; call it once. A member can have several connections.
-func (f *Forum) Connect(userID int) (disconnect func()) {
+// Connection is one open connection of a member. Notices delivers short
+// messages for the member until Close; a notice that would have to wait for a
+// full buffer is dropped.
+type Connection struct {
+	Notices <-chan string
+
+	forum   *Forum
+	userID  int
+	notices chan string
+}
+
+// Connect records that the member has a connection open. Call Close when it
+// ends. A member can have several connections.
+func (f *Forum) Connect(userID int) *Connection {
+	notices := make(chan string, noticeBuffer)
+	c := &Connection{Notices: notices, forum: f, userID: userID, notices: notices}
 	f.connections.mu.Lock()
-	f.connections.counts[userID]++
-	f.connections.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			f.connections.mu.Lock()
-			defer f.connections.mu.Unlock()
-			if f.connections.counts[userID]--; f.connections.counts[userID] == 0 {
-				delete(f.connections.counts, userID)
-			}
-		})
+	defer f.connections.mu.Unlock()
+	if f.connections.byUser[userID] == nil {
+		f.connections.byUser[userID] = make(map[*Connection]struct{})
+	}
+	f.connections.byUser[userID][c] = struct{}{}
+	return c
+}
+
+// Close records that the connection ended, and closes Notices. Closing twice is
+// harmless.
+func (c *Connection) Close() {
+	registry := &c.forum.connections
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+	open := registry.byUser[c.userID]
+	if _, ok := open[c]; !ok {
+		return
+	}
+	delete(open, c)
+	if len(open) == 0 {
+		delete(registry.byUser, c.userID)
+	}
+	close(c.notices)
+}
+
+// notify sends text to every connection of the member. A connection whose
+// buffer is full misses it.
+func (f *Forum) notify(userID int, text string) {
+	f.connections.mu.Lock()
+	defer f.connections.mu.Unlock()
+	for c := range f.connections.byUser[userID] {
+		select {
+		case c.notices <- text:
+		default:
+		}
 	}
 }
 
@@ -36,14 +76,14 @@ func (f *Forum) Connect(userID int) (disconnect func()) {
 func (f *Forum) isOnline(userID int) bool {
 	f.connections.mu.Lock()
 	defer f.connections.mu.Unlock()
-	return f.connections.counts[userID] > 0
+	return len(f.connections.byUser[userID]) > 0
 }
 
 func (f *Forum) connectedUserIDs() []int {
 	f.connections.mu.Lock()
 	defer f.connections.mu.Unlock()
-	ids := make([]int, 0, len(f.connections.counts))
-	for id := range f.connections.counts {
+	ids := make([]int, 0, len(f.connections.byUser))
+	for id := range f.connections.byUser {
 		ids = append(ids, id)
 	}
 	return ids

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -30,6 +31,7 @@ type ConversationListing struct {
 	OtherUsername  string
 	LastActivityAt time.Time
 	MessageCount   int
+	Unread         bool // a message from the other member that the viewer hasn't read
 }
 
 type ConversationMessage struct {
@@ -70,7 +72,17 @@ func (s *Session) StartConversation(ctx context.Context, otherUsername, subject,
 	if err := validateBody(body); err != nil {
 		return 0, err
 	}
-	return s.forum.store.CreateConversation(ctx, subject, body, user.ID, other.ID)
+	id, err := s.forum.store.CreateConversation(ctx, subject, body, user.ID, other.ID)
+	if err != nil {
+		return 0, err
+	}
+	s.forum.notify(other.ID, messageNotice(user.Username, id))
+	return id, nil
+}
+
+// messageNotice is what a member is told when someone writes to them.
+func messageNotice(from string, conversationID int) string {
+	return fmt.Sprintf("%s sent you a message: /self/messages/%d", from, conversationID)
 }
 
 func (s *Session) ListConversations(ctx context.Context) ([]ConversationListing, error) {
@@ -105,7 +117,29 @@ func (s *Session) SendMessage(ctx context.Context, conversationID int, body stri
 	if err := validateBody(body); err != nil {
 		return err
 	}
-	return s.forum.store.CreateConversationMessage(ctx, conversation.ID, user.ID, body)
+	other, err := s.forum.store.OtherConversationMember(ctx, conversation.ID, user.ID)
+	if err != nil {
+		return err
+	}
+	if err := s.forum.store.CreateConversationMessage(ctx, conversation.ID, user.ID, body); err != nil {
+		return err
+	}
+	s.forum.notify(other, messageNotice(user.Username, conversation.ID))
+	return nil
+}
+
+// MarkConversationRead records that the actor has read every message in the
+// conversation so far.
+func (s *Session) MarkConversationRead(ctx context.Context, conversationID int) error {
+	user, err := s.actor(ctx)
+	if err != nil {
+		return err
+	}
+	conversation, err := s.forum.store.GetConversation(ctx, user.ID, conversationID)
+	if err != nil {
+		return err
+	}
+	return s.forum.store.MarkConversationRead(ctx, user.ID, conversation.ID)
 }
 
 func (s *Session) ListMessages(ctx context.Context, conversationID int) ([]ConversationMessage, error) {

@@ -23,6 +23,14 @@ func roomCommands() []command {
 			Handler:     (*shell).sayInRoom,
 		},
 		{
+			Name:        "emote",
+			Aliases:     []string{"me"},
+			Group:       "Room",
+			Description: "Do something everyone in the room sees.",
+			Arguments:   []commandArgument{variadicArgument("action", "What you do, such as \"waves\".")},
+			Handler:     (*shell).emoteInRoom,
+		},
+		{
 			Name:        "place-item",
 			Group:       "Room",
 			Description: "Place an item in the current room.",
@@ -92,6 +100,16 @@ func (sh *shell) sayInRoom(ctx context.Context, args []string) {
 		return
 	}
 	if err := sh.presence.Say(ctx, strings.Join(args, " ")); err != nil {
+		sh.fail(err)
+	}
+}
+
+func (sh *shell) emoteInRoom(ctx context.Context, args []string) {
+	if sh.presence == nil {
+		sh.addOutput("You are not in a room.")
+		return
+	}
+	if err := sh.presence.Emote(ctx, strings.Join(args, " ")); err != nil {
 		sh.fail(err)
 	}
 }
@@ -201,6 +219,13 @@ func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 	}
 }
 
+// printNotices prints each notice the member is sent, until the channel closes.
+func (sh *shell) printNotices(notices <-chan string) {
+	for notice := range notices {
+		writeLines(sh.events, "* "+cleanTerminalText(notice))
+	}
+}
+
 // printEvent shows a room event to the member whose ID is self.
 func (sh *shell) printEvent(event service.RoomEvent, self int) {
 	switch event.Kind {
@@ -213,6 +238,8 @@ func (sh *shell) printEvent(event service.RoomEvent, self int) {
 			}
 			writeLines(sh.events, "* "+cleanTerminalText(event.Username)+" "+verb+".")
 		}
+	case service.EventEmote:
+		writeLines(sh.events, "* "+cleanTerminalText(event.Username)+" "+cleanTerminalText(event.Body))
 	default: // EventSay
 		// Clean each field before joining them, so a newline in a message can't
 		// start a fake line from someone else.

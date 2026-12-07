@@ -62,6 +62,7 @@ func Run(
 	session *service.Session,
 	user service.User,
 	lastSeen time.Time,
+	notices <-chan string,
 ) error {
 	sh := newShell(session, user, lastSeen)
 	sh.out, sh.events = rl, rl
@@ -78,6 +79,7 @@ func Run(
 		return err
 	}
 
+	go sh.printNotices(notices)
 	sh.serve(ctx, func(line string) { _ = rl.SaveToHistory(line) })
 	return nil
 }
@@ -169,6 +171,10 @@ func (sh *shell) fail(err error) {
 
 // execute runs one command line. A command that ends the session sets done.
 func (sh *shell) execute(ctx context.Context, line string) {
+	// In a room, ":waves" is short for "emote waves".
+	if sh.presence != nil && strings.HasPrefix(line, ":") {
+		line = "emote " + strings.TrimPrefix(line, ":")
+	}
 	args, err := splitCommand(line)
 	if err != nil {
 		sh.fail(err)

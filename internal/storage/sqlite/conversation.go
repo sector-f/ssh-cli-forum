@@ -42,9 +42,16 @@ func (s *Store) CreateConversation(ctx context.Context, subject, body string, st
 	return int(id), nil
 }
 
+// unreadMessages is a condition on a conversation_members row m: the member has
+// not read a message that someone else wrote.
+const unreadMessages = `EXISTS (SELECT 1 FROM conversation_messages um
+	WHERE um.conversation_id = m.conversation_id
+	AND um.id > m.last_read_message_id AND um.author_id <> m.user_id)`
+
 func (s *Store) ListUserConversations(ctx context.Context, userID int) ([]service.ConversationListing, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.subject, o.username, c.last_activity_at,
-		(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id)
+		(SELECT COUNT(*) FROM conversation_messages cm WHERE cm.conversation_id = c.id),
+		`+unreadMessages+`
 		FROM conversation_members m
 		JOIN conversations c ON c.id = m.conversation_id
 		JOIN conversation_members om ON om.conversation_id = c.id AND om.user_id <> m.user_id
@@ -59,7 +66,7 @@ func (s *Store) ListUserConversations(ctx context.Context, userID int) ([]servic
 	for rows.Next() {
 		var l service.ConversationListing
 		var activity sql.NullInt64
-		if err := rows.Scan(&l.ID, &l.Subject, &l.OtherUsername, &activity, &l.MessageCount); err != nil {
+		if err := rows.Scan(&l.ID, &l.Subject, &l.OtherUsername, &activity, &l.MessageCount, &l.Unread); err != nil {
 			return nil, err
 		}
 		l.LastActivityAt = fromUnix(activity)
@@ -132,7 +139,41 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID int
 	return messages, rows.Err()
 }
 
-// ActivitySince counts what users other than userID did after since.
+// OtherConversationMember returns the ID of the member of the conversation who
+// is not userID.
+func (s *Store) OtherConversationMember(ctx context.Context, conversationID, userID int) (int, error) {
+	var other int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ?",
+		conversationID, userID).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, service.ErrConversationNotFound
+	}
+	return other, err
+}
+
+// MarkConversationRead sets the user's last read message in the conversation to
+// its newest one.
+func (s *Store) MarkConversationRead(ctx context.Context, userID, conversationID int) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE conversation_members
+		SET last_read_message_id = COALESCE(
+			(SELECT MAX(id) FROM conversation_messages WHERE conversation_id = ?), 0)
+		WHERE conversation_id = ? AND user_id = ?`, conversationID, conversationID, userID)
+	if err != nil {
+		return err
+	}
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		return service.ErrConversationNotFound
+	}
+	return nil
+}
+
+// ActivitySince counts what users other than userID did after since, and the
+// conversations userID has unread messages in.
 func (s *Store) ActivitySince(ctx context.Context, userID int, since time.Time) (service.Activity, error) {
 	var activity service.Activity
 	after := since.Unix()
@@ -147,9 +188,8 @@ func (s *Store) ActivitySince(ctx context.Context, userID int, since time.Time) 
 	if err != nil {
 		return service.Activity{}, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT cm.conversation_id) FROM conversation_messages cm
-		JOIN conversation_members m ON m.conversation_id = cm.conversation_id AND m.user_id = ?
-		WHERE cm.author_id <> ? AND cm.created_at > ?`, userID, userID, after).Scan(&activity.Conversations)
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM conversation_members m
+		WHERE m.user_id = ? AND `+unreadMessages, userID).Scan(&activity.Conversations)
 	if err != nil {
 		return service.Activity{}, err
 	}

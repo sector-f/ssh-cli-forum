@@ -555,8 +555,12 @@ func (d messagesDirectory) Display(ctx context.Context, fs virtualFilesystem) (s
 	}
 	rows := [][]string{{"ID", "WITH", "MESSAGES", "LAST ACTIVITY", "SUBJECT"}}
 	for _, listing := range listings {
+		id := strconv.Itoa(listing.ID)
+		if listing.Unread {
+			id = "*" + id
+		}
 		rows = append(rows, []string{
-			strconv.Itoa(listing.ID), listing.OtherUsername, strconv.Itoa(listing.MessageCount),
+			id, listing.OtherUsername, strconv.Itoa(listing.MessageCount),
 			fs.formatTime(listing.LastActivityAt), listing.Subject,
 		})
 	}
@@ -605,6 +609,9 @@ func (c conversationObject) Display(ctx context.Context, fs virtualFilesystem) (
 
 	messages, err := fs.session.ListMessages(ctx, c.id)
 	if err != nil {
+		return "", err
+	}
+	if err := fs.session.MarkConversationRead(ctx, c.id); err != nil {
 		return "", err
 	}
 

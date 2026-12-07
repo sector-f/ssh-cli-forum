@@ -29,18 +29,27 @@ func TestExecuteRejectsInvalidArgumentCountsBeforeCallingHandlers(t *testing.T) 
 }
 
 func TestVariadicCommandsRequireTheirFirstArgument(t *testing.T) {
-	for _, cmd := range []command{
-		roomCommands()[1], // say
-		roomCommands()[4], // place-item
-		roomCommands()[5], // describe
-	} {
+	for _, name := range []string{"say", "emote", "place-item", "describe"} {
+		cmd := roomCommand(t, name)
 		if err := cmd.validateArgs(nil); err == nil {
 			t.Errorf("%s accepted no arguments", cmd.Name)
 		}
 	}
-	if err := roomCommands()[1].validateArgs([]string{"hello", "there"}); err != nil {
-		t.Errorf("say rejected a multi-word message: %v", err)
+	for _, name := range []string{"say", "emote"} {
+		if err := roomCommand(t, name).validateArgs([]string{"hello", "there"}); err != nil {
+			t.Errorf("%s rejected a multi-word argument: %v", name, err)
+		}
 	}
+}
+
+// roomCommand returns the room command with the given name.
+func roomCommand(t *testing.T, name string) command {
+	t.Helper()
+	cmd, ok := lookupCommand(roomCommands(), name)
+	if !ok {
+		t.Fatalf("there is no room command %q", name)
+	}
+	return cmd
 }
 
 // TestCommandArgumentsAreWellFormed guards the assumptions argumentArity relies

@@ -116,7 +116,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `config bio` | Write the bio others see on your profile. |
 | `help [command]` | Show available commands or details for one command. |
 
-When you connect, the forum greets you and, if you have been here before, says how many new threads, replies, and conversations with new messages there have been since you were last here. If other members are in the chat room, it names them. You start at `/`.
+When you connect, the forum greets you and, if you have been here before, says how many new threads, replies, and conversations with unread messages there are since you were last here. If other members are in the chat room, it names them. You start at `/`.
 
 The forum is organized as a browsable path tree:
 
@@ -163,7 +163,7 @@ cd /self/messages/3
 reply
 ```
 
-`show /self/messages` lists your conversations, most recently active first. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation.
+`show /self/messages` lists your conversations, most recently active first. A `*` before the ID marks a conversation with messages you haven't read. `show` on a conversation marks it read; sending a message doesn't. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation. When someone writes to you while you are connected, the shell tells you on every connection you have, for example `* bob sent you a message: /self/messages/3`.
 
 ### Rooms
 
@@ -183,6 +183,7 @@ say Hello, everyone.
 
 - `look` shows the room's title, description, items, and the people in it. An item whose short name differs from its name is listed as `name (short-name)`; use the short name with `examine` and `remove-item`.
 - `say` talks to everyone in the room. People appear in a room only while they are connected there. Nothing said is stored, and everyone in a room sees a line when another member enters or leaves it.
+- `emote <action>`, or `me <action>`, shows everyone in the room something you do: `emote waves` appears to them as `* alice waves`. In a room, a line that starts with `:` is a shortcut, so `:waves` does the same. Like `say`, it reaches only the people in the room at that moment.
 - `place-item`, `describe`, and `remove-item` change a room. In your own room you can do all three. In other rooms the owner decides, with `access`. In the chat room anyone can place items and remove their own; administrators can do the rest.
 - `examine` reads an item's description.
 
