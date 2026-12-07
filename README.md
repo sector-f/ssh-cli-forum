@@ -120,7 +120,6 @@ The forum is organized as a browsable path tree:
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).
 - `/chat` is the chat room, a room everyone can talk and build in.
 - `/users/<username>/room` is that member's own room. By default anyone can visit it and only its owner (and administrators) can build in it; the owner can change who may enter or build with `access` (see [Permissions](#permissions)).
-- A room's `items/` directory exposes the things in it.
 
 For example, these commands display the threads in the General Discussion board and open thread 42:
 
@@ -174,7 +173,7 @@ say Hello, everyone.
 
 `cd /users/<your-username>/room` takes you to your own room, where by default only you can place items.
 
-- `look` shows the room's title, description, items, and the people in it.
+- `look` shows the room's title, description, items, and the people in it. An item whose short name differs from its name is listed as `name (short-name)`; use the short name with `examine` and `remove-item`.
 - `say` talks to everyone in the room. Occupancy and conversation are live: people appear in a room only while connected there, messages are not stored as history, and everyone in a room sees a line when another member enters or leaves it.
 - `place-item`, `describe`, and `remove-item` build the room. In your own room you can do all three; in someone else's room you can by default only look around and talk, though its owner can change that with `access`, and a room can be closed to entry entirely. In the chat room everyone can place items, and an item's creator can remove it. Only administrators can `describe` the chat room or remove other people's items there.
 - `examine` reads an item's description.

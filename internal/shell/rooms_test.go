@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,15 +11,11 @@ import (
 func TestRoomCommandScopes(t *testing.T) {
 	root := rootNode()
 	chat := &pathNode{name: "chat", object: roomObject{id: service.ChatRoomID}, parent: root}
-	items := &pathNode{name: "items", object: itemsDirectory{roomID: service.ChatRoomID}, parent: chat}
-
-	for name, location := range map[string]*pathNode{"room": chat, "items": items} {
-		m := &shell{user: service.User{Role: service.RoleMember}, location: location}
-		names := commandNamesForContext(m)
-		for _, want := range []string{"look", "say", "place-item", "describe", "examine", "remove-item"} {
-			if !contains(names, want) {
-				t.Errorf("%s commands are missing %q: %v", name, want, names)
-			}
+	m := &shell{user: service.User{Role: service.RoleMember}, location: chat}
+	names := commandNamesForContext(m)
+	for _, want := range []string{"look", "say", "place-item", "describe", "examine", "remove-item"} {
+		if !contains(names, want) {
+			t.Errorf("room commands are missing %q: %v", want, names)
 		}
 	}
 
@@ -27,9 +24,6 @@ func TestRoomCommandScopes(t *testing.T) {
 		if contains(atRoot, gone) {
 			t.Errorf("root unexpectedly exposes %q: %v", gone, atRoot)
 		}
-	}
-	if items.Path() != "/chat/items" {
-		t.Fatalf("unexpected items path: %s", items.Path())
 	}
 }
 
@@ -76,5 +70,55 @@ func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
 		if !strings.Contains(content, want) {
 			t.Errorf("look output is missing %q:\n%s", want, content)
 		}
+	}
+}
+
+func TestLookListsItemsWithTheNamesToTypeForThem(t *testing.T) {
+	f := newTestForum(t, "alice")
+	alice := f.model("alice")
+	run(alice, "cd /self/room")
+	run(alice, `place-item "strange device" A device with unfamiliar markings.`)
+	run(alice, "place-item lamp A lamp.")
+
+	look := run(alice, "look")
+	for _, want := range []string{"strange device (strange-device)", "\n  lamp\n"} {
+		if !strings.Contains(look, want) {
+			t.Errorf("look is missing %q:\n%s", want, look)
+		}
+	}
+	if got := run(alice, "examine strange-device"); !strings.Contains(got, "A device with unfamiliar markings.") {
+		t.Errorf("examine by slug printed %q", got)
+	}
+	if got := run(alice, "remove-item strange-device"); got != "Item removed." {
+		t.Errorf("remove-item by slug printed %q", got)
+	}
+}
+
+func TestExamineAndRemoveItemCompleteTheRoomsItemSlugs(t *testing.T) {
+	f := newTestForum(t, "alice")
+	alice := f.model("alice")
+	run(alice, "cd /self/room")
+	run(alice, `place-item "strange device" A device.`)
+	run(alice, "place-item lamp A lamp.")
+
+	for _, command := range []string{"examine", "remove-item"} {
+		got := candidateNames(alice.completionOptions([]string{command}, ""))
+		if want := []string{"lamp", "strange-device"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s completion = %v, want %v", command, got, want)
+		}
+	}
+	run(alice, "cd /")
+	if got := candidateNames(alice.completionOptions([]string{"examine"}, "")); len(got) != 0 {
+		t.Errorf("examine completed %v outside a room", got)
+	}
+}
+
+func TestRoomsAreLeaves(t *testing.T) {
+	alice := newTestForum(t, "alice").model("alice")
+	if got := run(alice, "cd /chat/items"); !strings.Contains(got, "not a directory") {
+		t.Errorf("cd below a room printed %q, want ENOTDIR", got)
+	}
+	if got := run(alice, "ls /chat"); !strings.Contains(got, "not a directory") {
+		t.Errorf("ls of a room printed %q, want ENOTDIR", got)
 	}
 }

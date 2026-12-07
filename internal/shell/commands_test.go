@@ -141,7 +141,6 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 	f := newTestForum(t, "alice")
 	root := rootNode()
 	room := &pathNode{name: "chat", object: roomObject{id: 1}, parent: root}
-	items := &pathNode{name: "items", object: itemsDirectory{roomID: 1}, parent: room}
 
 	board := boardNode(service.Board{ID: 1, Slug: "general"})
 	thread := threadNode(service.Board{ID: 1, Slug: "general"}, 12)
@@ -153,7 +152,6 @@ func TestHelpListsContextSpecificGroupsBeforeGlobalGroups(t *testing.T) {
 		want     []string
 	}{
 		{name: "room location", location: room, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions"}},
-		{name: "inherited room commands", location: items, role: service.RoleMember, want: []string{"Room", "General", "Navigation", "Messages", "Posting", "Permissions"}},
 		{name: "board location", location: board, role: service.RoleMember, want: []string{"Board", "General", "Navigation", "Messages", "Posting", "Permissions"}},
 		{name: "thread location shadows global posting command", location: thread, role: service.RoleMember, want: []string{"Thread", "General", "Navigation", "Messages", "Permissions"}},
 		{name: "administrator at root", location: root, role: service.RoleAdmin, want: []string{"General", "Navigation", "Messages", "Posting", "Permissions", "Administration"}},
@@ -254,8 +252,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	if got, want := run(member, "show /boards general"), "Error: too many arguments\nUsage: show [path]"; got != want {
 		t.Fatalf("show with multiple arguments = %q, want %q", got, want)
 	}
-	if got := run(member, "ls"); got != "boards/\nusers/\nchat/\nself/" {
-		t.Fatalf("ls at root = %q, want immediate boards/, users/, chat/, and self/ entries", got)
+	if got := run(member, "ls"); got != "boards/\nusers/\nchat\nself/" {
+		t.Fatalf("ls at root = %q, want immediate boards/, users/, chat, and self/ entries", got)
 	}
 
 	if got := run(member, "cd /boards"); got != "" || member.currentLocation().Path() != "/boards" {

@@ -23,8 +23,7 @@ var (
 // exposed; paths live in pathNode, so the same object can appear at several
 // locations. A new resource type implements filesystemObject plus whichever of
 // the optional interfaces below fit it: directory to be navigable, displayable
-// for "show", inheritedCommandProvider to lend commands to its subtree, and
-// permissioned and enterable as needed.
+// for "show", and permissioned and enterable as needed.
 type filesystemObject interface {
 	// Commands returns the commands that become available while this object is
 	// the current location, such as "new" inside a board. Return nil when the
@@ -67,16 +66,6 @@ type displayable interface {
 	Display(virtualFilesystem) (string, error)
 }
 
-// inheritedCommandProvider is an optional interface for a directory whose
-// commands should stay available throughout its subtree, not only while it is
-// the current location — for example the "room" commands remain usable
-// inside a room's items/ directory.
-type inheritedCommandProvider interface {
-	// InheritedCommands returns the commands propagated to every descendant
-	// location. It does not affect the commands each child owns via Commands.
-	InheritedCommands() []command
-}
-
 // permissioned is an optional interface for an object whose permissions the
 // "access" command can show and change.
 type permissioned interface {
@@ -100,14 +89,9 @@ type enterable interface {
 var (
 	_ directory = (*rootDirectory)(nil)
 
-	_ directory                = (*roomObject)(nil)
-	_ displayable              = (*roomObject)(nil)
-	_ inheritedCommandProvider = (*roomObject)(nil)
-	_ permissioned             = (*roomObject)(nil)
-	_ enterable                = (*roomObject)(nil)
-
-	_ directory   = (*itemsDirectory)(nil)
-	_ displayable = (*itemObject)(nil)
+	_ displayable  = (*roomObject)(nil)
+	_ permissioned = (*roomObject)(nil)
+	_ enterable    = (*roomObject)(nil)
 
 	_ directory   = (*boardsDirectory)(nil)
 	_ displayable = (*boardsDirectory)(nil)
@@ -297,14 +281,13 @@ func (r rootDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObje
 }
 
 // roomObject is a member's personal room or the chat room; they are the same kind of
-// thing and differ only in their data. Static directory: its children are fixed.
+// thing and differ only in their data. A room is a leaf: its items show in look
+// and show, and are used by name with examine and remove-item.
 type roomObject struct {
 	id int
 }
 
 func (roomObject) Commands() []command { return roomCommands() }
-
-func (roomObject) InheritedCommands() []command { return roomCommands() }
 
 func (r roomObject) CanEnter(fs virtualFilesystem) error {
 	session := fs.model.session
@@ -319,17 +302,6 @@ func (r roomObject) Permissions(fs virtualFilesystem) ([]service.PermissionSetti
 func (r roomObject) SetPermission(fs virtualFilesystem, key string, base service.Audience, except []string) error {
 	session := fs.model.session
 	return session.SetRoomPermission(fs.model.ctx, r.id, key, base, except)
-}
-
-func (r roomObject) ReadDir(virtualFilesystem) ([]filesystemEntry, error) {
-	return []filesystemEntry{
-		{name: "items", object: itemsDirectory{roomID: r.id}},
-	}, nil
-}
-
-func (r roomObject) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	entries, _ := r.ReadDir(fs)
-	return lookupIn(entries, name)
 }
 
 func (r roomObject) Display(fs virtualFilesystem) (string, error) {
@@ -364,7 +336,12 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		content.WriteString("  (none)\n")
 	} else {
 		for _, item := range items {
-			fmt.Fprintf(&content, "  %s\n", item.Name)
+			// The slug is what examine and remove-item take.
+			if item.Slug != item.Name {
+				fmt.Fprintf(&content, "  %s (%s)\n", item.Name, item.Slug)
+			} else {
+				fmt.Fprintf(&content, "  %s\n", item.Name)
+			}
 		}
 	}
 	content.WriteString("People:\n")
@@ -376,52 +353,6 @@ func (r roomObject) Display(fs virtualFilesystem) (string, error) {
 		}
 	}
 	return strings.TrimRight(content.String(), "\n"), nil
-}
-
-// itemsDirectory holds a room's items, named by their slugs. Dynamic directory:
-// its children come from the database.
-type itemsDirectory struct {
-	roomID int
-}
-
-func (itemsDirectory) Commands() []command { return nil }
-
-func (d itemsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
-	session := fs.model.session
-	item, err := session.Item(fs.model.ctx, d.roomID, name)
-	if err != nil {
-		return nil, err
-	}
-	return itemObject{roomID: d.roomID, slug: item.Slug}, nil
-}
-
-func (d itemsDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {
-	session := fs.model.session
-	items, err := session.ListItems(fs.model.ctx, d.roomID)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]filesystemEntry, 0, len(items))
-	for _, item := range items {
-		entries = append(entries, filesystemEntry{name: item.Slug, object: itemObject{roomID: d.roomID, slug: item.Slug}})
-	}
-	return entries, nil
-}
-
-type itemObject struct {
-	roomID int
-	slug   string
-}
-
-func (itemObject) Commands() []command { return nil }
-
-func (i itemObject) Display(fs virtualFilesystem) (string, error) {
-	session := fs.model.session
-	item, err := session.Item(fs.model.ctx, i.roomID, i.slug)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s\n%s\n%s\nPlaced by %s.", item.Name, strings.Repeat("-", len([]rune(item.Name))), item.Description, item.Creator), nil
 }
 
 // boardsDirectory lists the boards. Dynamic directory: its children come from

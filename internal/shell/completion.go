@@ -195,14 +195,21 @@ func completeDirectory(directoryPath string) completionProvider {
 	}
 }
 
-func completeCurrentRoomDirectory(directoryName string) completionProvider {
-	return func(sh *shell, preceding []string, prefix string) ([]completionCandidate, error) {
-		node, ok := sh.currentRoomNode()
-		if !ok {
-			return nil, nil
-		}
-		return completeDirectory(node.Path()+"/"+directoryName)(sh, preceding, prefix)
+// completeRoomItems offers the slugs of the items in the current room.
+func completeRoomItems(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+	room, ok := sh.currentRoom()
+	if !ok {
+		return nil, nil
 	}
+	items, err := sh.session.ListItems(sh.ctx, room.id)
+	if err != nil {
+		return nil, err
+	}
+	options := make([]completionCandidate, 0, len(items))
+	for _, item := range items {
+		options = append(options, completionCandidate{Value: item.Slug})
+	}
+	return options, nil
 }
 
 func completeRecentThreadIDs(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
