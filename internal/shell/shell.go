@@ -516,7 +516,7 @@ func (sh *shell) startNewThread(ctx context.Context) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
+	sh.addOutput(fmt.Sprintf("Thread created: [%d]", threadID))
 	target, err := sh.fs.Resolve(ctx, sh.location, strconv.Itoa(threadID))
 	if err != nil {
 		sh.fail(err)
