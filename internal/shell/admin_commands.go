@@ -44,7 +44,7 @@ func (sh *shell) listAdminInvites(ctx context.Context) {
 		// An expiry means something only while the invitation can still be used.
 		expires := ""
 		if invite.RedeemableAt(now) == nil {
-			expires = invite.ExpiresAt.Format("2006-01-02 15:04")
+			expires = sh.fs.formatTime(invite.ExpiresAt)
 		}
 		rows = append(rows, []string{invite.Code, invite.StatusAt(now), expires})
 	}
@@ -67,7 +67,7 @@ func (sh *shell) createAdminInvite(ctx context.Context, args []string) {
 		return
 	}
 	sh.addOutput("Invitation created: " + invite.Code)
-	sh.addOutput("Expires: " + invite.ExpiresAt.Format(time.RFC3339))
+	sh.addOutput("Expires: " + sh.fs.formatTime(invite.ExpiresAt))
 }
 
 func (sh *shell) revokeAdminInvite(ctx context.Context, args []string) {

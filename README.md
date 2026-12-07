@@ -133,6 +133,8 @@ show
 
 You can also pass a path directly to `show` or `ls` without changing your current location. Absolute paths begin with `/`; relative paths begin at your current location. Use `cd ..` to move to the parent directory.
 
+Times are shown as `2026-12-06 14:05 UTC`: date, time, and time zone. Times such as "5m ago" in `recent` and in thread lists are relative.
+
 ### The command line
 
 The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID, and use the up and down arrows to bring back earlier commands. Ctrl-D on an empty line, or Ctrl-C at the prompt, disconnects. The text of a post or message is never added to the history.
