@@ -372,15 +372,11 @@ func (boardsDirectory) Display(fs virtualFilesystem) (string, error) {
 		return "No boards have been created.", nil
 	}
 
-	var content strings.Builder
-	content.WriteString("SLUG                 BOARD                         STATUS\n")
+	rows := [][]string{{"SLUG", "NAME", "STATUS", "DESCRIPTION"}}
 	for _, board := range boards {
-		fmt.Fprintf(&content, "%-20s %-29s %s\n", board.Slug, board.Name, board.Status)
-		if board.Description != "" {
-			fmt.Fprintf(&content, "  %s\n", board.Description)
-		}
+		rows = append(rows, []string{board.Slug, board.Name, board.Status, board.Description})
 	}
-	return strings.TrimRight(content.String(), "\n"), nil
+	return strings.Join(columns(rows), "\n"), nil
 }
 
 func (boardsDirectory) Lookup(fs virtualFilesystem, name string) (filesystemObject, error) {
@@ -489,12 +485,14 @@ func (l boardObject) Display(fs virtualFilesystem) (string, error) {
 		return strings.TrimRight(content.String(), "\n"), nil
 	}
 
-	content.WriteString("ID    THREAD                                         REPLIES  LAST ACTIVITY\n")
+	rows := [][]string{{"ID", "THREAD", "REPLIES", "LAST ACTIVITY"}}
 	for _, thread := range threads {
-		fmt.Fprintf(&content, "%-4d  %-46s %7d  %s\n",
-			thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt))
+		rows = append(rows, []string{
+			strconv.Itoa(thread.ID), truncate(thread.Title, 46), strconv.Itoa(thread.ReplyCount), relativeTime(thread.LastActivityAt),
+		})
 	}
-	return strings.TrimRight(content.String(), "\n"), nil
+	content.WriteString(strings.Join(columns(rows), "\n"))
+	return content.String(), nil
 }
 
 type threadObject struct {
@@ -566,14 +564,14 @@ func (d messagesDirectory) Display(fs virtualFilesystem) (string, error) {
 	if len(listings) == 0 {
 		return "No conversations.", nil
 	}
-	var content strings.Builder
-	content.WriteString("ID   WITH            MESSAGES  LAST ACTIVITY     SUBJECT\n")
+	rows := [][]string{{"ID", "WITH", "MESSAGES", "LAST ACTIVITY", "SUBJECT"}}
 	for _, listing := range listings {
-		fmt.Fprintf(&content, "%-4d %-15s %-9d %-17s %s\n",
-			listing.ID, listing.OtherUsername, listing.MessageCount,
-			listing.LastActivityAt.Format("2006-01-02 15:04"), listing.Subject)
+		rows = append(rows, []string{
+			strconv.Itoa(listing.ID), listing.OtherUsername, strconv.Itoa(listing.MessageCount),
+			listing.LastActivityAt.Format("2006-01-02 15:04"), listing.Subject,
+		})
 	}
-	return strings.TrimRight(content.String(), "\n"), nil
+	return strings.Join(columns(rows), "\n"), nil
 }
 
 func (d messagesDirectory) ReadDir(fs virtualFilesystem) ([]filesystemEntry, error) {

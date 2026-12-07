@@ -266,9 +266,9 @@ func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
 	content, err := (boardsDirectory{}).Display(f.model("admin").filesystem())
 	check(t, err)
 	for _, want := range []string{
-		"SLUG                 BOARD                         STATUS",
-		"general", "General Discussion", "active",
-		"A place for general threads.", "development", "Development", "archived",
+		"SLUG         NAME                STATUS    DESCRIPTION",
+		"general      General Discussion  active    A place for general threads.",
+		"development  Development         archived",
 	} {
 		if !strings.Contains(content, want) {
 			t.Errorf("boards directory display is missing %q:\n%s", want, content)
@@ -285,7 +285,7 @@ func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 	check(t, err)
 	for _, want := range []string{
 		"General Discussion — A place for general threads.",
-		"Board status: active", "ID    THREAD", "Thread 001", "Thread 105",
+		"Board status: active", "ID   THREAD", "Thread 001", "Thread 105",
 	} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("board content does not contain %q:\n%s", want, boardContent)

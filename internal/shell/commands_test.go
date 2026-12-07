@@ -262,7 +262,7 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
 	}
 	boardContent := run(member, "show")
-	for _, want := range []string{"General Discussion — A place for general threads.", "Board status: active", "ID    THREAD", thread, "Thread 001"} {
+	for _, want := range []string{"General Discussion — A place for general threads.", "Board status: active", "ID  THREAD", thread, "Thread 001"} {
 		if !strings.Contains(boardContent, want) {
 			t.Errorf("show on a board is missing %q:\n%s", want, boardContent)
 		}
@@ -399,5 +399,29 @@ func TestWhoamiShowsNameAndRole(t *testing.T) {
 	}
 	if got := run(f.model("admin"), "whoami"); got != "admin (admin)" {
 		t.Errorf("whoami = %q, want %q", got, "admin (admin)")
+	}
+}
+
+func TestHelpLinesUpEveryDescription(t *testing.T) {
+	help := run(newTestForum(t).model("admin"), "help")
+	column := -1
+	for _, line := range strings.Split(help, "\n") {
+		if !strings.HasPrefix(line, "  ") {
+			continue // a group heading, a blank line or the closing hint
+		}
+		gap := strings.Index(line[2:], "  ")
+		if gap < 0 {
+			t.Fatalf("no gap between usage and description: %q", line)
+		}
+		start := 2 + gap + len(line[2+gap:]) - len(strings.TrimLeft(line[2+gap:], " "))
+		if column == -1 {
+			column = start
+		}
+		if start != column {
+			t.Errorf("description starts at column %d, want %d: %q", start, column, line)
+		}
+	}
+	if !strings.Contains(help, "  board create <slug> <name> [description...]  ") {
+		t.Errorf("a long usage is not followed by two spaces:\n%s", help)
 	}
 }

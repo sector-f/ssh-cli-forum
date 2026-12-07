@@ -114,7 +114,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 
 The forum is organized as a browsable path tree:
 
-- `/boards` contains the boards. Use `show /boards` to see each board's slug, name, and status.
+- `/boards` contains the boards. Use `show /boards` to see each board's slug, name, status, and description.
 - `/boards/<slug>` is a board. Use `show` to see its description and threads, or `ls` to list its thread IDs.
 - `/boards/<slug>/<thread-id>` is a thread. Use `show` to read the opening post and replies.
 - `/users` contains member profiles. Use `ls /users` to list usernames and `show /users/<username>` to view a profile, including when the member was last seen (their last login).

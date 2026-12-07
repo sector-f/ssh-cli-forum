@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"fmt"
 	"strings"
 	"time"
 )
@@ -32,9 +31,13 @@ func (sh *shell) listAdminInvites() {
 		sh.fail(err)
 		return
 	}
+	rows := [][]string{{"CODE", "STATUS", "EXPIRES"}}
 	for _, invite := range invites {
-		sh.addOutput(fmt.Sprintf("%s  %-20s expires %s", invite.Code, invite.StatusAt(time.Now()), invite.ExpiresAt.Format("2006-01-02 15:04")))
+		rows = append(rows, []string{
+			invite.Code, invite.StatusAt(time.Now()), invite.ExpiresAt.Format("2006-01-02 15:04"),
+		})
 	}
+	sh.writeColumns(rows)
 }
 
 func (sh *shell) createAdminInvite(args []string) {
@@ -78,8 +81,9 @@ func (sh *shell) listUsers() {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput("USERNAME              ROLE       STATUS")
+	rows := [][]string{{"USERNAME", "ROLE", "STATUS"}}
 	for _, u := range users {
-		sh.addOutput(fmt.Sprintf("%-21s %-10s %s", u.Username, u.Role, u.Status))
+		rows = append(rows, []string{u.Username, u.Role, u.Status})
 	}
+	sh.writeColumns(rows)
 }

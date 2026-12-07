@@ -221,8 +221,7 @@ func (sh *shell) help(args []string) {
 	if len(args) == 0 {
 		contextCommands := sh.contextSpecificCommands()
 		globalCommands := withoutShadowedCommands(commandRegistry(), contextCommands)
-		sh.writeCommandGroups(contextCommands)
-		sh.writeCommandGroups(globalCommands)
+		sh.writeColumns(append(sh.commandRows(contextCommands), sh.commandRows(globalCommands)...))
 		sh.addOutput("Use 'help <command>' for command details.")
 		return
 	}
@@ -251,9 +250,11 @@ func (sh *shell) help(args []string) {
 			sh.addOutput("Administrators only.")
 		}
 		sh.addOutput("Subcommands:")
+		var rows [][]string
 		for _, subcommand := range cmd.Subcommands {
-			sh.addOutput(fmt.Sprintf("  %-36s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
+			rows = append(rows, []string{"  " + commandUsage(subcommand, cmd.Name), subcommand.Description})
 		}
+		sh.writeColumns(rows)
 		return
 	}
 
@@ -297,30 +298,32 @@ func withoutShadowedCommands(commands, scopedCommands []command) []command {
 	return result
 }
 
-func (sh *shell) writeCommandGroups(commands []command) {
+// commandRows returns the rows of help for the commands the member may use:
+// each group's name, its commands as usage and description, and a blank line.
+func (sh *shell) commandRows(commands []command) [][]string {
+	var rows [][]string
 	for _, group := range groupCommands(commands) {
-		var entries []string
+		var entries [][]string
 		for _, cmd := range group.commands {
 			if !sh.commandAllowed(cmd) {
 				continue
 			}
 			if len(cmd.Subcommands) > 0 {
 				for _, subcommand := range cmd.Subcommands {
-					entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(subcommand, cmd.Name), subcommand.Description))
+					entries = append(entries, []string{"  " + commandUsage(subcommand, cmd.Name), subcommand.Description})
 				}
 				continue
 			}
-			entries = append(entries, fmt.Sprintf("  %-38s %s", commandUsage(cmd, ""), cmd.Description))
+			entries = append(entries, []string{"  " + commandUsage(cmd, ""), cmd.Description})
 		}
 		if len(entries) == 0 {
 			continue
 		}
-		sh.addOutput(group.name + ":")
-		for _, entry := range entries {
-			sh.addOutput(entry)
-		}
-		sh.addOutput("")
+		rows = append(rows, []string{group.name + ":"})
+		rows = append(rows, entries...)
+		rows = append(rows, []string{""})
 	}
+	return rows
 }
 
 func (sh *shell) writeCommandHelp(cmd command, prefix string) {
@@ -379,12 +382,13 @@ func (sh *shell) listRecentThreads() {
 		return
 	}
 	sh.addOutput("RECENT ACTIVITY")
-	sh.addOutput("ID    THREAD                                         REPLIES  LAST ACTIVITY")
+	rows := [][]string{{"ID", "THREAD", "REPLIES", "LAST ACTIVITY"}}
 	for _, thread := range threads {
-		sh.addOutput(fmt.Sprintf("%-4d  %-46s %7d  %s", thread.ID, truncate(thread.Title, 46), thread.ReplyCount, relativeTime(thread.LastActivityAt)))
-		sh.addOutput(fmt.Sprintf("      cd /boards/%s/%d", thread.BoardSlug, thread.ID))
+		rows = append(rows, []string{
+			strconv.Itoa(thread.ID), truncate(thread.Title, 46), strconv.Itoa(thread.ReplyCount), relativeTime(thread.LastActivityAt),
+		})
 	}
-	sh.addOutput("Use 'cd <path>' to open a thread.")
+	sh.writeColumns(rows)
 }
 
 func (sh *shell) showCurrent() {

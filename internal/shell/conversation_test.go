@@ -185,7 +185,7 @@ func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
 	content, err := messagesDirectory{}.Display(newConversationForum(t).model("alice").filesystem())
 	check(t, err)
 	lines := strings.Split(content, "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3    bob") || !strings.HasSuffix(lines[1], "Again") || !strings.Contains(lines[3], "2") {
+	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3   bob") || !strings.HasSuffix(lines[1], "Again") || !strings.Contains(lines[3], "2") {
 		t.Fatalf("unexpected listing:\n%s", content)
 	}
 }
