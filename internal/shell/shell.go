@@ -24,6 +24,9 @@ import (
 type shell struct {
 	session *service.Session
 	user    service.User
+	// lastSeen is when the member was last here before this connection; the zero
+	// time means never.
+	lastSeen time.Time
 
 	// out receives command output; events receives what other members do in the
 	// room. Both are the readline instance in production, which redraws the
@@ -60,7 +63,7 @@ func Run(
 	user service.User,
 	lastSeen time.Time,
 ) error {
-	sh := newShell(session, user)
+	sh := newShell(session, user, lastSeen)
 	sh.out, sh.events = rl, rl
 	sh.readLine = func(prompt string) (string, error) {
 		rl.SetPrompt(prompt)
@@ -81,10 +84,10 @@ func Run(
 
 // newShell builds the model for one signed-in member. Tests build it the
 // same way, so they run the real services.
-func newShell(session *service.Session, user service.User) *shell {
+func newShell(session *service.Session, user service.User, lastSeen time.Time) *shell {
 	root := &pathNode{object: rootDirectory{currentUsername: user.Username}}
 	return &shell{
-		session: session, user: user,
+		session: session, user: user, lastSeen: lastSeen,
 		out: io.Discard, events: io.Discard,
 		location: root,
 		fs:       virtualFilesystem{session: session, username: user.Username, root: root, timezone: user.Location()},
@@ -95,8 +98,7 @@ func newShell(session *service.Session, user service.User) *shell {
 // to history, but never the text of a post being written.
 func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 	defer sh.leaveRoom()
-	sh.addOutput("Welcome, " + sh.user.Username + ".")
-	sh.addOutput("Type 'help' to see what you can do.")
+	sh.welcome(ctx)
 
 	for {
 		sh.moveOutOfEvictedRoom()

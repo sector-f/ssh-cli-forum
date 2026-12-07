@@ -87,6 +87,11 @@ type Store interface {
 	// message in one transaction and returns the conversation's ID.
 	CreateConversation(ctx context.Context, subject, body string, startedBy, otherUserID int) (int, error)
 	ListUserConversations(ctx context.Context, userID int) ([]ConversationListing, error)
+
+	// ActivitySince counts what users other than userID did after since, leaving
+	// out deleted threads and replies. Conversations are counted only if userID is
+	// a member.
+	ActivitySince(ctx context.Context, userID int, since time.Time) (Activity, error)
 	// GetConversation returns ErrConversationNotFound if the user is not a member.
 	GetConversation(ctx context.Context, userID, conversationID int) (Conversation, error)
 	CreateConversationMessage(ctx context.Context, conversationID, authorID int, body string) error

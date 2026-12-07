@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -138,5 +139,66 @@ func TestProfilesSayWhetherAMemberIsOnline(t *testing.T) {
 	disconnect()
 	if single, listed := online(); single || listed {
 		t.Errorf("alice is still online after disconnecting: profile %t, list %t", single, listed)
+	}
+}
+
+func TestActivitySinceCountsWhatOthersDid(t *testing.T) {
+	store := openTestStore(t) // 1 alice, 2 bob, 3 admin
+	defer store.Close()
+	ctx := context.Background()
+	forum := service.NewForum(store)
+	alice, bob, admin := forum.Session(1), forum.Session(2), forum.Session(3)
+	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
+		t.Fatal(err)
+	}
+	board, err := store.GetBoardBySlug(ctx, "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mine, err := alice.CreateThread(ctx, board.ID, "Alice's thread", "Body")
+	must(err)
+	_, err = bob.CreateThread(ctx, board.ID, "Bob's thread", "Body") // counts
+	must(err)
+	deleted, err := bob.CreateThread(ctx, board.ID, "Bob's deleted thread", "Body")
+	must(err)
+	must(bob.CreateReply(ctx, deleted, "A reply in it"))
+	must(bob.DeleteThread(ctx, deleted)) // neither the thread nor its reply counts
+	must(alice.CreateReply(ctx, mine, "Alice's own reply"))
+	must(bob.CreateReply(ctx, mine, "Bob's reply")) // counts
+	must(bob.CreateReply(ctx, mine, "Bob's other reply"))
+	replies, err := store.ListReplies(ctx, mine)
+	must(err)
+	must(bob.DeleteReply(ctx, replies[len(replies)-1].ID)) // does not count
+
+	_, err = bob.StartConversation(ctx, "alice", "Hello", "Hi alice") // counts
+	must(err)
+	talked, err := alice.StartConversation(ctx, "bob", "Lunch", "Lunch?")
+	must(err)
+	must(bob.SendMessage(ctx, talked, "Yes")) // counts
+	_, err = alice.StartConversation(ctx, "bob", "Quiet", "Anyone?")
+	must(err) // nobody answered: not counted
+	_, err = bob.StartConversation(ctx, "admin", "Private", "Not alice's")
+	must(err)
+
+	long := time.Unix(1, 0)
+	want := service.Activity{Threads: 1, Replies: 1, Conversations: 2}
+	if got, err := alice.ActivitySince(ctx, long); err != nil || got != want {
+		t.Errorf("alice's activity = %+v, %v; want %+v", got, err, want)
+	}
+	if got, err := admin.ActivitySince(ctx, long); err != nil || got != (service.Activity{Threads: 2, Replies: 2, Conversations: 1}) {
+		t.Errorf("admin's activity = %+v, %v", got, err)
+	}
+	if got, err := alice.ActivitySince(ctx, time.Time{}); err != nil || got != (service.Activity{}) {
+		t.Errorf("the zero time gave %+v, %v; want nothing", got, err)
+	}
+	if got, err := alice.ActivitySince(ctx, time.Now().Add(time.Hour)); err != nil || got != (service.Activity{}) {
+		t.Errorf("a future time gave %+v, %v; want nothing", got, err)
 	}
 }

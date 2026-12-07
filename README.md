@@ -116,6 +116,8 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `config bio` | Write the bio others see on your profile. |
 | `help [command]` | Show available commands or details for one command. |
 
+When you connect, the forum greets you and, if you have been here before, says how many new threads, replies, and conversations with new messages there have been since you were last here. If other members are in the chat room, it names them. You start at `/`.
+
 The forum is organized as a browsable path tree:
 
 - `/boards` contains the boards. Use `show /boards` to see each board's slug, name, status, and description.
