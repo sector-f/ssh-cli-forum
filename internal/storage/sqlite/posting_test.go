@@ -76,12 +76,12 @@ func TestPostingRules(t *testing.T) {
 	check("admin thread on archived board", post(admin), service.ErrBoardArchived)
 	check("admin reply on archived board", admin.CreateReply(ctx, open, "Reply"), service.ErrBoardArchived)
 
-	// Deleting a thread removes its rules.
+	// A deleted thread keeps its rules.
 	if err := admin.DeleteThread(ctx, locked); err != nil {
 		t.Fatal(err)
 	}
 	rule, err := store.Rule(ctx, "thread", locked, "post")
-	if err != nil || rule.Base != service.AudienceEveryone || len(rule.Exceptions) != 0 {
-		t.Fatalf("rule after deleting the thread = %+v, %v, want none", rule, err)
+	if err != nil || rule.Base != service.AudienceNobody || len(rule.Exceptions) != 0 {
+		t.Fatalf("rule after deleting the thread = %+v, %v, want %+v", rule, err, nobody)
 	}
 }

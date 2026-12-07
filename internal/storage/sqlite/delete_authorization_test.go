@@ -53,3 +53,46 @@ func TestDeletingThreadsAndReplies(t *testing.T) {
 		})
 	}
 }
+
+func TestDeletingAReplyDoesNotBumpTheThread(t *testing.T) {
+	store := openTestStore(t) // 1 alice, 2 bob, 3 admin
+	defer store.Close()
+	ctx := context.Background()
+	if err := store.CreateBoard(ctx, "general", "General", ""); err != nil {
+		t.Fatal(err)
+	}
+	board, err := store.GetBoardBySlug(ctx, "general")
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadID, err := store.CreateThreadWithBody(ctx, "Thread", "Body", board.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateReply(ctx, threadID, 2, "A reply"); err != nil {
+		t.Fatal(err)
+	}
+	replies, err := store.ListReplies(ctx, threadID)
+	if err != nil || len(replies) != 1 {
+		t.Fatalf("ListReplies() = %+v, %v", replies, err)
+	}
+	// Timestamps are whole seconds, so set a past one instead of waiting.
+	const past = 1_000_000
+	if _, err := store.db.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", past, threadID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteReply(ctx, replies[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	var got int64
+	if err := store.db.QueryRowContext(ctx, "SELECT last_activity_at FROM threads WHERE id = ?", threadID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != past {
+		t.Errorf("last_activity_at = %d after deleting a reply, want %d", got, past)
+	}
+	if err := store.DeleteReply(ctx, replies[0].ID); !errors.Is(err, service.ErrReplyNotFound) {
+		t.Errorf("deleting a deleted reply: error = %v, want ErrReplyNotFound", err)
+	}
+}

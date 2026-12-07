@@ -1,3 +1,4 @@
+// Package token makes random hexadecimal strings, used for invitation codes.
 package token
 
 import (

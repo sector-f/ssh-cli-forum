@@ -44,26 +44,18 @@ func (s *Store) ListReplies(ctx context.Context, threadID int) ([]service.Reply,
 }
 
 func (s *Store) DeleteReply(ctx context.Context, id int) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	res, err := s.db.ExecContext(ctx, "UPDATE replies SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", now(), id)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	var threadID int
-	err = tx.QueryRowContext(ctx, "SELECT thread_id FROM replies WHERE id = ? AND deleted_at IS NULL", id).Scan(&threadID)
-	if errors.Is(err, sql.ErrNoRows) {
+	changed, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
 		return service.ErrReplyNotFound
 	}
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE replies SET deleted_at = ? WHERE id = ?", now(), id); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE threads SET last_activity_at = ? WHERE id = ?", now(), threadID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) GetReplyByID(ctx context.Context, id int) (service.Reply, error) {

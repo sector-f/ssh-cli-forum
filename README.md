@@ -109,7 +109,7 @@ After connecting, enter `help` to see the commands available to your account. Th
 | `cd <path>` | Move to a directory or thread. |
 | `show [path]` | Display the current resource or the resource at a path. |
 | `recent` | Show recently active threads. |
-| `whoami` | Show your account name, role, and status. |
+| `whoami` | Show who you're signed in as. |
 | `help [command]` | Show available commands or details for one command. |
 
 The forum is organized as a browsable path tree:
@@ -141,7 +141,7 @@ The prompt supports line editing. Press Tab to complete a command, a path, a use
 
 From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`).
 
-From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage.
+From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any; use `help delete-thread` and `help delete-reply` for command usage. `show` prints a number next to each reply (`#7 bob · …`), and `delete-reply` takes that number.
 
 ### Private conversations
 

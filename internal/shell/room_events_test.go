@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,33 @@ func TestEvictionMovesTheTerminalOutOfTheRoom(t *testing.T) {
 	}
 	if got := takeEvents(bob); !strings.HasSuffix(got, "You can no longer enter this room; you have been moved out.") {
 		t.Errorf("output = %q, want the eviction notice", got)
+	}
+}
+
+// An eviction that arrives while the member is waiting at the prompt must move
+// them out before the command they type next runs.
+func TestEvictionWhileAtThePromptAppliesToTheNextCommand(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	alice, bob := f.model("alice"), f.model("bob")
+	calls := 0
+	bob.readLine = func(string) (string, error) {
+		calls++
+		switch calls {
+		case 1:
+			return "cd /users/alice/room", nil
+		case 2:
+			run(alice, "cd /self/room")
+			run(alice, "access enter nobody")
+			finished(t, bob)
+			return "pwd", nil
+		}
+		return "", io.EOF
+	}
+	bob.serve(func(string) {})
+
+	lines := strings.Split(take(bob), "\n")
+	if got := lines[len(lines)-1]; got != "/users/alice" {
+		t.Errorf("pwd printed %q, want /users/alice", got)
 	}
 }
 

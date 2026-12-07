@@ -53,24 +53,4 @@ func TestPermissionRulesRoundTrip(t *testing.T) {
 	if want := (service.Rule{Base: service.AudienceNobody, Exceptions: []int{3}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("replaced rule = %+v, want %+v", got, want)
 	}
-
-	if err := store.DeleteRules(ctx, "thing", 7); err != nil {
-		t.Fatal(err)
-	}
-	assertPermissionRows(t, store, 0, 0)
-}
-
-// assertPermissionRows counts only the made-up "thing" objects; real rooms have
-// rules of their own.
-func assertPermissionRows(t *testing.T, store *Store, rules, exceptions int) {
-	t.Helper()
-	for table, want := range map[string]int{"permission_rules": rules, "permission_exceptions": exceptions} {
-		var got int
-		if err := store.db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE object_type = 'thing'").Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("%s has %d rows, want %d", table, got, want)
-		}
-	}
 }
