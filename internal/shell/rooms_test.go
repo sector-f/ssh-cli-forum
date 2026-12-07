@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,23 +31,23 @@ func TestRoomCommandScopes(t *testing.T) {
 func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 	f := newTestForum(t, "alice")
 	admin := f.model("admin")
-	fs := admin.filesystem()
-	aliceRoom, err := admin.session.UserRoom(admin.ctx, "alice")
+	fs := admin.fs
+	aliceRoom, err := admin.session.UserRoom(context.Background(), "alice")
 	check(t, err)
 
-	chat, err := fs.Resolve(fs.root, "/chat")
+	chat, err := fs.Resolve(context.Background(), fs.root, "/chat")
 	check(t, err)
 	if room, ok := chat.object.(roomObject); !ok || room.id != service.ChatRoomID {
 		t.Fatalf("/chat resolved to %#v, want the chat room", chat.object)
 	}
 
-	personal, err := fs.Resolve(fs.root, "/users/alice/room")
+	personal, err := fs.Resolve(context.Background(), fs.root, "/users/alice/room")
 	check(t, err)
 	if room, ok := personal.object.(roomObject); !ok || room.id != aliceRoom.ID {
 		t.Fatalf("/users/alice/room resolved to %#v, want room %d", personal.object, aliceRoom.ID)
 	}
 
-	entries, err := rootDirectory{}.ReadDir(fs)
+	entries, err := rootDirectory{}.ReadDir(context.Background(), fs)
 	check(t, err)
 	var names []string
 	for _, entry := range entries {
@@ -60,11 +61,11 @@ func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
 func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
 	f := newTestForum(t, "alice")
 	alice := f.model("alice")
-	room, err := alice.session.UserRoom(alice.ctx, "alice")
+	room, err := alice.session.UserRoom(context.Background(), "alice")
 	check(t, err)
-	check(t, f.store.UpdateRoomDescription(alice.ctx, room.ID, "A cosy room."))
+	check(t, f.store.UpdateRoomDescription(context.Background(), room.ID, "A cosy room."))
 
-	content, err := roomObject{id: room.ID}.Display(alice.filesystem())
+	content, err := roomObject{id: room.ID}.Display(context.Background(), alice.fs)
 	check(t, err)
 	for _, want := range []string{"alice's room", "A cosy room.", "Items:", "People:"} {
 		if !strings.Contains(content, want) {
@@ -102,13 +103,13 @@ func TestExamineAndRemoveItemCompleteTheRoomsItemSlugs(t *testing.T) {
 	run(alice, "place-item lamp A lamp.")
 
 	for _, command := range []string{"examine", "remove-item"} {
-		got := candidateNames(alice.completionOptions([]string{command}, ""))
+		got := candidateNames(alice.completionOptions(context.Background(), []string{command}, ""))
 		if want := []string{"lamp", "strange-device"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s completion = %v, want %v", command, got, want)
 		}
 	}
 	run(alice, "cd /")
-	if got := candidateNames(alice.completionOptions([]string{"examine"}, "")); len(got) != 0 {
+	if got := candidateNames(alice.completionOptions(context.Background(), []string{"examine"}, "")); len(got) != 0 {
 		t.Errorf("examine completed %v outside a room", got)
 	}
 }

@@ -1,34 +1,35 @@
 package shell
 
 import (
+	"context"
 	"strings"
 	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func (sh *shell) createAdminBoard(args []string) {
+func (sh *shell) createAdminBoard(ctx context.Context, args []string) {
 	description := ""
 	if len(args) > 2 {
 		description = strings.Join(args[2:], " ")
 	}
-	if err := sh.session.CreateBoard(sh.ctx, args[0], args[1], description); err != nil {
+	if err := sh.session.CreateBoard(ctx, args[0], args[1], description); err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput("Board created: " + args[0])
 }
 
-func (sh *shell) archiveAdminBoard(args []string) {
-	if err := sh.session.ArchiveBoard(sh.ctx, args[0]); err != nil {
+func (sh *shell) archiveAdminBoard(ctx context.Context, args []string) {
+	if err := sh.session.ArchiveBoard(ctx, args[0]); err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput("Board archived.")
 }
 
-func (sh *shell) listAdminInvites() {
-	invites, err := sh.session.ListInvites(sh.ctx)
+func (sh *shell) listAdminInvites(ctx context.Context) {
+	invites, err := sh.session.ListInvites(ctx)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -50,7 +51,7 @@ func (sh *shell) listAdminInvites() {
 	sh.writeColumns(rows)
 }
 
-func (sh *shell) createAdminInvite(args []string) {
+func (sh *shell) createAdminInvite(ctx context.Context, args []string) {
 	duration := 7 * 24 * time.Hour
 	for _, arg := range args {
 		d, err := time.ParseDuration(arg)
@@ -60,7 +61,7 @@ func (sh *shell) createAdminInvite(args []string) {
 		}
 		duration = d
 	}
-	invite, err := sh.session.CreateInvite(sh.ctx, duration)
+	invite, err := sh.session.CreateInvite(ctx, duration)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -69,16 +70,16 @@ func (sh *shell) createAdminInvite(args []string) {
 	sh.addOutput("Expires: " + invite.ExpiresAt.Format(time.RFC3339))
 }
 
-func (sh *shell) revokeAdminInvite(args []string) {
-	if err := sh.session.RevokeInvite(sh.ctx, args[0]); err != nil {
+func (sh *shell) revokeAdminInvite(ctx context.Context, args []string) {
+	if err := sh.session.RevokeInvite(ctx, args[0]); err != nil {
 		sh.fail(err)
 		return
 	}
 	sh.addOutput("Invitation revoked.")
 }
 
-func (sh *shell) setAdminUserStatus(args []string, status string) {
-	if err := sh.session.SetUserStatus(sh.ctx, args[0], status); err != nil {
+func (sh *shell) setAdminUserStatus(ctx context.Context, args []string, status string) {
+	if err := sh.session.SetUserStatus(ctx, args[0], status); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -89,8 +90,8 @@ func (sh *shell) setAdminUserStatus(args []string, status string) {
 	}
 }
 
-func (sh *shell) listUsers() {
-	users, err := sh.session.ListUsers(sh.ctx)
+func (sh *shell) listUsers(ctx context.Context) {
+	users, err := sh.session.ListUsers(ctx)
 	if err != nil {
 		sh.fail(err)
 		return

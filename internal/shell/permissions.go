@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -9,15 +10,15 @@ import (
 
 // access shows or changes the permissions of the current location. It knows
 // nothing about any particular type: the object says which permissions it has.
-func (sh *shell) access(args []string) {
-	object, ok := sh.currentLocation().object.(permissioned)
+func (sh *shell) access(ctx context.Context, args []string) {
+	object, ok := sh.location.object.(permissioned)
 	if !ok {
 		sh.addOutput("Nothing here has permissions to change.")
 		return
 	}
 	switch len(args) {
 	case 0:
-		sh.showPermissions(object, "")
+		sh.showPermissions(ctx, object, "")
 		return
 	case 1:
 		sh.addOutput("Usage: access <permission> everyone|nobody|only <user>...|everyone-except <user>...")
@@ -43,11 +44,11 @@ func (sh *shell) access(args []string) {
 		sh.addOutput("'" + word + "' does not take user names.")
 		return
 	}
-	if err := object.SetPermission(sh.filesystem(), key, base, users); err != nil {
+	if err := object.SetPermission(ctx, sh.fs, key, base, users); err != nil {
 		sh.fail(err)
 		return
 	}
-	sh.showPermissions(object, key)
+	sh.showPermissions(ctx, object, key)
 }
 
 // isListAudience reports whether an audience word is followed by user names.
@@ -63,8 +64,8 @@ func followsListAudience(preceding []string) bool {
 
 // showPermissions prints the object's permission with the given key, or all of
 // them when key is empty.
-func (sh *shell) showPermissions(object permissioned, key string) {
-	settings, err := object.Permissions(sh.filesystem())
+func (sh *shell) showPermissions(ctx context.Context, object permissioned, key string) {
+	settings, err := object.Permissions(ctx, sh.fs)
 	if err != nil {
 		sh.fail(err)
 		return

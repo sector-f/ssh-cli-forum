@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -10,8 +11,10 @@ import (
 func conversationCommands() []command {
 	return []command{
 		{
-			Name: "reply", Group: "Conversation", Description: "Reply to the current conversation.",
-			Handler: commandCallNoArgs(func(sh *shell) { sh.startConversationReplyInCurrent() }),
+			Name:        "reply",
+			Group:       "Conversation",
+			Description: "Reply to the current conversation.",
+			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.startConversationReplyInCurrent(ctx) },
 		},
 	}
 }
@@ -21,29 +24,32 @@ func conversationCommands() []command {
 func messagesDirectoryCommands() []command {
 	return []command{
 		{
-			Name: "reply", Group: "Messages", Description: "Reply to a conversation without opening it.",
-			Arguments: []commandArgument{argument("id", "Conversation to reply to.").completedBy(completeCurrentDirectory)},
-			Handler:   commandCall(func(sh *shell, args []string) { sh.startConversationReplyTo(args[0]) }),
+			Name:        "reply",
+			Group:       "Messages",
+			Description: "Reply to a conversation without opening it.",
+			Arguments: []commandArgument{
+				argument("id", "Conversation to reply to.").completedBy(completeCurrentDirectory),
+			},
+			Handler: func(sh *shell, ctx context.Context, args []string) {
+				sh.startConversationReplyTo(ctx, args[0])
+			},
 		},
 	}
 }
 
-func completeCurrentDirectory(sh *shell, preceding []string, prefix string) ([]completionCandidate, error) {
-	return completeDirectory(sh.currentLocation().Path())(sh, preceding, prefix)
+func completeCurrentDirectory(ctx context.Context, sh *shell, preceding []string, prefix string) ([]completionCandidate, error) {
+	return completeDirectory(sh.location.Path())(ctx, sh, preceding, prefix)
 }
 
 func (sh *shell) currentConversation() (conversationObject, bool) {
-	if sh.currentLocation().object == nil {
-		return conversationObject{}, false
-	}
-	conversation, ok := sh.currentLocation().object.(conversationObject)
+	conversation, ok := sh.location.object.(conversationObject)
 	return conversation, ok
 }
 
 // startConversation writes a new conversation with the named member. It does not
 // move the user: the conversation's path is printed once the message is sent.
-func (sh *shell) startConversation(args []string) {
-	profile, err := sh.session.UserProfile(sh.ctx, args[0])
+func (sh *shell) startConversation(ctx context.Context, args []string) {
+	profile, err := sh.session.UserProfile(ctx, args[0])
 	if err != nil {
 		sh.fail(err)
 		return
@@ -64,7 +70,7 @@ func (sh *shell) startConversation(args []string) {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	conversationID, err := sh.session.StartConversation(sh.ctx, profile.Username, subject, body)
+	conversationID, err := sh.session.StartConversation(ctx, profile.Username, subject, body)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -72,20 +78,20 @@ func (sh *shell) startConversation(args []string) {
 	sh.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
 }
 
-func (sh *shell) startConversationReplyInCurrent() {
+func (sh *shell) startConversationReplyInCurrent(ctx context.Context) {
 	conversation, ok := sh.currentConversation()
 	if !ok {
 		sh.addOutput("'reply' is only available inside a conversation.")
 		return
 	}
-	sh.startConversationReply(conversation.id)
+	sh.startConversationReply(ctx, conversation.id)
 }
 
 // startConversationReplyTo replies to the conversation at path, which is normally
 // just its ID. Resolving through the filesystem applies the same visibility
 // rules as cd, so a conversation that is not listed here cannot be replied to.
-func (sh *shell) startConversationReplyTo(path string) {
-	target, err := sh.filesystem().Resolve(sh.currentLocation(), path)
+func (sh *shell) startConversationReplyTo(ctx context.Context, path string) {
+	target, err := sh.fs.Resolve(ctx, sh.location, path)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -95,17 +101,17 @@ func (sh *shell) startConversationReplyTo(path string) {
 		sh.addOutput(target.Path() + " is not a conversation.")
 		return
 	}
-	sh.startConversationReply(conversation.id)
+	sh.startConversationReply(ctx, conversation.id)
 }
 
-func (sh *shell) startConversationReply(conversationID int) {
+func (sh *shell) startConversationReply(ctx context.Context, conversationID int) {
 	sh.addOutput(composeHint("message"))
 	body, ok := sh.readBody()
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	if err := sh.session.SendMessage(sh.ctx, conversationID, body); err != nil {
+	if err := sh.session.SendMessage(ctx, conversationID, body); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -113,7 +119,7 @@ func (sh *shell) startConversationReply(conversationID int) {
 	// them where they are.
 	if current, ok := sh.currentConversation(); ok && current.id == conversationID {
 		sh.addOutput("Reply sent.")
-		sh.showCurrent()
+		sh.showCurrent(ctx)
 	} else {
 		sh.addOutput(fmt.Sprintf("Reply sent to conversation %d.", conversationID))
 	}

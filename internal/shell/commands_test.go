@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -196,18 +197,18 @@ func helpHasCommand(help, name string) bool {
 func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 	member := newTestForum(t, "alice").model("alice")
 	run(member, "cd /boards")
-	quit := member.execute("pwd")
-	if got := take(member); quit || got != "/boards" {
-		t.Fatalf("pwd dispatch failed: quit=%t output=%q", quit, got)
+	member.execute(context.Background(), "pwd")
+	if got := take(member); member.done || got != "/boards" {
+		t.Fatalf("pwd dispatch failed: done=%t output=%q", member.done, got)
 	}
 
-	quit = member.execute("board archive general")
-	if got := take(member); quit || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
-		t.Fatalf("administrator command was not denied: quit=%t output=%q", quit, got)
+	member.execute(context.Background(), "board archive general")
+	if got := take(member); member.done || !strings.Contains(got, service.ErrPermissionDenied.Error()) {
+		t.Fatalf("administrator command was not denied: done=%t output=%q", member.done, got)
 	}
 
-	quit = member.execute("quit")
-	if !quit {
+	member.execute(context.Background(), "quit")
+	if !member.done {
 		t.Fatal("quit alias did not invoke the exit handler")
 	}
 }
@@ -246,8 +247,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("ls at root = %q, want immediate boards/, users/, chat, and self/ entries", got)
 	}
 
-	if got := run(member, "cd /boards"); got != "" || member.currentLocation().Path() != "/boards" {
-		t.Fatalf("cd should only change location: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd /boards"); got != "" || member.location.Path() != "/boards" {
+		t.Fatalf("cd should only change location: output=%q path=%q", got, member.location.Path())
 	}
 	if got := run(member, "ls"); got != "general/" {
 		t.Fatalf("ls /boards = %q, want general/", got)
@@ -259,8 +260,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		}
 	}
 
-	if got := run(member, "cd general"); got != "" || member.currentLocation().Path() != "/boards/general" {
-		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd general"); got != "" || member.location.Path() != "/boards/general" {
+		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.location.Path())
 	}
 	boardContent := run(member, "show")
 	for _, want := range []string{"General Discussion: A place for general threads.", "ID  THREAD", thread, "Thread 001"} {
@@ -272,8 +273,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("ls in board = %q, want thread entry %s", got, thread)
 	}
 
-	if got := run(member, "cd "+thread); got != "" || member.currentLocation().Path() != "/boards/general/"+thread {
-		t.Fatalf("cd into thread should only change location: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd "+thread); got != "" || member.location.Path() != "/boards/general/"+thread {
+		t.Fatalf("cd into thread should only change location: output=%q path=%q", got, member.location.Path())
 	}
 	boardsContent = run(member, "show /boards/")
 	if !strings.Contains(boardsContent, "SLUG") || !strings.Contains(boardsContent, "general") {
@@ -304,29 +305,29 @@ func TestMemberCanListAndShowUserProfiles(t *testing.T) {
 
 func TestCompletionUsesAvailableCommands(t *testing.T) {
 	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	rootCommands := candidateNames(member.completionOptions(nil, ""))
+	rootCommands := candidateNames(member.completionOptions(context.Background(), nil, ""))
 	if !contains(rootCommands, "pwd") || !contains(rootCommands, "recent") || contains(rootCommands, "new") || contains(rootCommands, "reply") {
 		t.Fatalf("root completion has incorrect commands: %v", rootCommands)
 	}
 
 	member.location = boardNode(service.Board{ID: 1, Slug: "general"})
-	boardCommandsForUser := candidateNames(member.completionOptions(nil, ""))
+	boardCommandsForUser := candidateNames(member.completionOptions(context.Background(), nil, ""))
 	if !contains(boardCommandsForUser, "new") || contains(boardCommandsForUser, "threads") || contains(boardCommandsForUser, "reply") {
 		t.Fatalf("board completion has incorrect commands: %v", boardCommandsForUser)
 	}
 
 	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
-	threadCommandsForUser := candidateNames(member.completionOptions(nil, ""))
+	threadCommandsForUser := candidateNames(member.completionOptions(context.Background(), nil, ""))
 	if !contains(threadCommandsForUser, "reply") || !contains(threadCommandsForUser, "delete-reply") || contains(threadCommandsForUser, "new") {
 		t.Fatalf("thread completion has incorrect commands: %v", threadCommandsForUser)
 	}
 
 	admin := &shell{user: service.User{Role: service.RoleAdmin}, location: rootNode()}
-	adminCommands := candidateNames(admin.completionOptions(nil, ""))
+	adminCommands := candidateNames(admin.completionOptions(context.Background(), nil, ""))
 	if !contains(adminCommands, "board") || !contains(adminCommands, "invite") {
 		t.Fatalf("admin completion is missing privileged commands: %v", adminCommands)
 	}
-	subcommands := candidateNames(admin.completionOptions([]string{"board"}, ""))
+	subcommands := candidateNames(admin.completionOptions(context.Background(), []string{"board"}, ""))
 	if !contains(subcommands, "create") || !contains(subcommands, "archive") || contains(subcommands, "restore") {
 		t.Fatalf("admin completion has incorrect board subcommands: %v", subcommands)
 	}
@@ -383,12 +384,12 @@ func threadNode(board service.Board, id int) *pathNode {
 func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
 	start := boardsListNode() // a node at /boards whose parent is root
 	m := &shell{
-		user:           service.User{Role: service.RoleMember, Status: service.StatusActive},
-		location:       start,
-		filesystemRoot: start.parent,
+		user:     service.User{Role: service.RoleMember, Status: service.StatusActive},
+		location: start,
+		fs:       virtualFilesystem{root: start.parent},
 	}
-	m.changeDirectory(nil)
-	if got := m.currentLocation().Path(); got != "/" {
+	m.changeDirectory(context.Background(), nil)
+	if got := m.location.Path(); got != "/" {
 		t.Fatalf("cd with no argument went to %q, want /", got)
 	}
 }

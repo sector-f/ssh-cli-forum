@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"io"
 	"strings"
 	"testing"
@@ -90,7 +91,7 @@ func TestEvictionMovesTheTerminalOutOfTheRoom(t *testing.T) {
 	finished(t, bob)
 
 	bob.moveOutOfEvictedRoom()
-	if got := bob.currentLocation().Path(); got != "/users/alice" {
+	if got := bob.location.Path(); got != "/users/alice" {
 		t.Errorf("location = %s, want the room's parent", got)
 	}
 	if bob.presence != nil || bob.roomID != 0 {
@@ -120,11 +121,23 @@ func TestEvictionWhileAtThePromptAppliesToTheNextCommand(t *testing.T) {
 		}
 		return "", io.EOF
 	}
-	bob.serve(func(string) {})
+	bob.serve(context.Background(), func(string) {})
 
 	lines := strings.Split(take(bob), "\n")
 	if got := lines[len(lines)-1]; got != "/users/alice" {
 		t.Errorf("pwd printed %q, want /users/alice", got)
+	}
+}
+
+func TestEndingTheSessionLeavesTheRoom(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	alice, bob := f.model("alice"), f.model("bob")
+	run(alice, "cd /chat")
+	bob.readLine = typing("cd /chat") // then Ctrl-D
+	bob.serve(context.Background(), func(string) {})
+
+	if got := run(alice, "look"); strings.Contains(got, "bob") {
+		t.Errorf("bob is still in the room after his session ended:\n%s", got)
 	}
 }
 
@@ -140,7 +153,7 @@ func TestLeavingARoomYourselfIsNotAnEviction(t *testing.T) {
 	<-left // cd waited for it already
 
 	bob.moveOutOfEvictedRoom()
-	if got := bob.currentLocation().Path(); got != "/" || takeEvents(bob) != "" {
+	if got := bob.location.Path(); got != "/" || takeEvents(bob) != "" {
 		t.Errorf("leaving was treated as an eviction: location %s", got)
 	}
 }
@@ -154,7 +167,7 @@ func TestMovingBetweenRoomsIgnoresTheOldPresence(t *testing.T) {
 	if old == bob.presence || bob.presence == nil {
 		t.Fatal("moving to another room did not replace the presence")
 	}
-	if bob.currentLocation().Path() != "/users/alice/room" || strings.Contains(takeEvents(bob), "moved out") {
-		t.Errorf("the old presence disturbed the terminal: location %s", bob.currentLocation().Path())
+	if bob.location.Path() != "/users/alice/room" || strings.Contains(takeEvents(bob), "moved out") {
+		t.Errorf("the old presence disturbed the terminal: location %s", bob.location.Path())
 	}
 }

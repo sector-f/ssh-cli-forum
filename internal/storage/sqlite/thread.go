@@ -21,7 +21,7 @@ func (s *Store) CreateThreadWithBody(ctx context.Context, title, body string, bo
 
 const threadSelect = `SELECT t.id, t.title, t.board_id, t.body,
 	t.created_at, t.last_activity_at, ` + userColumns + `,
-	(SELECT COUNT(*) FROM replies c WHERE c.thread_id = t.id AND c.deleted_at IS NULL),
+	(SELECT COUNT(*) FROM replies r WHERE r.thread_id = t.id AND r.deleted_at IS NULL),
 	b.slug
 	FROM threads t JOIN users u ON u.id = t.author_id JOIN boards b ON b.id = t.board_id`
 
@@ -49,11 +49,7 @@ func (s *Store) GetThreadByID(ctx context.Context, id int) (service.Thread, erro
 	if err != nil {
 		return service.Thread{}, err
 	}
-	return service.Thread{
-		ID: listing.ID, BoardID: listing.BoardID, Title: listing.Title,
-		Author: listing.Author, Body: listing.Body,
-		CreatedAt: listing.CreatedAt, LastActivityAt: listing.LastActivityAt,
-	}, nil
+	return listing.Thread, nil
 }
 
 func (s *Store) ListThreads(ctx context.Context, boardID int) ([]service.ThreadListing, error) {

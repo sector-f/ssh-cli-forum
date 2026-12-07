@@ -110,18 +110,18 @@ func TestAccessRefusals(t *testing.T) {
 func TestAccessCompletion(t *testing.T) {
 	f := newPermissionsFixture(t)
 	admin := f.model("admin")
-	if got := candidateNames(admin.completionOptions([]string{"access"}, "")); len(got) != 0 {
+	if got := candidateNames(admin.completionOptions(context.Background(), []string{"access"}, "")); len(got) != 0 {
 		t.Errorf("permission keys at the root = %v, want none", got)
 	}
 	run(admin, "cd /boards/general")
-	if got := strings.Join(candidateNames(admin.completionOptions([]string{"access"}, "")), " "); got != "post" {
+	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), []string{"access"}, "")), " "); got != "post" {
 		t.Errorf("permission keys = %q, want %q", got, "post")
 	}
-	if got := strings.Join(candidateNames(admin.completionOptions([]string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
+	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), []string{"access", "post"}, "e")), " "); got != "everyone everyone-except" {
 		t.Errorf("audience words = %q, want %q", got, "everyone everyone-except")
 	}
 	run(admin, "cd /chat")
-	if got := strings.Join(candidateNames(admin.completionOptions([]string{"access"}, "")), " "); got != "enter place" {
+	if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), []string{"access"}, "")), " "); got != "enter place" {
 		t.Errorf("room permission keys = %q, want %q", got, "enter place")
 	}
 }
@@ -139,14 +139,14 @@ func TestAccessClosesARoom(t *testing.T) {
 	for _, line := range []string{"cd " + room, "cd " + room + "/items", "ls " + room, "show " + room} {
 		expectOutput(t, "stranger's "+line, run(bob, line), service.ErrRoomEntryDenied.Error())
 	}
-	if got := bob.currentLocation().Path(); got != "/" {
+	if got := bob.location.Path(); got != "/" {
 		t.Errorf("a refused cd moved the stranger to %s", got)
 	}
 	// The entry is still listed in the parent: listing it doesn't step onto it.
 	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room")
 
 	roomID := alice.roomIDAt(t, room)
-	if _, err := bob.session.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
+	if _, err := bob.session.JoinRoom(context.Background(), roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
 		t.Errorf("stranger's JoinRoom() error = %v, want %v", err, service.ErrRoomEntryDenied)
 	}
 	for name, model := range map[string]*shell{"owner": alice, "administrator": admin} {
@@ -155,7 +155,7 @@ func TestAccessClosesARoom(t *testing.T) {
 
 	run(alice, "access enter everyone")
 	run(bob, "cd "+room)
-	if got := bob.currentLocation().Path(); got != room {
+	if got := bob.location.Path(); got != room {
 		t.Errorf("after reopening, stranger is at %s, want %s", got, room)
 	}
 	expectOutput(t, "visitor setting a rule", run(bob, "access enter nobody"), service.ErrPermissionDenied.Error())
@@ -166,20 +166,20 @@ func TestChatRoomEntry(t *testing.T) {
 	f := newPermissionsFixture(t)
 	bob, admin := f.model("bob"), f.model("admin")
 
-	if err := bob.session.CanEnterRoom(bob.ctx, service.ChatRoomID); err != nil {
+	if err := bob.session.CanEnterRoom(context.Background(), service.ChatRoomID); err != nil {
 		t.Fatalf("chat is closed by default: %v", err)
 	}
 	run(admin, "cd /chat")
 	run(admin, "access enter nobody")
 	expectOutput(t, "member's cd", run(bob, "cd /chat"), service.ErrRoomEntryDenied.Error())
-	if err := admin.session.CanEnterRoom(admin.ctx, service.ChatRoomID); err != nil {
+	if err := admin.session.CanEnterRoom(context.Background(), service.ChatRoomID); err != nil {
 		t.Errorf("administrator was refused: %v", err)
 	}
 }
 
 func (sh *shell) roomIDAt(t *testing.T, path string) int {
 	t.Helper()
-	node, err := sh.filesystem().Resolve(sh.currentLocation(), path)
+	node, err := sh.fs.Resolve(context.Background(), sh.location, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,12 +261,12 @@ func TestAccessCompletesNamesOnlyForLists(t *testing.T) {
 		{"access", "post", "only"},
 		{"access", "post", "everyone-except", "alice"},
 	} {
-		if got := strings.Join(candidateNames(admin.completionOptions(before, "b")), " "); got != "bob" {
+		if got := strings.Join(candidateNames(admin.completionOptions(context.Background(), before, "b")), " "); got != "bob" {
 			t.Errorf("completion after %v = %q, want %q", before, got, "bob")
 		}
 	}
 	for _, word := range []string{"everyone", "nobody"} {
-		if got := candidateNames(admin.completionOptions([]string{"access", "post", word}, "")); len(got) != 0 {
+		if got := candidateNames(admin.completionOptions(context.Background(), []string{"access", "post", word}, "")); len(got) != 0 {
 			t.Errorf("completion after %q = %v, want none", word, got)
 		}
 	}

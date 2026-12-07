@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"path"
 	"sort"
 	"strconv"
@@ -13,10 +14,14 @@ type completionCandidate struct {
 	IsDirectory bool
 }
 
-type completionProvider func(sh *shell, preceding []string, prefix string) ([]completionCandidate, error)
+type completionProvider func(ctx context.Context, sh *shell, preceding []string, prefix string) ([]completionCandidate, error)
 
 // completer adapts the shell's completion to readline.
-type completer struct{ sh *shell }
+type completer struct {
+	sh *shell
+	// ctx is the connection's context; readline's AutoCompleter can't pass one.
+	ctx context.Context
+}
 
 // Do completes the word at the end of the line. It returns the text to insert
 // after the cursor for each candidate, and how many runes of the word are
@@ -35,11 +40,11 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 	}
 	// Refresh the acting user once for this completion so command visibility
 	// reflects the current account without a database read per candidate.
-	if c.sh.refreshActor() != nil {
+	if c.sh.refreshActor(c.ctx) != nil {
 		return nil, 0
 	}
 	var suffixes [][]rune
-	for _, candidate := range c.sh.completionOptions(before, prefix) {
+	for _, candidate := range c.sh.completionOptions(c.ctx, before, prefix) {
 		suffix := candidate.Value[len(prefix):] + " "
 		if candidate.IsDirectory {
 			suffix = candidate.Value[len(prefix):] + "/"
@@ -49,7 +54,7 @@ func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 	return suffixes, len([]rune(prefix))
 }
 
-func (sh *shell) completionOptions(before []string, prefix string) []completionCandidate {
+func (sh *shell) completionOptions(ctx context.Context, before []string, prefix string) []completionCandidate {
 	if len(before) == 0 {
 		options := make([]completionCandidate, 0)
 		for _, name := range commandNamesForContext(sh) {
@@ -86,7 +91,7 @@ func (sh *shell) completionOptions(before []string, prefix string) []completionC
 	if arg.Completer == nil || (arg.CompleteIf != nil && !arg.CompleteIf(precedingArgs)) {
 		return nil
 	}
-	options, err := arg.Completer(sh, precedingArgs, prefix)
+	options, err := arg.Completer(ctx, sh, precedingArgs, prefix)
 	if err != nil {
 		return nil
 	}
@@ -110,18 +115,18 @@ func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
 	return commandArgument{}, false
 }
 
-func completeFilesystemPaths(sh *shell, _ []string, prefix string) ([]completionCandidate, error) {
-	fs := sh.filesystem()
-	parent := sh.currentLocation()
+func completeFilesystemPaths(ctx context.Context, sh *shell, _ []string, prefix string) ([]completionCandidate, error) {
+	fs := sh.fs
+	parent := sh.location
 	directoryPart := ""
 	if slash := strings.LastIndex(prefix, "/"); slash >= 0 {
 		directoryPart = prefix[:slash+1]
 	}
 	if directoryPart != "" {
 		if path.IsAbs(directoryPart) {
-			parent = fs.Root()
+			parent = fs.root
 		}
-		resolved, err := fs.Resolve(parent, directoryPart)
+		resolved, err := fs.Resolve(ctx, parent, directoryPart)
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +136,7 @@ func completeFilesystemPaths(sh *shell, _ []string, prefix string) ([]completion
 	if directoryPart == "" {
 		options = append(options, completionCandidate{Value: ".."})
 	}
-	entries, err := fs.Children(parent)
+	entries, err := fs.Children(ctx, parent)
 	if err != nil {
 		// A non-directory current location still permits moving to its parent.
 		if directoryPart == "" && !isDirectory(parent.object) {
@@ -148,7 +153,7 @@ func completeFilesystemPaths(sh *shell, _ []string, prefix string) ([]completion
 }
 
 // completeCommandNames offers the commands the member can use here.
-func completeCommandNames(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+func completeCommandNames(_ context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
 	names := commandNamesForContext(sh)
 	options := make([]completionCandidate, 0, len(names))
 	for _, name := range names {
@@ -159,7 +164,7 @@ func completeCommandNames(sh *shell, _ []string, _ string) ([]completionCandidat
 
 // completeHelpSubcommands offers the subcommands of the command named by the
 // help argument before it, limited to those the account may run.
-func completeHelpSubcommands(sh *shell, preceding []string, _ string) ([]completionCandidate, error) {
+func completeHelpSubcommands(_ context.Context, sh *shell, preceding []string, _ string) ([]completionCandidate, error) {
 	if len(preceding) == 0 {
 		return nil, nil
 	}
@@ -175,13 +180,13 @@ func completeHelpSubcommands(sh *shell, preceding []string, _ string) ([]complet
 }
 
 func completeDirectory(directoryPath string) completionProvider {
-	return func(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
-		fs := sh.filesystem()
-		parent, err := fs.Resolve(fs.Root(), directoryPath)
+	return func(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+		fs := sh.fs
+		parent, err := fs.Resolve(ctx, fs.root, directoryPath)
 		if err != nil {
 			return nil, err
 		}
-		entries, err := fs.Children(parent)
+		entries, err := fs.Children(ctx, parent)
 		if err != nil {
 			return nil, err
 		}
@@ -195,12 +200,12 @@ func completeDirectory(directoryPath string) completionProvider {
 }
 
 // completeRoomItems offers the slugs of the items in the current room.
-func completeRoomItems(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+func completeRoomItems(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
 	room, ok := sh.currentRoom()
 	if !ok {
 		return nil, nil
 	}
-	items, err := sh.session.ListItems(sh.ctx, room.id)
+	items, err := sh.session.ListItems(ctx, room.id)
 	if err != nil {
 		return nil, err
 	}
@@ -211,8 +216,8 @@ func completeRoomItems(sh *shell, _ []string, _ string) ([]completionCandidate, 
 	return options, nil
 }
 
-func completeRecentThreadIDs(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
-	threads, err := sh.session.RecentThreads(sh.ctx, recentThreadLimit)
+func completeRecentThreadIDs(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+	threads, err := sh.session.RecentThreads(ctx, recentThreadLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +228,8 @@ func completeRecentThreadIDs(sh *shell, _ []string, _ string) ([]completionCandi
 	return options, nil
 }
 
-func completeActiveInviteCodes(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
-	invites, err := sh.session.ListInvites(sh.ctx)
+func completeActiveInviteCodes(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+	invites, err := sh.session.ListInvites(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -258,12 +263,12 @@ func matchingCompletionCandidates(candidates []completionCandidate, prefix strin
 
 // completePermissionKeys offers the permissions of the current location, if it
 // has any.
-func completePermissionKeys(sh *shell, _ []string, _ string) ([]completionCandidate, error) {
-	object, ok := sh.currentLocation().object.(permissioned)
+func completePermissionKeys(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
+	object, ok := sh.location.object.(permissioned)
 	if !ok {
 		return nil, nil
 	}
-	settings, err := object.Permissions(sh.filesystem())
+	settings, err := object.Permissions(ctx, sh.fs)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +279,7 @@ func completePermissionKeys(sh *shell, _ []string, _ string) ([]completionCandid
 	return options, nil
 }
 
-func completeAudienceWords(*shell, []string, string) ([]completionCandidate, error) {
+func completeAudienceWords(context.Context, *shell, []string, string) ([]completionCandidate, error) {
 	return []completionCandidate{
 		{Value: "everyone"}, {Value: "nobody"}, {Value: "only"}, {Value: "everyone-except"},
 	}, nil

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -29,9 +28,9 @@ func expectNoEvent(t *testing.T, sub *Presence) {
 
 func TestHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	hub := NewHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
-	bob := hub.Join(context.Background(), 7, 2, "bob")
+	bob := hub.Join(7, 2, "bob")
 	defer bob.Leave()
 
 	if got := len(alice.Occupants); got != 1 {
@@ -68,8 +67,8 @@ func TestHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 
 func TestHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 	hub := NewHub()
-	first := hub.Join(context.Background(), 7, 1, "alice")
-	second := hub.Join(context.Background(), 7, 1, "alice")
+	first := hub.Join(7, 1, "alice")
+	second := hub.Join(7, 1, "alice")
 	defer second.Leave()
 
 	if got := len(hub.Occupants(7)); got != 1 {
@@ -86,13 +85,13 @@ func TestHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 
 func TestHubAnnouncesEnterAndLeave(t *testing.T) {
 	hub := NewHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
 	if got := nextEvent(t, alice); got.Kind != EventEnter || got.UserID != 1 {
 		t.Fatalf("alice's own join event = %+v", got)
 	}
 
-	bob := hub.Join(context.Background(), 7, 2, "bob")
+	bob := hub.Join(7, 2, "bob")
 	if got := nextEvent(t, alice); got.Kind != EventEnter || got.UserID != 2 || got.Username != "bob" {
 		t.Fatalf("event after bob joined = %+v, want bob entering", got)
 	}
@@ -106,13 +105,13 @@ func TestHubAnnouncesEnterAndLeave(t *testing.T) {
 
 func TestHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
 	hub := NewHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
 	nextEvent(t, alice) // alice's own enter
 
-	first := hub.Join(context.Background(), 7, 2, "bob")
+	first := hub.Join(7, 2, "bob")
 	nextEvent(t, alice) // bob enters
-	second := hub.Join(context.Background(), 7, 2, "bob")
+	second := hub.Join(7, 2, "bob")
 	expectNoEvent(t, alice)
 
 	first.Leave()
@@ -141,11 +140,11 @@ func channelClosed(t *testing.T, sub *Presence) bool {
 
 func TestHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
 	hub := NewHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
-	bob := hub.Join(context.Background(), 7, 2, "bob")
+	bob := hub.Join(7, 2, "bob")
 	defer bob.Leave()
-	carol := hub.Join(context.Background(), 8, 3, "carol") // another room
+	carol := hub.Join(8, 3, "carol") // another room
 	defer carol.Leave()
 
 	hub.EvictUsers(7, []int{2, 3, 99}) // carol is in another room; 99 is absent
@@ -169,9 +168,9 @@ func TestHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
 
 func TestHubEvictionAnnouncesTheLeave(t *testing.T) {
 	hub := NewHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
-	bob := hub.Join(context.Background(), 7, 2, "bob")
+	bob := hub.Join(7, 2, "bob")
 	defer bob.Leave()
 	for _, kind := range []RoomEventKind{EventEnter, EventEnter} { // her own join, then bob's
 		if got := nextEvent(t, alice); got.Kind != kind {
@@ -187,7 +186,7 @@ func TestHubEvictionAnnouncesTheLeave(t *testing.T) {
 
 func TestHubEvictUsersWithNobodyIsANoOp(t *testing.T) {
 	hub := NewHub()
-	alice := hub.Join(context.Background(), 7, 1, "alice")
+	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
 	hub.EvictUsers(7, nil)
 	hub.EvictUsers(404, []int{1}) // no such room
