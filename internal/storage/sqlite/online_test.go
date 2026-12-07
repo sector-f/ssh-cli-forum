@@ -198,7 +198,8 @@ func TestActivitySinceCountsWhatOthersDid(t *testing.T) {
 	if got, err := alice.ActivitySince(ctx, time.Time{}); err != nil || got != (service.Activity{}) {
 		t.Errorf("the zero time gave %+v, %v; want nothing", got, err)
 	}
-	if got, err := alice.ActivitySince(ctx, time.Now().Add(time.Hour)); err != nil || got != (service.Activity{}) {
-		t.Errorf("a future time gave %+v, %v; want nothing", got, err)
+	// Threads and replies are counted by time; conversations by what is unread.
+	if got, err := alice.ActivitySince(ctx, time.Now().Add(time.Hour)); err != nil || got != (service.Activity{Conversations: 2}) {
+		t.Errorf("a future time gave %+v, %v; want only the 2 unread conversations", got, err)
 	}
 }

@@ -88,9 +88,14 @@ type Store interface {
 	CreateConversation(ctx context.Context, subject, body string, startedBy, otherUserID int) (int, error)
 	ListUserConversations(ctx context.Context, userID int) ([]ConversationListing, error)
 
+	// MarkConversationRead sets the user's last read message in the conversation to
+	// its newest one. It returns ErrConversationNotFound if the user is not a
+	// member.
+	MarkConversationRead(ctx context.Context, userID, conversationID int) error
+
 	// ActivitySince counts what users other than userID did after since, leaving
-	// out deleted threads and replies. Conversations are counted only if userID is
-	// a member.
+	// out deleted threads and replies. Conversations are the ones with unread
+	// messages for userID, whenever those were written.
 	ActivitySince(ctx context.Context, userID int, since time.Time) (Activity, error)
 	// GetConversation returns ErrConversationNotFound if the user is not a member.
 	GetConversation(ctx context.Context, userID, conversationID int) (Conversation, error)
