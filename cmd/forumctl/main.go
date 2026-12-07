@@ -1,7 +1,7 @@
-// Command forumctl works on the forum's database directly, without the server:
-// it applies migrations, shows which have run, takes backups, creates the first
-// administrator, and replaces a member's lost SSH key. Everything else is done
-// over SSH.
+// Command forumctl works on the forum's database directly, without the server.
+// It applies migrations, shows which migrations have run, takes backups, creates
+// the first administrator, and replaces a member's lost SSH key. Administrators
+// do everything else over SSH.
 package main
 
 import (
@@ -162,7 +162,7 @@ func userCommand() *cobra.Command {
 				if err := service.NewForum(s).SetUserKey(cmd.Context(), username, key); err != nil {
 					return err
 				}
-				fmt.Printf("Key replaced for %s.\n", username)
+				fmt.Printf("Replaced the key for %s.\n", username)
 				return nil
 			})
 		},

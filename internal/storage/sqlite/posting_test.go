@@ -49,18 +49,19 @@ func TestPostingRules(t *testing.T) {
 		}
 	}
 
-	// No rule: a member posts threads and replies.
+	// When no rule is set, a member can post threads and replies.
 	locked := newThread()
 	check("default reply", member.CreateReply(ctx, locked, "Reply"), nil)
 
-	// A locked thread is admins-only, and only that thread.
+	// When a thread is locked, only admins can reply to it, and the lock
+	// affects no other thread.
 	setRule("thread", locked, nobody)
 	check("member reply to locked thread", member.CreateReply(ctx, locked, "Reply"), service.ErrThreadLocked)
 	check("admin reply to locked thread", admin.CreateReply(ctx, locked, "Reply"), nil)
 	open := newThread()
 	check("reply to another thread", member.CreateReply(ctx, open, "Reply"), nil)
 
-	// A closed board is admins-only, for new threads and for replies.
+	// When a board is closed, only admins can start threads or reply in it.
 	setRule("board", board.ID, nobody)
 	check("member thread on closed board", post(member), service.ErrBoardClosed)
 	check("member reply on closed board", member.CreateReply(ctx, open, "Reply"), service.ErrBoardClosed)
@@ -68,7 +69,7 @@ func TestPostingRules(t *testing.T) {
 	check("admin reply on closed board", admin.CreateReply(ctx, open, "Reply"), nil)
 	setRule("board", board.ID, service.Rule{})
 
-	// An archived board takes nothing, even from an admin.
+	// An archived board accepts no posts, even from an admin.
 	if err := store.SetBoardStatus(ctx, "general", service.BoardArchived); err != nil {
 		t.Fatal(err)
 	}

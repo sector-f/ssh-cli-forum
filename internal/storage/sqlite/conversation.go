@@ -42,8 +42,8 @@ func (s *Store) CreateConversation(ctx context.Context, subject, body string, st
 	return int(id), nil
 }
 
-// unreadMessages is a condition on a conversation_members row m: the member has
-// not read a message that someone else wrote.
+// unreadMessages is an SQL condition on a conversation_members row m. It is
+// true when the member has not read a message that someone else wrote.
 const unreadMessages = `EXISTS (SELECT 1 FROM conversation_messages um
 	WHERE um.conversation_id = m.conversation_id
 	AND um.id > m.last_read_message_id AND um.author_id <> m.user_id)`
@@ -75,8 +75,8 @@ func (s *Store) ListUserConversations(ctx context.Context, userID int) ([]servic
 	return listings, rows.Err()
 }
 
-// GetConversation finds a conversation by its ID. A conversation the user is not
-// a member of is not found.
+// GetConversation finds a conversation by its ID. If the user is not a member
+// of the conversation, GetConversation returns ErrConversationNotFound.
 func (s *Store) GetConversation(ctx context.Context, userID, conversationID int) (service.Conversation, error) {
 	var c service.Conversation
 	var created, activity sql.NullInt64

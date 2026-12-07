@@ -205,16 +205,17 @@ func (sh *shell) leaveRoom() {
 	sh.presence = nil
 }
 
-// watch prints a presence's events until it ends. If the room dropped the member
-// it says so and flags it; it never touches location, which belongs to the main
-// loop.
+// watch prints a presence's events until the presence ends. If the room
+// dropped the member, watch tells the member and records the eviction in
+// sh.evicted. It never changes location, because only the main loop changes
+// location.
 func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 	defer close(done)
 	for event := range p.Events {
 		sh.printEvent(event, self)
 	}
 	if p.Evicted() {
-		writeLines(sh.events, "This room has been closed to you. You step out.")
+		writeLines(sh.events, "You may no longer enter this room, so the forum has moved you out of it.")
 		sh.evicted.Store(p)
 	}
 }

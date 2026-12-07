@@ -97,7 +97,7 @@ func TestEvictionMovesTheTerminalOutOfTheRoom(t *testing.T) {
 	if bob.presence != nil || bob.roomID != 0 {
 		t.Errorf("presence not cleared: room %d, presence %v", bob.roomID, bob.presence)
 	}
-	if got := takeEvents(bob); !strings.HasSuffix(got, "This room has been closed to you. You step out.") {
+	if got := takeEvents(bob); !strings.HasSuffix(got, "You may no longer enter this room, so the forum has moved you out of it.") {
 		t.Errorf("output = %q, want the eviction notice", got)
 	}
 }

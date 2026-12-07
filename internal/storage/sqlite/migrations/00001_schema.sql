@@ -98,8 +98,8 @@ CREATE TABLE conversation_messages (
 );
 CREATE INDEX idx_conversation_messages_conv ON conversation_messages(conversation_id, id);
 
--- A missing rule means "everyone". object_type is 'room', 'board' or 'thread';
--- permission is 'enter', 'place' or 'post'; base is 'everyone' or 'nobody'.
+-- A missing rule means "everyone". object_type is 'room', 'board', or 'thread'.
+-- permission is 'enter', 'place', or 'post'. base is 'everyone' or 'nobody'.
 CREATE TABLE permission_rules (
     object_type TEXT    NOT NULL,
     object_id   INTEGER NOT NULL,

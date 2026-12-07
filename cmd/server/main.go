@@ -33,8 +33,8 @@ func main() {
 	defer stop()
 	go func() {
 		<-ctx.Done()
-		// Once the context is done, call stop, so a second Ctrl-C ends the
-		// process at once.
+		// After the context is done, call stop to restore the default signal
+		// handling, so that a second Ctrl-C ends the process immediately.
 		stop()
 	}()
 

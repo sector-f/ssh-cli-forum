@@ -69,7 +69,8 @@ func TestConversationIsPrivateToItsMembers(t *testing.T) {
 		t.Fatalf("member bob could not reply: %v", err)
 	}
 
-	// Admin is not a member, so conversation 1 is not theirs: it does not exist for them.
+	// The admin is not a member of conversation 1, so the store reports that the
+	// conversation does not exist.
 	if _, err := admin.Conversation(ctx, id); !errors.Is(err, service.ErrConversationNotFound) {
 		t.Errorf("admin Conversation error = %v, want %v", err, service.ErrConversationNotFound)
 	}

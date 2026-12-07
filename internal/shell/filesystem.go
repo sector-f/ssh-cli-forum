@@ -21,7 +21,7 @@ var (
 
 // filesystemObject is anything exposed in the virtual filesystem: a directory,
 // a displayable resource, or both. An object never knows the path at which it
-// is exposed; paths live in pathNode.
+// is exposed, because pathNode holds the paths.
 type filesystemObject interface {
 	// Commands returns the commands that become available while this object is
 	// the current location, such as "new" inside a board. Return nil when the
@@ -58,8 +58,8 @@ type permissioned interface {
 	// Permissions returns this object's configurable permissions with their
 	// current rules, in display order.
 	Permissions(context.Context, virtualFilesystem) ([]service.PermissionSetting, error)
-	// SetPermission changes one permission, identified by a key the object itself
-	// advertised; the object rejects a key it does not own.
+	// SetPermission changes one permission, identified by a key that the object
+	// itself advertised. The object rejects any key that it does not own.
 	SetPermission(ctx context.Context, fs virtualFilesystem, key string, base service.Audience, except []string) error
 }
 
@@ -97,15 +97,16 @@ var (
 	_ displayable = (*userObject)(nil)
 )
 
-// usersDirectory lists the members. Dynamic directory: its children come from
-// the database.
+// usersDirectory lists the members. It is a dynamic directory, so its children
+// come from the database.
 type usersDirectory struct{}
 
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name string) (filesystemObject, error) {
-	// Confirm the account exists so navigation fails on a bad name; the object
-	// keeps only the username and reloads the profile when displayed.
+	// Confirm that the account exists, so that navigation fails on a bad name.
+	// The object keeps only the username and reloads the profile when it is
+	// displayed.
 	if _, err := fs.session.UserProfile(ctx, name); err != nil {
 		return nil, err
 	}
@@ -128,8 +129,9 @@ func (d usersDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]fi
 	return entries, nil
 }
 
-// userObject is one member: their room, and for the viewer their conversations.
-// Dynamic directory: its children come from the database.
+// userObject is one member. It holds the member's room and, if the member is
+// the viewer, their conversations. It is a dynamic directory, so its children
+// come from the database.
 type userObject struct {
 	username string
 }
@@ -253,8 +255,8 @@ func lookupIn(entries []filesystemEntry, name string) (filesystemObject, error) 
 	return nil, errNoEnt
 }
 
-// rootDirectory is the top of the tree. Static directory: its children are
-// fixed.
+// rootDirectory is the top of the tree. It is a static directory, so its
+// children are fixed.
 type rootDirectory struct {
 	currentUsername string
 }
@@ -275,9 +277,10 @@ func (r rootDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name st
 	return lookupIn(entries, name)
 }
 
-// roomObject is a member's personal room or the chat room; they are the same kind of
-// thing and differ only in their data. A room is a leaf: its items show in look
-// and show, and are used by name with examine and remove-item.
+// roomObject is a member's personal room or the chat room. Both are the same
+// kind of object and differ only in their data. A room is a leaf in the tree.
+// Its items appear in the output of look and show, and members refer to items
+// by name in examine and remove-item.
 type roomObject struct {
 	id int
 }
@@ -353,8 +356,8 @@ func (r roomObject) render(ctx context.Context, fs virtualFilesystem, withPermis
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
-// boardsDirectory lists the boards. Dynamic directory: its children come from
-// the database.
+// boardsDirectory lists the boards. It is a dynamic directory, so its children
+// come from the database.
 type boardsDirectory struct{}
 
 func (boardsDirectory) Commands() []command { return nil }
@@ -399,8 +402,8 @@ func (boardsDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]fil
 	return entries, nil
 }
 
-// boardObject is one board, holding its threads. Dynamic directory: its children
-// come from the database.
+// boardObject is one board, which holds its threads. It is a dynamic directory,
+// so its children come from the database.
 type boardObject struct {
 	id int
 }
@@ -538,8 +541,8 @@ func (t threadObject) Display(ctx context.Context, fs virtualFilesystem) (string
 }
 
 // messagesDirectory holds the viewer's own conversations, named by their IDs.
-// It exists only under the viewer's own user directory. Dynamic directory: its
-// children come from the database.
+// It exists only under the viewer's own user directory. It is a dynamic
+// directory, so its children come from the database.
 type messagesDirectory struct{}
 
 func (messagesDirectory) Commands() []command { return messagesDirectoryCommands() }
@@ -640,8 +643,8 @@ func (sh *shell) currentThread() (threadObject, bool) {
 	return thread, ok
 }
 
-// Resolve interprets paths by traversing directory-provided lookups. Relative
-// paths are anchored at the supplied path node; absolute paths start at root.
+// Resolve interprets a path by calling each directory's Lookup in turn. It
+// resolves a relative path from base and an absolute path from the root.
 func (fs virtualFilesystem) Resolve(ctx context.Context, base *pathNode, target string) (*pathNode, error) {
 	if target == "" {
 		return base, nil

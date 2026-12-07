@@ -6,9 +6,10 @@ import (
 	"text/tabwriter"
 )
 
-// columns lines up rows of cells, two spaces apart, and returns one line per
-// row. A row may have fewer cells than the others, such as a group heading in
-// help; it doesn't break the alignment of the rows around it.
+// columns aligns rows of cells into columns that are two spaces apart, and
+// returns one line for each row. A row can have fewer cells than the others,
+// such as a group heading in help, without breaking the alignment of the rows
+// around it.
 func columns(rows [][]string) []string {
 	if len(rows) == 0 {
 		return nil

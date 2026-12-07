@@ -9,7 +9,8 @@ import (
 )
 
 // access shows or changes the permissions of the current location. It knows
-// nothing about any particular type: the object says which permissions it has.
+// nothing about any particular type, because each object reports its own
+// permissions.
 func (sh *shell) access(ctx context.Context, args []string) {
 	object, ok := sh.location.object.(permissioned)
 	if !ok {
@@ -33,7 +34,7 @@ func (sh *shell) access(ctx context.Context, args []string) {
 	case "nobody", "only":
 		base = service.AudienceNobody
 	default:
-		sh.addOutput("Unknown audience " + word + "; use everyone, nobody, only, or everyone-except.")
+		sh.addOutput("Unknown audience " + word + ". Use everyone, nobody, only, or everyone-except.")
 		return
 	}
 	switch {

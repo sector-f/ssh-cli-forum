@@ -114,7 +114,7 @@ func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 	if conversation.Subject != "Dinner" {
 		t.Errorf("subject = %q, want Dinner", conversation.Subject)
 	}
-	if !strings.Contains(output, "Message sent. Conversation at /self/messages/4") {
+	if !strings.Contains(output, "Message sent. The conversation is at /self/messages/4.") {
 		t.Errorf("missing confirmation:\n%s", output)
 	}
 	if m.location.Path() != "/" {
@@ -124,7 +124,7 @@ func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 
 func TestMsgRejectsSelfAndUnknownUsers(t *testing.T) {
 	m := newConversationForum(t).model("alice")
-	// Nothing is typed: a refused command must not ask for anything.
+	// The test types nothing, because a refused command must not ask for input.
 	output := run(m, "msg alice") + run(m, "msg nobody")
 	if !strings.Contains(output, service.ErrConversationWithSelf.Error()) || !strings.Contains(output, service.ErrUserNotFound.Error()) {
 		t.Errorf("expected self and unknown-user errors:\n%s", output)
@@ -174,7 +174,7 @@ func TestReplyInsideConversationSendsToIt(t *testing.T) {
 		t.Fatalf("conversation 1 holds %q, want %q", got, want)
 	}
 
-	// Outside a conversation reply is not available.
+	// Outside a conversation, reply is not available.
 	run(m, "cd /")
 	if got := run(m, "reply"); !strings.Contains(got, "Unknown command") {
 		t.Fatalf("reply at the root printed %q, want it unknown", got)

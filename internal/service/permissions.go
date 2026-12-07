@@ -10,17 +10,18 @@ import (
 
 var ErrUnknownPermission = errors.New("unknown permission")
 
-// Audience is a rule's stance before its exceptions apply.
+// Audience is who a rule allows before its exceptions apply.
 type Audience int
 
 const (
 	AudienceEveryone Audience = iota // any active member
-	AudienceNobody                   // closed: only admins and a type's privileged party pass
+	AudienceNobody                   // only admins and the object's privileged party pass
 )
 
-// Rule says who an action is open to, besides admins and a type's privileged
-// party. The zero value is {AudienceEveryone, nil}, which is what a missing row
-// means: an object with no stored rule is open.
+// Rule says who may perform an action, in addition to admins and the object's
+// privileged party (such as a room's owner). The zero value is
+// {AudienceEveryone, nil}. The store returns the zero value when no row exists,
+// so an object with no stored rule is open to everyone.
 //
 //	everyone                -> {AudienceEveryone, nil}
 //	nobody                  -> {AudienceNobody,   nil}
@@ -56,13 +57,14 @@ var (
 	ThreadPost = Permission{"thread", "post", "Who may post in this thread"}
 )
 
-// What `access` lists for each type.
+// Permissions returns the permissions that `access` lists for an object of
+// this type.
 func (Room) Permissions() []Permission   { return []Permission{RoomEnter, RoomPlace} }
 func (Board) Permissions() []Permission  { return []Permission{BoardPost} }
 func (Thread) Permissions() []Permission { return []Permission{ThreadPost} }
 
-// PermissionSetting is the resolved form of one rule that the terminal sees:
-// usernames, never user IDs.
+// PermissionSetting is one rule in the form that the terminal shows, with
+// usernames instead of user IDs.
 type PermissionSetting struct {
 	Key    string
 	Label  string
@@ -70,9 +72,9 @@ type PermissionSetting struct {
 	Except []string
 }
 
-// check is the one decision: admins pass, a privileged party passes, otherwise
-// the stored rule decides, and deny is returned if it refuses. It loads the rule
-// itself, so it can't be skipped.
+// check makes every permission decision. It allows admins and the privileged
+// party. For anyone else, it loads the stored rule and returns deny if the rule
+// refuses the user. check loads the rule itself, so a caller cannot skip it.
 func (s *Session) check(ctx context.Context, p Permission, objectID int, user User, privileged bool, deny error) error {
 	if user.IsAdmin() || privileged {
 		return nil
@@ -87,10 +89,11 @@ func (s *Session) check(ctx context.Context, p Permission, objectID int, user Us
 	return deny
 }
 
-// The only callers of check: one wrapper per permission.
+// The functions below are the only callers of check, with one wrapper for each
+// permission.
 
-// canEnter reports whether user may step into the room. The chat room has no owner
-// (OwnerID 0), which no real user has.
+// canEnter reports whether user may step into the room. The chat room has no
+// owner, and its OwnerID of 0 matches no real user.
 func (s *Session) canEnter(ctx context.Context, user User, room Room) error {
 	return s.check(ctx, RoomEnter, room.ID, user, user.ID == room.OwnerID, ErrRoomEntryDenied)
 }
@@ -100,8 +103,9 @@ func (s *Session) canPlace(ctx context.Context, user User, room Room) error {
 	return s.check(ctx, RoomPlace, room.ID, user, user.ID == room.OwnerID, ErrRoomClosed)
 }
 
-// canPost reports whether user may post in the board. An archived board accepts
-// nothing, from administrators too; a closed board is administrators-only.
+// canPost reports whether user may post in the board. Nobody may post in an
+// archived board, including administrators, and only administrators may post in
+// a closed board.
 func (s *Session) canPost(ctx context.Context, user User, board Board) error {
 	if board.Status == BoardArchived {
 		return ErrBoardArchived
@@ -109,8 +113,8 @@ func (s *Session) canPost(ctx context.Context, user User, board Board) error {
 	return s.check(ctx, BoardPost, board.ID, user, false, ErrBoardClosed)
 }
 
-// canReply reports whether user may reply in the thread: the board's rule
-// applies as well as the thread's own.
+// canReply reports whether user may reply in the thread. It checks the board's
+// rule as well as the thread's own rule.
 func (s *Session) canReply(ctx context.Context, user User, thread Thread) error {
 	board, err := s.forum.store.GetBoardByID(ctx, thread.BoardID)
 	if err != nil {
@@ -169,7 +173,8 @@ func (s *Session) setRule(ctx context.Context, perms []Permission, objectID int,
 }
 
 // RoomPermissions lists a room's permissions and their current rules. Any
-// active member may read them; changing them needs the manage right.
+// active member may read them, but only a member with the manage right may
+// change them.
 func (s *Session) RoomPermissions(ctx context.Context, roomID int) ([]PermissionSetting, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
@@ -199,9 +204,10 @@ func (s *Session) SetRoomPermission(ctx context.Context, roomID int, key string,
 	if err := s.setRule(ctx, room.Permissions(), roomID, key, base, except); err != nil {
 		return err
 	}
-	// Move out anyone the new rule no longer lets in. Owners and administrators
-	// always pass, so they stay. This runs under admission so a JoinRoom can't
-	// slip in after the occupant list is read.
+	// Move out anyone whom the new rule no longer lets in. Owners and
+	// administrators always pass the rule, so they stay. This loop runs while
+	// holding admission, so a JoinRoom cannot add someone after the loop reads
+	// the occupant list.
 	var evict []int
 	for _, occupant := range s.forum.hub.Occupants(roomID) {
 		occupantUser, err := s.forum.store.GetUserByID(ctx, occupant.UserID)
@@ -217,7 +223,8 @@ func (s *Session) SetRoomPermission(ctx context.Context, roomID int, key string,
 }
 
 // BoardPermissions lists a board's permissions and their current rules. Any
-// active member may read them; changing them needs the manage right.
+// active member may read them, but only a member with the manage right may
+// change them.
 func (s *Session) BoardPermissions(ctx context.Context, boardID int) ([]PermissionSetting, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err

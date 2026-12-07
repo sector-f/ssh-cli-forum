@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// nextEvent waits for the next event on a subscription; the timeout only bounds a failure.
+// nextEvent waits for the next event on a subscription. The timeout only limits
+// how long a failing test waits.
 func nextEvent(t *testing.T, sub *Presence) RoomEvent {
 	t.Helper()
 	select {
@@ -147,7 +148,7 @@ func TestHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
 	carol := hub.Join(8, 3, "carol") // another room
 	defer carol.Leave()
 
-	hub.EvictUsers(7, []int{2, 3, 99}) // carol is in another room; 99 is absent
+	hub.EvictUsers(7, []int{2, 3, 99}) // carol is in another room, and user 99 is absent
 
 	if !channelClosed(t, bob) {
 		t.Error("bob's events channel is still open after eviction")

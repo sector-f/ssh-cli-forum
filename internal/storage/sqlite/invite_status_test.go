@@ -21,7 +21,7 @@ func TestInviteStatusAgreesWithRegistration(t *testing.T) {
 		name       string
 		setup      func(t *testing.T, s *Store, code string)
 		wantStatus string
-		wantErr    error // from CreateUser; nil means registration succeeds
+		wantErr    error // the error that CreateUser returns, or nil if registration succeeds
 	}{
 		{"available", func(t *testing.T, s *Store, code string) {
 			mustNoErr(t, s.CreateInvite(ctx, code, time.Now().Add(time.Hour)))

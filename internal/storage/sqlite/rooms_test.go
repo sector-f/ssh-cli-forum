@@ -49,7 +49,8 @@ func TestRoomPersistenceAndPermissions(t *testing.T) {
 		t.Fatal("present member did not receive its room message")
 	}
 
-	// Leaving ends the presence: it can no longer speak, and was not evicted.
+	// Leave ends the presence, so the presence can no longer speak, and Evicted
+	// reports false.
 	leaving, err := alice.JoinRoom(ctx, workshop.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,8 @@ func TestEveryMemberGetsARoomAndTheChatRoomExists(t *testing.T) {
 	defer store.Close()
 	ctx := context.Background()
 
-	// openTestStore inserts users after migrating, so the trigger made their rooms.
+	// openTestStore inserts users through insertUser, which creates each
+	// member's room.
 	room, err := store.GetUserRoom(ctx, "Bob")
 	if err != nil || room.Owner != "bob" || room.OwnerID != 2 {
 		t.Fatalf("bob's room = %+v, error = %v", room, err)
@@ -169,7 +171,7 @@ func TestEmoteReachesTheOthersInTheRoom(t *testing.T) {
 	if err := alicePresence.Emote(ctx, "  waves  "); err != nil {
 		t.Fatal(err)
 	}
-	// Events are buffered in order: bob arriving, then alice's emote.
+	// The hub buffers events in order: first bob's arrival, then alice's emote.
 	for _, presence := range []*service.Presence{alicePresence, bobPresence} {
 		var event service.RoomEvent
 		for event = range presence.Events {
@@ -182,7 +184,7 @@ func TestEmoteReachesTheOthersInTheRoom(t *testing.T) {
 		}
 	}
 
-	// An emote is checked like speech.
+	// Emote validates its text in the same way as Say.
 	for text, want := range map[string]error{
 		"   ":           service.ErrRoomMessageEmpty,
 		"waves\x1b[31m": service.ErrRoomMessageInvalid,

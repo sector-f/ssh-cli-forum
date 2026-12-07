@@ -216,9 +216,9 @@ func TestExecuteUsesAvailableHandlersAndPermissions(t *testing.T) {
 func TestExecuteDeniesUnauthorizedSubcommandsWithoutLeakingThem(t *testing.T) {
 	member := newTestForum(t, "alice").model("alice")
 
-	// A valid subcommand and a bogus one must be indistinguishable to someone who
-	// cannot use the parent command: both report permission denied, so the set of
-	// real subcommands is not enumerable.
+	// A valid subcommand and a bogus one must look the same to someone who
+	// cannot use the parent command. Both must report permission denied, so
+	// that such a member cannot list the real subcommands by guessing.
 	want := "Error: " + service.ErrPermissionDenied.Error()
 	for _, line := range []string{"board archive general", "board frobnicate", "board"} {
 		got := run(member, line)

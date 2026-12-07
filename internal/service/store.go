@@ -6,9 +6,9 @@ import (
 )
 
 // Store is everything the service needs from persistence. The store enforces
-// the invariants documented below atomically; the service validates input and
-// does not re-check them, so a store that skips one silently loses the guarantee
-// under concurrent callers.
+// the invariants documented below atomically. The service validates input but
+// does not re-check those invariants, so if a store skips one, concurrent
+// callers can silently break that guarantee.
 type Store interface {
 	// Accounts
 
@@ -97,9 +97,10 @@ type Store interface {
 	// member.
 	MarkConversationRead(ctx context.Context, userID, conversationID int) error
 
-	// ActivitySince counts what users other than userID did after since, leaving
-	// out deleted threads and replies. Conversations are the ones with unread
-	// messages for userID, whenever those were written.
+	// ActivitySince counts the threads and replies that users other than userID
+	// wrote after since, leaving out deleted threads and replies. It also counts
+	// the conversations in which userID has unread messages, regardless of when
+	// those messages were written.
 	ActivitySince(ctx context.Context, userID int, since time.Time) (Activity, error)
 	// GetConversation returns ErrConversationNotFound if the user is not a member.
 	GetConversation(ctx context.Context, userID, conversationID int) (Conversation, error)
@@ -108,10 +109,11 @@ type Store interface {
 
 	// Permissions
 
-	// Rule returns the stored rule for one permission of one object. A
-	// permission with no row is the zero Rule (everyone), not an error.
+	// Rule returns the stored rule for one permission of one object. If the
+	// permission has no row, Rule returns the zero Rule (everyone) instead of an
+	// error.
 	Rule(ctx context.Context, objectType string, objectID int, key string) (Rule, error)
 	// SetRule replaces the rule for one (objectType, objectID, permission). It is
-	// the only write path.
+	// the only way to write a rule.
 	SetRule(ctx context.Context, objectType string, objectID int, permission string, rule Rule) error
 }

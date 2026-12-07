@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// A new member's room starts closed to other people's items (CreateUser writes
-// that rule); the shared room has no rule, which means open to everyone.
+// A new member's room starts closed to other people's items, because CreateUser
+// writes that rule. The shared room has no rule, so it is open to everyone.
 func TestNewRoomsAreClosedToItemsAndTheChatRoomIsOpen(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

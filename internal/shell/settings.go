@@ -16,8 +16,8 @@ func (sh *shell) showSettings() {
 }
 
 func (sh *shell) writeBio(ctx context.Context) {
-	sh.addOutput("Write your bio. End with a line containing only '.'; an empty bio removes it. " +
-		"Type /cancel to keep the one you have.")
+	sh.addOutput("Write your bio. End it with a line that contains only '.'. " +
+		"Enter an empty bio to remove your current one, or type /cancel to keep it.")
 	bio, ok := sh.readBody()
 	if !ok {
 		sh.addOutput("Cancelled.")

@@ -30,7 +30,8 @@ func TestPermissionRulesRoundTrip(t *testing.T) {
 			t.Fatalf("Rule(%s) = %+v, %v, want %+v", permission, got, err, rule)
 		}
 	}
-	// A permission with no row is the zero rule: open to everyone.
+	// If a permission has no row, Rule returns the zero rule, which is open to
+	// everyone.
 	for _, other := range []struct {
 		objectType string
 		id         int
@@ -41,7 +42,8 @@ func TestPermissionRulesRoundTrip(t *testing.T) {
 		}
 	}
 
-	// SetRule replaces, including the exception list; repeated IDs are fine.
+	// SetRule replaces the whole rule, including the exception list, and accepts
+	// repeated IDs.
 	replacement := service.Rule{Base: service.AudienceNobody, Exceptions: []int{3, 3}}
 	if err := store.SetRule(ctx, "thing", 7, "only", replacement); err != nil {
 		t.Fatal(err)

@@ -49,8 +49,9 @@ func TestSuspendedMemberCannotUseRooms(t *testing.T) {
 	}
 }
 
-// TestRoomBuildingPermissions checks the permission table for items and descriptions
-// in a personal room (alice's, closed) and in the chat room (open, no owner).
+// TestRoomBuildingPermissions checks the permission table for items and
+// descriptions in alice's personal room, which is closed, and in the chat room,
+// which is open and has no owner.
 func TestRoomBuildingPermissions(t *testing.T) {
 	store := openTestStore(t)
 	defer store.Close()
@@ -93,7 +94,8 @@ func TestRoomBuildingPermissions(t *testing.T) {
 				}
 				check(t, "describe", session.SetRoomDescription(ctx, roomID, "New description."), expect.describe)
 
-				// An item created by a third party, in a room where that is possible.
+				// Check removal of an item that a third party placed, in rooms
+				// where a third party can place one.
 				placer := sessions["admin"]
 				if actor == "admin" {
 					placer = sessions["owner"]
@@ -148,8 +150,9 @@ func TestRoomHoldsAtMostFiftyItems(t *testing.T) {
 	}
 }
 
-// awaitClosed reports whether a subscription's events channel closes, draining
-// anything buffered first; the timeout only bounds a failure.
+// awaitClosed reports whether a subscription's events channel closes, after
+// draining anything buffered. The timeout only limits how long a failing test
+// waits.
 func awaitClosed(sub *service.Presence) bool {
 	timeout := time.After(2 * time.Second)
 	for {
@@ -219,10 +222,11 @@ func TestJoinRacingARoomCloseNeverLeavesTheMemberInside(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- owner.SetRoomPermission(ctx, room.ID, "enter", service.AudienceNobody, nil) }()
 
-	// Without the admission lock Alice finishes now, before Bob joins — the
-	// interleaving that used to leave Bob inside. With the lock she waits for
-	// Bob, so this times out and we release him anyway. The timeout can only
-	// hide the bug on a very slow machine; it can never fail a correct fix.
+	// Without the admission lock, Alice's close finishes now, before Bob joins,
+	// and that interleaving leaves Bob inside the room. With the lock, Alice's
+	// close waits for Bob, so this select times out and the test releases Bob
+	// anyway. On a very slow machine, the timeout could hide the bug, but it can
+	// never fail a correct implementation.
 	var closeErr error
 	closeDone := false
 	select {
@@ -333,7 +337,7 @@ func TestClosingARoomEvictsOccupantsWhoCanNoLongerEnter(t *testing.T) {
 		t.Errorf("admin's Say after closing entry: %v", err)
 	}
 
-	// The owner saw bob leave, and was not herself removed.
+	// The owner saw bob leave, and the server did not remove the owner.
 	sawLeave := false
 	timeout := time.After(2 * time.Second)
 	for !sawLeave {

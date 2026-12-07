@@ -117,7 +117,8 @@ func TestSessionRequiresAnActiveMember(t *testing.T) {
 		"no actor":  {forum.Session(0), service.ErrPermissionDenied},
 		"suspended": {forum.Session(2), service.ErrUserSuspended},
 	} {
-		// One read from each area: every method checks the actor first.
+		// Call one read method from each area, because every method checks the
+		// actor first.
 		reads := map[string]error{}
 		_, reads["profiles"] = test.session.ListUserProfiles(ctx)
 		_, reads["boards"] = test.session.ListBoards(ctx)

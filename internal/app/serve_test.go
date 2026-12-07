@@ -139,7 +139,7 @@ func TestTrackSessionsDoesNotRunAHandlerAfterClose(t *testing.T) {
 	}
 	ran = false
 	<-running.close()
-	handler(nil) // a late session; the middleware never touches it
+	handler(nil) // a late session, which the middleware never touches
 	if ran {
 		t.Error("the handler ran after close")
 	}

@@ -11,15 +11,15 @@ import (
 // noticeBuffer is how many notices can wait for a connection to read them.
 const noticeBuffer = 16
 
-// connections holds every open connection, by the member it belongs to.
+// connections holds every open connection, grouped by the member it belongs to.
 type connections struct {
 	mu     sync.Mutex
 	byUser map[int]map[*Connection]struct{}
 }
 
 // Connection is one open connection of a member. Notices delivers short
-// messages for the member until Close; a notice that would have to wait for a
-// full buffer is dropped.
+// messages for the member until Close is called. If the buffer is full, notify
+// drops the notice instead of waiting.
 type Connection struct {
 	Notices <-chan string
 
@@ -42,8 +42,8 @@ func (f *Forum) Connect(userID int) *Connection {
 	return c
 }
 
-// Close records that the connection ended, and closes Notices. Closing twice is
-// harmless.
+// Close records that the connection ended, and closes Notices. Calling Close
+// more than once is harmless.
 func (c *Connection) Close() {
 	registry := &c.forum.connections
 	registry.mu.Lock()
@@ -59,8 +59,8 @@ func (c *Connection) Close() {
 	close(c.notices)
 }
 
-// notify sends text to every connection of the member. A connection whose
-// buffer is full misses it.
+// notify sends text to every connection of the member. If a connection's
+// buffer is full, notify skips that connection.
 func (f *Forum) notify(userID int, text string) {
 	f.connections.mu.Lock()
 	defer f.connections.mu.Unlock()
@@ -89,15 +89,16 @@ func (f *Forum) connectedUserIDs() []int {
 	return ids
 }
 
-// OnlineMember is a connected member, and where in the forum they are standing.
+// OnlineMember describes a connected member and the rooms they are standing in.
 type OnlineMember struct {
 	Username string
-	Rooms    []Room // rooms the viewer may enter; empty if none
-	Private  bool   // standing in at least one room the viewer may not enter
+	Rooms    []Room // rooms that the viewer may enter, or empty if there are none
+	Private  bool   // true if the member is in at least one room that the viewer may not enter
 }
 
-// Online lists the connected members, sorted by username. A room the actor may
-// not enter is not named: it only sets Private.
+// Online lists the connected members, sorted by username. It does not name a
+// room that the actor may not enter. Instead, it sets Private for each member
+// who is in such a room.
 func (s *Session) Online(ctx context.Context) ([]OnlineMember, error) {
 	viewer, err := s.actor(ctx)
 	if err != nil {

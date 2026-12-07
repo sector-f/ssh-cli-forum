@@ -142,7 +142,8 @@ func TestAccessClosesARoom(t *testing.T) {
 	if got := bob.location.Path(); got != "/" {
 		t.Errorf("a refused cd moved the stranger to %s", got)
 	}
-	// The entry is still listed in the parent: listing it doesn't step onto it.
+	// The parent still lists the entry, because listing an entry does not enter
+	// it.
 	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room")
 
 	roomID := alice.roomIDAt(t, room)
@@ -241,7 +242,7 @@ func TestAccessOnly(t *testing.T) {
 	if got := run(admin, "access post only Carol ALICE carol"); got != want {
 		t.Errorf("access post only = %q, want %q", got, want)
 	}
-	// One unknown name rejects the whole change.
+	// If any name is unknown, access rejects the whole change.
 	expectOutput(t, "unknown name", run(admin, "access post only bob mallory"), "mallory: "+service.ErrUserNotFound.Error())
 	if got := run(admin, "access"); got != want {
 		t.Errorf("rule after a rejected change = %q, want %q", got, want)

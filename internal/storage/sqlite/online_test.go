@@ -57,7 +57,8 @@ func TestOnlineListsConnectedMembersAndWhereTheyStand(t *testing.T) {
 		return lines
 	}
 
-	// carol may not enter alice's room, so she is only told bob is somewhere private.
+	// carol may not enter alice's room, so Online tells carol only that bob is in
+	// a private room.
 	want := []string{"alice in Chat", "bob private", "Carol"}
 	if got := summary(carol); !reflect.DeepEqual(got, want) {
 		t.Errorf("carol sees %v, want %v", got, want)
@@ -183,7 +184,7 @@ func TestActivitySinceCountsWhatOthersDid(t *testing.T) {
 	must(err)
 	must(bob.SendMessage(ctx, talked, "Yes")) // counts
 	_, err = alice.StartConversation(ctx, "bob", "Quiet", "Anyone?")
-	must(err) // nobody answered: not counted
+	must(err) // nobody answered, so this does not count
 	_, err = bob.StartConversation(ctx, "admin", "Private", "Not alice's")
 	must(err)
 
@@ -198,7 +199,8 @@ func TestActivitySinceCountsWhatOthersDid(t *testing.T) {
 	if got, err := alice.ActivitySince(ctx, time.Time{}); err != nil || got != (service.Activity{}) {
 		t.Errorf("the zero time gave %+v, %v; want nothing", got, err)
 	}
-	// Threads and replies are counted by time; conversations by what is unread.
+	// ActivitySince counts threads and replies by time, and it counts
+	// conversations by whether they have unread messages.
 	if got, err := alice.ActivitySince(ctx, time.Now().Add(time.Hour)); err != nil || got != (service.Activity{Conversations: 2}) {
 		t.Errorf("a future time gave %+v, %v; want only the 2 unread conversations", got, err)
 	}

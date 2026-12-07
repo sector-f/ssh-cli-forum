@@ -80,16 +80,17 @@ func Run(ctx context.Context, cfg Config) error {
 	return nil
 }
 
-// newServer returns the SSH server that Run serves: authentication, and every
-// middleware in order.
+// newServer returns the SSH server that Run serves, configured with public-key
+// authentication and every middleware in order.
 func newServer(cfg Config, logger *zap.Logger, forum *service.Forum, running *sessions) (*ssh.Server, error) {
 	server, err := wish.NewServer(
 		wish.WithAddress(cfg.ListenAddress),
 		wish.WithHostKeyPath(cfg.HostKeyPath),
 		wish.WithPublicKeyAuth(authHandler(logger, forum)),
-		// wish runs middleware last to first: trackSessions, recoverPanics,
-		// activeterm, logging, signup, then the shell. Signup must run before the shell, because the
-		// shell would look up an account called "signup".
+		// wish runs middleware from last to first, so the order is trackSessions,
+		// recoverPanics, activeterm, logging, signup, and then the shell. Signup
+		// must run before the shell, because otherwise the shell would look up an
+		// account named "signup".
 		wish.WithMiddleware(
 			shellMiddleware(logger, forum),
 			signupMiddleware(logger, forum),
@@ -105,8 +106,9 @@ func newServer(cfg Config, logger *zap.Logger, forum *service.Forum, running *se
 	return server, nil
 }
 
-// sessions counts running session handlers. Once closed, it turns new ones
-// away, so shutdown waits for a set that can't grow.
+// sessions counts running session handlers. After close is called, sessions
+// turns away new handlers, so shutdown waits for a set of handlers that cannot
+// grow.
 type sessions struct {
 	mu      sync.Mutex
 	closed  bool
@@ -158,8 +160,8 @@ func trackSessions(running *sessions) wish.Middleware {
 	}
 }
 
-// recoverPanics ends a session that panics, and logs it, instead of letting the
-// panic stop the server.
+// recoverPanics recovers a panic in a session handler and logs it, so that the
+// panic ends only that session instead of stopping the server.
 func recoverPanics(logger *zap.Logger) wish.Middleware {
 	return func(next ssh.Handler) ssh.Handler {
 		return func(sess ssh.Session) {
@@ -285,7 +287,8 @@ func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error 
 	lastSeen, leave := recordVisit(sess.Context(), logger, forum, user.ID)
 	defer leave()
 	rl, err := newReadline(sess, &readline.Config{
-		// Only commands go in history, and only in memory: shell.Run saves them.
+		// shell.Run saves only commands to the history, and the history stays in
+		// memory.
 		HistoryLimit:           1000,
 		DisableAutoSaveHistory: true,
 	})
@@ -296,9 +299,10 @@ func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error 
 	return shell.Run(sess.Context(), rl, session, user, lastSeen, connection.Notices)
 }
 
-// recordVisit records that a member has connected. It returns when they were
-// last seen before, and a function that records that they have left. Failures
-// are logged: recording a visit must never stop a member from connecting.
+// recordVisit records that a member has connected. It returns the time the
+// member was last seen before this connection, and a function that records that
+// they have left. recordVisit logs failures instead of returning them, because a
+// failure to record a visit must never stop a member from connecting.
 func recordVisit(
 	ctx context.Context,
 	logger *zap.Logger,

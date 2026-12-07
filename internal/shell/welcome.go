@@ -17,7 +17,11 @@ func (sh *shell) welcome(ctx context.Context) {
 		sh.addOutput(sh.sinceLine(ctx))
 	}
 	if people := sh.chatOccupants(ctx); len(people) > 0 {
-		sh.addOutput("In /chat now: " + strings.Join(people, ", ") + ".")
+		verb := " are"
+		if len(people) == 1 {
+			verb = " is"
+		}
+		sh.addOutput(joinList(people) + verb + " in /chat now.")
 	}
 	sh.addOutput("Type 'help' to see what you can do.")
 }
@@ -45,8 +49,8 @@ func (sh *shell) sinceLine(ctx context.Context) string {
 	return "Since you were last here: " + joinList(parts) + "."
 }
 
-// chatOccupants lists the others in the chat room, or nobody if the member may
-// not enter it.
+// chatOccupants lists the other members in the chat room. It returns nobody if
+// the member may not enter the chat room.
 func (sh *shell) chatOccupants(ctx context.Context) []string {
 	if sh.session.CanEnterRoom(ctx, service.ChatRoomID) != nil {
 		return nil

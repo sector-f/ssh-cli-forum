@@ -28,7 +28,7 @@ var (
 )
 
 const (
-	// ChatRoomID is the shared room that belongs to nobody.
+	// ChatRoomID is the ID of the shared room, which belongs to nobody.
 	ChatRoomID = 1
 	// MaxItemsPerRoom caps how many items a room can hold.
 	MaxItemsPerRoom = 50
@@ -48,7 +48,8 @@ type Room struct {
 	CreatedAt   time.Time
 }
 
-// Title is the heading shown for the room: the chat room's name, or the owner's name.
+// Title returns the heading shown for the room. The heading is "Chat" for the
+// chat room, or the owner's name followed by "'s room" for a personal room.
 func (r Room) Title() string {
 	if r.ID == ChatRoomID {
 		return "Chat"
@@ -216,12 +217,12 @@ func (s *Session) Occupants(ctx context.Context, roomID int) ([]Occupant, error)
 	return s.forum.hub.Occupants(roomID), nil
 }
 
-// Presence is one terminal's membership of a room. Holding it means being in the
-// room. It ends when Leave is called, when the context passed to JoinRoom ends,
-// or when the occupant is evicted; Events is then closed.
+// Presence is one terminal's membership of a room. While a terminal holds a
+// Presence, its member is in the room. The presence ends when Leave is called or
+// when the hub evicts the occupant, and the hub then closes Events.
 type Presence struct {
 	Events    <-chan RoomEvent
-	Occupants []Occupant // who was present on arrival
+	Occupants []Occupant // the occupants who were present when the member arrived
 
 	session *Session
 	roomID  int
@@ -231,14 +232,14 @@ type Presence struct {
 	left    atomic.Bool
 }
 
-// Say speaks to everyone in the room. It fails with ErrPermissionDenied once the
-// presence has ended.
+// Say sends body to everyone in the room. It returns ErrPermissionDenied after
+// the presence has ended.
 func (p *Presence) Say(ctx context.Context, body string) error {
 	return p.speak(ctx, EventSay, body)
 }
 
 // Emote shows everyone in the room something the member does, such as "waves".
-// It checks the text like Say.
+// It validates the text in the same way as Say.
 func (p *Presence) Emote(ctx context.Context, action string) error {
 	return p.speak(ctx, EventEmote, action)
 }
@@ -270,14 +271,14 @@ func (p *Presence) speak(ctx context.Context, kind RoomEventKind, body string) e
 	return nil
 }
 
-// Leave ends the presence. Evicted then reports false.
+// Leave ends the presence. After Leave, Evicted reports false.
 func (p *Presence) Leave() {
 	p.left.Store(true)
 	p.cancel()
 }
 
-// Evicted reports whether the presence ended for any reason other than Leave. It
-// is meant to be asked once Events has closed.
+// Evicted reports whether the presence ended for any reason other than Leave.
+// Call it only after Events has closed.
 func (p *Presence) Evicted() bool { return !p.left.Load() }
 
 type Occupant struct {
@@ -307,12 +308,14 @@ type RoomEvent struct {
 type subscriber struct {
 	user   Occupant
 	events chan RoomEvent
-	// cancel ends this subscription. It is the same once-guarded closure
-	// returned to the subscriber, so the hub can end it too.
+	// cancel ends this subscription. The hub stores the same once-guarded
+	// closure that it returns to the subscriber, so both the subscriber and the
+	// hub can end the subscription.
 	cancel func()
 }
 
-// Hub maintains live room occupancy. Room state itself remains in storage.
+// Hub tracks who is in each room right now. The store holds the rooms
+// themselves.
 type Hub struct {
 	mu     sync.RWMutex
 	nextID uint64
@@ -323,8 +326,8 @@ func NewHub() *Hub {
 	return &Hub{rooms: make(map[int]map[uint64]subscriber)}
 }
 
-// Join adds a member to a room. The presence ends when Leave is called or the
-// room evicts the member, and in no other way.
+// Join adds a member to a room. The presence ends when Leave is called or when
+// the hub evicts the member, and it ends in no other way.
 func (h *Hub) Join(roomID int, userID int, username string) *Presence {
 	events := make(chan RoomEvent, eventBuffer)
 	var once sync.Once
@@ -363,9 +366,9 @@ func (h *Hub) Join(roomID int, userID int, username string) *Presence {
 	return &Presence{Events: events, Occupants: occupants, roomID: roomID, hub: h, subID: subID, cancel: cancel}
 }
 
-// EvictUsers removes the given users from a room, as if each had disconnected:
-// their subscriptions end, they stop receiving events, and a leave event is
-// published. Users not present are ignored.
+// EvictUsers removes the given users from a room as if each had disconnected.
+// It ends their subscriptions, so they stop receiving events, and it publishes a
+// leave event for each user. EvictUsers ignores users who are not in the room.
 func (h *Hub) EvictUsers(roomID int, userIDs []int) {
 	if len(userIDs) == 0 {
 		return
@@ -383,7 +386,7 @@ func (h *Hub) EvictUsers(roomID int, userIDs []int) {
 	}
 	h.mu.RUnlock()
 	for _, cancel := range cancels {
-		cancel() // takes the write lock itself; must not run under the RLock
+		cancel() // cancel takes the write lock, so it must not run while the read lock is held
 	}
 }
 

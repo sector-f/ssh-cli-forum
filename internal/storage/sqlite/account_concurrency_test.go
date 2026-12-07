@@ -134,9 +134,11 @@ func TestConcurrentRevokeVsRegister(t *testing.T) {
 
 	switch {
 	case revokeErr == nil && errors.Is(registerErr, service.ErrInviteRevoked):
-		// Revoke committed first; registration was correctly refused.
+		// The revoke committed first, so the store correctly refused the
+		// registration.
 	case registerErr == nil && errors.Is(revokeErr, service.ErrInviteRedeemed):
-		// Registration committed first; revoke was correctly refused.
+		// The registration committed first, so the store correctly refused the
+		// revoke.
 	default:
 		t.Fatalf("inconsistent outcome: revoke err = %v, register err = %v", revokeErr, registerErr)
 	}

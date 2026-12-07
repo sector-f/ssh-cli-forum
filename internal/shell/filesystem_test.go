@@ -369,7 +369,7 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 		name    string
 		path    string
 		want    error
-		message string // exact text; empty means "not checked"
+		message string // the exact text, or empty to skip the check
 	}{
 		{name: "missing static child", path: "/nope", want: errNoEnt, message: "/nope: no such file or directory"},
 		{name: "missing board", path: "/boards/missing", want: errNoEnt, message: "/boards/missing: no such file or directory"},

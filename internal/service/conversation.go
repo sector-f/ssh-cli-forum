@@ -41,8 +41,9 @@ type ConversationMessage struct {
 	PostedAt time.Time
 }
 
-// Conversations are looked up through the member's own membership, so other
-// people's conversations are not found. Administrators can't read them either.
+// The methods below look up each conversation through the member's own
+// membership, so they never find other members' conversations. Administrators
+// cannot read other members' conversations either.
 
 // StartConversation always creates a new conversation with the named member,
 // with body as its first message.
