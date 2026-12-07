@@ -249,8 +249,8 @@ func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error 
 	if err != nil {
 		return err
 	}
-	disconnect := forum.Connect(user.ID)
-	defer disconnect()
+	connection := forum.Connect(user.ID)
+	defer connection.Close()
 	lastSeen, leave := recordVisit(sess.Context(), logger, forum, user.ID)
 	defer leave()
 	rl, err := newReadline(sess, &readline.Config{
@@ -262,7 +262,7 @@ func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error 
 		return err
 	}
 	defer rl.Close()
-	return shell.Run(sess.Context(), rl, session, user, lastSeen)
+	return shell.Run(sess.Context(), rl, session, user, lastSeen, connection.Notices)
 }
 
 // recordVisit records that a member has connected. It returns when they were

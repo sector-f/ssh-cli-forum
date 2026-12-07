@@ -62,6 +62,7 @@ func Run(
 	session *service.Session,
 	user service.User,
 	lastSeen time.Time,
+	notices <-chan string,
 ) error {
 	sh := newShell(session, user, lastSeen)
 	sh.out, sh.events = rl, rl
@@ -78,6 +79,7 @@ func Run(
 		return err
 	}
 
+	go sh.printNotices(notices)
 	sh.serve(ctx, func(line string) { _ = rl.SaveToHistory(line) })
 	return nil
 }

@@ -24,7 +24,7 @@ type Forum struct {
 }
 
 func NewForum(store Store) *Forum {
-	return &Forum{store: store, hub: NewHub(), connections: connections{counts: make(map[int]int)}}
+	return &Forum{store: store, hub: NewHub(), connections: connections{byUser: make(map[int]map[*Connection]struct{})}}
 }
 
 // Authenticate checks a login's key. An unknown user or a wrong key is

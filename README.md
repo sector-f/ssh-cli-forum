@@ -163,7 +163,7 @@ cd /self/messages/3
 reply
 ```
 
-`show /self/messages` lists your conversations, most recently active first. A `*` before the ID marks a conversation with messages you haven't read. `show` on a conversation marks it read; sending a message doesn't. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation.
+`show /self/messages` lists your conversations, most recently active first. A `*` before the ID marks a conversation with messages you haven't read. `show` on a conversation marks it read; sending a message doesn't. Inside a conversation, `reply` adds a message. From `/self/messages` you can also run `reply <id>` without opening the conversation. When someone writes to you while you are connected, the shell tells you on every connection you have, for example `* bob sent you a message: /self/messages/3`.
 
 ### Rooms
 

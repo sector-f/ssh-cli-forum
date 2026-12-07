@@ -139,6 +139,19 @@ func (s *Store) ListConversationMessages(ctx context.Context, conversationID int
 	return messages, rows.Err()
 }
 
+// OtherConversationMember returns the ID of the member of the conversation who
+// is not userID.
+func (s *Store) OtherConversationMember(ctx context.Context, conversationID, userID int) (int, error) {
+	var other int
+	err := s.db.QueryRowContext(ctx,
+		"SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ?",
+		conversationID, userID).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, service.ErrConversationNotFound
+	}
+	return other, err
+}
+
 // MarkConversationRead sets the user's last read message in the conversation to
 // its newest one.
 func (s *Store) MarkConversationRead(ctx context.Context, userID, conversationID int) error {

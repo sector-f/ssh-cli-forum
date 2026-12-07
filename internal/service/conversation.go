@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -71,7 +72,17 @@ func (s *Session) StartConversation(ctx context.Context, otherUsername, subject,
 	if err := validateBody(body); err != nil {
 		return 0, err
 	}
-	return s.forum.store.CreateConversation(ctx, subject, body, user.ID, other.ID)
+	id, err := s.forum.store.CreateConversation(ctx, subject, body, user.ID, other.ID)
+	if err != nil {
+		return 0, err
+	}
+	s.forum.notify(other.ID, messageNotice(user.Username, id))
+	return id, nil
+}
+
+// messageNotice is what a member is told when someone writes to them.
+func messageNotice(from string, conversationID int) string {
+	return fmt.Sprintf("%s sent you a message: /self/messages/%d", from, conversationID)
 }
 
 func (s *Session) ListConversations(ctx context.Context) ([]ConversationListing, error) {
@@ -106,7 +117,15 @@ func (s *Session) SendMessage(ctx context.Context, conversationID int, body stri
 	if err := validateBody(body); err != nil {
 		return err
 	}
-	return s.forum.store.CreateConversationMessage(ctx, conversation.ID, user.ID, body)
+	other, err := s.forum.store.OtherConversationMember(ctx, conversation.ID, user.ID)
+	if err != nil {
+		return err
+	}
+	if err := s.forum.store.CreateConversationMessage(ctx, conversation.ID, user.ID, body); err != nil {
+		return err
+	}
+	s.forum.notify(other, messageNotice(user.Username, conversation.ID))
+	return nil
 }
 
 // MarkConversationRead records that the actor has read every message in the

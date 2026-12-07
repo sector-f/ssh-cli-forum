@@ -219,6 +219,13 @@ func (sh *shell) watch(p *service.Presence, self int, done chan<- struct{}) {
 	}
 }
 
+// printNotices prints each notice the member is sent, until the channel closes.
+func (sh *shell) printNotices(notices <-chan string) {
+	for notice := range notices {
+		writeLines(sh.events, "* "+cleanTerminalText(notice))
+	}
+}
+
 // printEvent shows a room event to the member whose ID is self.
 func (sh *shell) printEvent(event service.RoomEvent, self int) {
 	switch event.Kind {

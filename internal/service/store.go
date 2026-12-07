@@ -88,6 +88,10 @@ type Store interface {
 	CreateConversation(ctx context.Context, subject, body string, startedBy, otherUserID int) (int, error)
 	ListUserConversations(ctx context.Context, userID int) ([]ConversationListing, error)
 
+	// OtherConversationMember returns the ID of the member of the conversation who
+	// is not userID.
+	OtherConversationMember(ctx context.Context, conversationID, userID int) (int, error)
+
 	// MarkConversationRead sets the user's last read message in the conversation to
 	// its newest one. It returns ErrConversationNotFound if the user is not a
 	// member.

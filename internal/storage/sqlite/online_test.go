@@ -19,7 +19,7 @@ func TestOnlineListsConnectedMembersAndWhereTheyStand(t *testing.T) {
 	alice, bob, carol := forum.Session(1), forum.Session(2), forum.Session(4)
 
 	for _, id := range []int{1, 2, 4} {
-		defer forum.Connect(id)()
+		defer forum.Connect(id).Close()
 	}
 	// dave never connects. alice is in the chat room. bob is in alice's room, which
 	// only bob may enter.
@@ -93,12 +93,12 @@ func TestConnectCountsEveryConnectionOfAMember(t *testing.T) {
 	if got := names(); got != 1 {
 		t.Errorf("%d members online with two connections of bob's, want 1", got)
 	}
-	first()
-	first() // closing twice must not close the second connection
+	first.Close()
+	first.Close() // closing twice must not close the second connection
 	if got := names(); got != 1 {
 		t.Errorf("%d members online while bob has one connection left, want 1", got)
 	}
-	second()
+	second.Close()
 	if got := names(); got != 0 {
 		t.Errorf("%d members online after bob's connections closed, want 0", got)
 	}
@@ -132,11 +132,11 @@ func TestProfilesSayWhetherAMemberIsOnline(t *testing.T) {
 	if single, listed := online(); single || listed {
 		t.Fatalf("alice is online before connecting: profile %t, list %t", single, listed)
 	}
-	disconnect := forum.Connect(1)
+	connection := forum.Connect(1)
 	if single, listed := online(); !single || !listed {
 		t.Errorf("alice is not online while connected: profile %t, list %t", single, listed)
 	}
-	disconnect()
+	connection.Close()
 	if single, listed := online(); single || listed {
 		t.Errorf("alice is still online after disconnecting: profile %t, list %t", single, listed)
 	}

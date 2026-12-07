@@ -84,7 +84,7 @@ func (f testForum) model(username string) *shell {
 		f.t.Fatal(err)
 	}
 	// runShell registers each connection the same way.
-	f.t.Cleanup(f.forum.Connect(user.ID))
+	f.t.Cleanup(f.forum.Connect(user.ID).Close)
 	m := newShell(session, user, time.Time{})
 	m.out, m.events = &syncBuffer{}, &syncBuffer{}
 	m.readLine = typing()
