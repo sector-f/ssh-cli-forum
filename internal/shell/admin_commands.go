@@ -6,10 +6,6 @@ import (
 	"time"
 )
 
-func (sh *shell) listAdminBoards() {
-	sh.listLocation([]string{"/boards"})
-}
-
 func (sh *shell) createAdminBoard(args []string) {
 	description := ""
 	if len(args) > 2 {

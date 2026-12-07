@@ -111,8 +111,8 @@ func (sh *shell) moveOutOfEvictedRoom() {
 	if evicted == nil || evicted != sh.presence {
 		return
 	}
-	if node, ok := sh.currentRoomNode(); ok && node.Parent() != nil {
-		sh.location = node.Parent()
+	if _, ok := sh.currentRoom(); ok && sh.location.Parent() != nil {
+		sh.location = sh.location.Parent()
 	}
 	sh.roomID = 0
 	sh.presence = nil

@@ -37,35 +37,22 @@ func roomCommands() []command {
 		{
 			Name: "examine", Group: "Room",
 			Description: "Read an item's description.",
-			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeCurrentRoomDirectory("items"))},
+			Arguments:   []commandArgument{argument("item", "Item to examine.").completedBy(completeRoomItems)},
 			Handler:     commandCall(func(sh *shell, args []string) { sh.examineItem(args) }),
 		},
 		{
 			Name: "remove-item", Group: "Room",
 			Description: "Remove an item you placed, or any item in a room you own.",
-			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeCurrentRoomDirectory("items"))},
+			Arguments:   []commandArgument{argument("item", "Item to remove.").completedBy(completeRoomItems)},
 			Handler:     commandCall(func(sh *shell, args []string) { sh.removeItem(args) }),
 		},
 	}
 }
 
-// currentRoomNode walks up from the current location to the node of the room
-// the member is in.
-func (sh *shell) currentRoomNode() (*pathNode, bool) {
-	for node := sh.currentLocation(); node != nil; node = node.Parent() {
-		if _, ok := node.object.(roomObject); ok {
-			return node, true
-		}
-	}
-	return nil, false
-}
-
+// currentRoom returns the room the member is standing in.
 func (sh *shell) currentRoom() (roomObject, bool) {
-	node, ok := sh.currentRoomNode()
-	if !ok {
-		return roomObject{}, false
-	}
-	return node.object.(roomObject), true
+	room, ok := sh.currentLocation().object.(roomObject)
+	return room, ok
 }
 
 // requireRoom returns the current room, or reports why none is usable and

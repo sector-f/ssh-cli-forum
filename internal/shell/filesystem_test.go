@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -354,10 +355,10 @@ func TestUserDisplayShowsNeverWhenNeverSeen(t *testing.T) {
 }
 
 func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
-	f := newTestForum(t, "alice")
+	f := newTestForum(t, "alice", "bob")
+	_, threadID := addBoard(t, f, 1, 0)
+	thread := "/boards/general/" + strconv.Itoa(threadID)
 	alice := f.model("alice")
-	run(alice, "cd /chat")
-	run(alice, "place-item lamp A lamp.")
 	fs := virtualFilesystem{model: alice, root: alice.filesystemRoot}
 
 	tests := []struct {
@@ -368,10 +369,11 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 	}{
 		{name: "missing static child", path: "/nope", want: errNoEnt, message: "/nope: no such file or directory"},
 		{name: "missing board", path: "/boards/missing", want: errNoEnt, message: "/boards/missing: no such file or directory"},
+		{name: "missing thread", path: "/boards/general/999", want: errNoEnt},
 		{name: "missing user", path: "/users/missing", want: errNoEnt},
 		{name: "missing child of a member", path: "/users/alice/nope", want: errNoEnt},
-		{name: "missing item", path: "/chat/items/missing", want: errNoEnt},
-		{name: "through a leaf", path: "/chat/items/lamp/x", want: errNotDir, message: "/chat/items/lamp: not a directory"},
+		{name: "through a thread", path: thread + "/x", want: errNotDir, message: thread + ": not a directory"},
+		{name: "through a room", path: "/chat/x", want: errNotDir, message: "/chat: not a directory"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -386,7 +388,7 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 	}
 
 	t.Run("children of a leaf", func(t *testing.T) {
-		leaf, err := fs.Resolve(fs.root, "/chat/items/lamp")
+		leaf, err := fs.Resolve(fs.root, thread)
 		check(t, err)
 		if _, err := fs.Children(leaf); !errors.Is(err, errNotDir) {
 			t.Fatalf("Children(leaf) error = %v, want %v", err, errNotDir)
@@ -395,7 +397,7 @@ func TestResolveReportsENOENTAndENOTDIR(t *testing.T) {
 
 	t.Run("other lookup error", func(t *testing.T) {
 		check(t, f.store.Close())
-		_, err := fs.Resolve(fs.root, "/chat/items/lamp")
+		_, err := fs.Resolve(fs.root, "/boards/general")
 		if err == nil || errors.Is(err, errNoEnt) {
 			t.Fatalf("a failed lookup was reported as %v, want a real error", err)
 		}

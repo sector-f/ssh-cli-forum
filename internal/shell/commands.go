@@ -151,7 +151,6 @@ func commandRegistry() []command {
 			Name: "board", Group: "Administration", AdminOnly: true,
 			Description: "Manage forum boards.",
 			Subcommands: []command{
-				{Name: "list", Description: "List boards.", Handler: commandCallNoArgs(func(sh *shell) { sh.listAdminBoards() })},
 				{Name: "create", Description: "Create a board.", Arguments: []commandArgument{argument("slug", "Unique board slug."), argument("name", "Display name."), optionalVariadicArgument("description", "Board description.")}, Handler: commandCall(func(sh *shell, args []string) { sh.createAdminBoard(args) })},
 				{Name: "archive", Description: "Archive a board.", Arguments: []commandArgument{argument("slug", "Board slug.").completedBy(completeDirectory("/boards"))}, Handler: commandCall(func(sh *shell, args []string) { sh.archiveAdminBoard(args) })},
 			},
@@ -249,20 +248,9 @@ func (sh *shell) commandAllowed(cmd command) bool {
 	return !cmd.AdminOnly || sh.user.IsAdmin()
 }
 
-// contextSpecificCommands returns commands supplied by the current location
-// and any ancestors that explicitly propagate commands to their children.
+// contextSpecificCommands returns the commands supplied by the current location.
 func (sh *shell) contextSpecificCommands() []command {
-	var commands []command
-	var ancestors []*pathNode
-	for node := sh.currentLocation().Parent(); node != nil; node = node.Parent() {
-		ancestors = append(ancestors, node)
-	}
-	for i := len(ancestors) - 1; i >= 0; i-- {
-		if provider, ok := ancestors[i].object.(inheritedCommandProvider); ok {
-			commands = mergeScopedCommands(commands, provider.InheritedCommands())
-		}
-	}
-	return mergeScopedCommands(commands, sh.currentLocation().object.Commands())
+	return sh.currentLocation().object.Commands()
 }
 
 func (sh *shell) contextCommands() []command {

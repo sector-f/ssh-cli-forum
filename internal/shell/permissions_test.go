@@ -143,7 +143,7 @@ func TestAccessClosesARoom(t *testing.T) {
 		t.Errorf("a refused cd moved the stranger to %s", got)
 	}
 	// The entry is still listed in the parent: listing it doesn't step onto it.
-	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room/")
+	expectOutput(t, "ls of the parent", run(bob, "ls /users/alice"), "room")
 
 	roomID := alice.roomIDAt(t, room)
 	if _, err := bob.session.JoinRoom(bob.ctx, roomID); !errors.Is(err, service.ErrRoomEntryDenied) {
