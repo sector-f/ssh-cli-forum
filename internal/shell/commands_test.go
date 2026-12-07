@@ -425,3 +425,26 @@ func TestHelpLinesUpEveryDescription(t *testing.T) {
 		t.Errorf("a long usage is not followed by two spaces:\n%s", help)
 	}
 }
+
+func TestInviteListShowsExpiryOnlyForUsableInvites(t *testing.T) {
+	admin := newTestForum(t, "alice").model("admin")
+	if got := run(admin, "invite create"); !strings.Contains(got, "Invitation created: ") {
+		t.Fatalf("invite create printed %q", got)
+	}
+	var available, redeemed string
+	for _, line := range strings.Split(run(admin, "invite list"), "\n") {
+		switch {
+		case strings.Contains(line, "available"):
+			available = line
+		case strings.Contains(line, "redeemed by alice"):
+			redeemed = line
+		}
+	}
+	// An expiry ends in a time of day, such as 14:05.
+	if !strings.Contains(available, ":") {
+		t.Errorf("an available invitation shows no expiry: %q", available)
+	}
+	if redeemed == "" || strings.Contains(redeemed, ":") {
+		t.Errorf("a redeemed invitation is missing or shows an expiry: %q", redeemed)
+	}
+}

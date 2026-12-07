@@ -220,7 +220,7 @@ Administrator accounts have additional commands in the SSH interface:
 | `board create <slug> <name> [description]` | Create a board. |
 | `board archive <slug>` | Archive a board. |
 | `invite create [duration]` | Create an invitation. The default duration is seven days. |
-| `invite list` | List invitation codes and their status. |
+| `invite list` | List invitation codes and their status, with an expiry for those that can still be used. |
 | `invite revoke <code>` | Revoke an invitation. |
 | `users` | List member accounts. |
 | `user suspend <username>` | Suspend an account. The member is disconnected at their next command. |

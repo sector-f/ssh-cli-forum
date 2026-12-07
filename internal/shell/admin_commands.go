@@ -31,11 +31,19 @@ func (sh *shell) listAdminInvites() {
 		sh.fail(err)
 		return
 	}
+	if len(invites) == 0 {
+		sh.addOutput("No invitations.")
+		return
+	}
+	now := time.Now()
 	rows := [][]string{{"CODE", "STATUS", "EXPIRES"}}
 	for _, invite := range invites {
-		rows = append(rows, []string{
-			invite.Code, invite.StatusAt(time.Now()), invite.ExpiresAt.Format("2006-01-02 15:04"),
-		})
+		// An expiry means something only while the invitation can still be used.
+		expires := ""
+		if invite.RedeemableAt(now) == nil {
+			expires = invite.ExpiresAt.Format("2006-01-02 15:04")
+		}
+		rows = append(rows, []string{invite.Code, invite.StatusAt(now), expires})
 	}
 	sh.writeColumns(rows)
 }
