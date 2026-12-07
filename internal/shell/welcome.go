@@ -45,8 +45,8 @@ func (sh *shell) sinceLine(ctx context.Context) string {
 	return "Since you were last here: " + joinList(parts) + "."
 }
 
-// chatOccupants lists who is in the chat room, or nobody if the member may not
-// enter it.
+// chatOccupants lists the others in the chat room, or nobody if the member may
+// not enter it.
 func (sh *shell) chatOccupants(ctx context.Context) []string {
 	if sh.session.CanEnterRoom(ctx, service.ChatRoomID) != nil {
 		return nil
@@ -55,9 +55,11 @@ func (sh *shell) chatOccupants(ctx context.Context) []string {
 	if err != nil {
 		return nil
 	}
-	names := make([]string, len(occupants))
-	for i, occupant := range occupants {
-		names[i] = occupant.Username
+	var names []string
+	for _, occupant := range occupants {
+		if occupant.UserID != sh.user.ID {
+			names = append(names, occupant.Username)
+		}
 	}
 	return names
 }

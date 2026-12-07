@@ -40,7 +40,7 @@ func TestWelcomeSaysWhatIsNewAndWhoIsInChat(t *testing.T) {
 
 	want := "Welcome back, carol.\n" +
 		"Since you were last here: 1 new thread, 1 reply, and 1 conversation with new messages.\n" +
-		"In /chat now: bob, carol.\n" +
+		"In /chat now: bob.\n" +
 		"Type 'help' to see what you can do."
 	if got := welcomeFor(f.model("carol"), time.Unix(1, 0)); got != want {
 		t.Errorf("welcome =\n%s\nwant\n%s", got, want)
@@ -56,6 +56,26 @@ func TestWelcomeLeavesOutRoomsTheMemberMayNotEnter(t *testing.T) {
 
 	want := "Welcome back, alice.\nNothing new since you were last here.\nType 'help' to see what you can do."
 	if got := welcomeFor(f.model("alice"), time.Now().Add(time.Hour)); got != want {
+		t.Errorf("welcome =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestWelcomeDoesNotListTheMemberInChat(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	alice, bob := f.model("alice"), f.model("bob")
+	run(bob, "cd /chat") // bob's first connection
+	run(alice, "cd /chat")
+
+	// bob's second connection hears about alice, and not about himself.
+	want := "Welcome, bob.\nIn /chat now: alice.\nType 'help' to see what you can do."
+	if got := welcomeFor(f.model("bob"), time.Time{}); got != want {
+		t.Errorf("welcome =\n%s\nwant\n%s", got, want)
+	}
+
+	// With alice gone, only bob's own first connection is there: nobody to name.
+	run(alice, "cd /")
+	want = "Welcome, bob.\nType 'help' to see what you can do."
+	if got := welcomeFor(f.model("bob"), time.Time{}); got != want {
 		t.Errorf("welcome =\n%s\nwant\n%s", got, want)
 	}
 }
