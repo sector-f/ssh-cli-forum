@@ -139,7 +139,7 @@ func TestAccessClosesARoom(t *testing.T) {
 	for _, line := range []string{"cd " + room, "cd " + room + "/items", "ls " + room, "show " + room} {
 		expectOutput(t, "stranger's "+line, run(bob, line), service.ErrRoomEntryDenied.Error())
 	}
-	if got := bob.currentLocation().Path(); got != "/" {
+	if got := bob.location.Path(); got != "/" {
 		t.Errorf("a refused cd moved the stranger to %s", got)
 	}
 	// The entry is still listed in the parent: listing it doesn't step onto it.
@@ -155,7 +155,7 @@ func TestAccessClosesARoom(t *testing.T) {
 
 	run(alice, "access enter everyone")
 	run(bob, "cd "+room)
-	if got := bob.currentLocation().Path(); got != room {
+	if got := bob.location.Path(); got != room {
 		t.Errorf("after reopening, stranger is at %s, want %s", got, room)
 	}
 	expectOutput(t, "visitor setting a rule", run(bob, "access enter nobody"), service.ErrPermissionDenied.Error())
@@ -179,7 +179,7 @@ func TestChatRoomEntry(t *testing.T) {
 
 func (sh *shell) roomIDAt(t *testing.T, path string) int {
 	t.Helper()
-	node, err := sh.fs.Resolve(context.Background(), sh.currentLocation(), path)
+	node, err := sh.fs.Resolve(context.Background(), sh.location, path)
 	if err != nil {
 		t.Fatal(err)
 	}

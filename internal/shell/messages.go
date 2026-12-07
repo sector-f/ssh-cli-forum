@@ -30,14 +30,11 @@ func messagesDirectoryCommands() []command {
 }
 
 func completeCurrentDirectory(ctx context.Context, sh *shell, preceding []string, prefix string) ([]completionCandidate, error) {
-	return completeDirectory(sh.currentLocation().Path())(ctx, sh, preceding, prefix)
+	return completeDirectory(sh.location.Path())(ctx, sh, preceding, prefix)
 }
 
 func (sh *shell) currentConversation() (conversationObject, bool) {
-	if sh.currentLocation().object == nil {
-		return conversationObject{}, false
-	}
-	conversation, ok := sh.currentLocation().object.(conversationObject)
+	conversation, ok := sh.location.object.(conversationObject)
 	return conversation, ok
 }
 
@@ -86,7 +83,7 @@ func (sh *shell) startConversationReplyInCurrent(ctx context.Context) {
 // just its ID. Resolving through the filesystem applies the same visibility
 // rules as cd, so a conversation that is not listed here cannot be replied to.
 func (sh *shell) startConversationReplyTo(ctx context.Context, path string) {
-	target, err := sh.fs.Resolve(ctx, sh.currentLocation(), path)
+	target, err := sh.fs.Resolve(ctx, sh.location, path)
 	if err != nil {
 		sh.fail(err)
 		return

@@ -52,7 +52,7 @@ func roomCommands() []command {
 
 // currentRoom returns the room the member is standing in.
 func (sh *shell) currentRoom() (roomObject, bool) {
-	room, ok := sh.currentLocation().object.(roomObject)
+	room, ok := sh.location.object.(roomObject)
 	return room, ok
 }
 
@@ -68,9 +68,8 @@ func (sh *shell) requireRoom() (roomObject, bool) {
 }
 
 func (sh *shell) lookRoom(ctx context.Context) {
-	room, ok := sh.currentRoom()
+	room, ok := sh.requireRoom()
 	if !ok {
-		sh.addOutput("You are not in a room.")
 		return
 	}
 	content, err := room.render(ctx, sh.fs, false)

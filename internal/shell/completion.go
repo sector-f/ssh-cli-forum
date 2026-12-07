@@ -117,7 +117,7 @@ func commandArgumentAt(cmd command, position int) (commandArgument, bool) {
 
 func completeFilesystemPaths(ctx context.Context, sh *shell, _ []string, prefix string) ([]completionCandidate, error) {
 	fs := sh.fs
-	parent := sh.currentLocation()
+	parent := sh.location
 	directoryPart := ""
 	if slash := strings.LastIndex(prefix, "/"); slash >= 0 {
 		directoryPart = prefix[:slash+1]
@@ -264,7 +264,7 @@ func matchingCompletionCandidates(candidates []completionCandidate, prefix strin
 // completePermissionKeys offers the permissions of the current location, if it
 // has any.
 func completePermissionKeys(ctx context.Context, sh *shell, _ []string, _ string) ([]completionCandidate, error) {
-	object, ok := sh.currentLocation().object.(permissioned)
+	object, ok := sh.location.object.(permissioned)
 	if !ok {
 		return nil, nil
 	}

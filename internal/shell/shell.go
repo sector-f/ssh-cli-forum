@@ -132,7 +132,7 @@ func cleanTerminalText(value string) string {
 }
 
 func (sh *shell) prompt() string {
-	return sh.user.Username + "@community:" + sh.currentLocation().Path() + "> "
+	return sh.user.Username + "@community:" + sh.location.Path() + "> "
 }
 
 // addOutput prints text, one line at a time.
@@ -343,9 +343,9 @@ func (sh *shell) writeCommandHelp(cmd command, prefix string) {
 }
 
 func (sh *shell) listLocation(ctx context.Context, args []string) {
-	target := sh.currentLocation()
+	target := sh.location
 	if len(args) == 1 {
-		resolved, err := sh.fs.Resolve(ctx, sh.currentLocation(), args[0])
+		resolved, err := sh.fs.Resolve(ctx, sh.location, args[0])
 		if err != nil {
 			sh.fail(err)
 			return
@@ -399,9 +399,9 @@ func (sh *shell) showCurrent(ctx context.Context) {
 }
 
 func (sh *shell) showLocation(ctx context.Context, args []string) {
-	target := sh.currentLocation()
+	target := sh.location
 	if len(args) == 1 {
-		resolved, err := sh.fs.Resolve(ctx, sh.currentLocation(), args[0])
+		resolved, err := sh.fs.Resolve(ctx, sh.location, args[0])
 		if err != nil {
 			sh.fail(err)
 			return
@@ -431,7 +431,7 @@ func (sh *shell) changeDirectory(ctx context.Context, args []string) {
 	if len(args) > 0 {
 		target = args[0]
 	}
-	node, err := sh.fs.Resolve(ctx, sh.currentLocation(), target)
+	node, err := sh.fs.Resolve(ctx, sh.location, target)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -503,7 +503,7 @@ func (sh *shell) startNewThread(ctx context.Context) {
 		return
 	}
 	sh.addOutput(fmt.Sprintf("Thread created: #%d", threadID))
-	target, err := sh.fs.Resolve(ctx, sh.currentLocation(), strconv.Itoa(threadID))
+	target, err := sh.fs.Resolve(ctx, sh.location, strconv.Itoa(threadID))
 	if err != nil {
 		sh.fail(err)
 		return
@@ -555,7 +555,7 @@ func (sh *shell) deleteOwnThread(ctx context.Context, args []string) {
 	}
 	sh.addOutput("Thread deleted.")
 	if current, ok := sh.currentThread(); ok && current.id == id {
-		sh.location = sh.currentLocation().Parent()
+		sh.location = sh.location.Parent()
 	}
 }
 

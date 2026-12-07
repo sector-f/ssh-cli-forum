@@ -117,8 +117,8 @@ func TestMsgStartsConversationWithoutMovingTheUser(t *testing.T) {
 	if !strings.Contains(output, "Message sent. Conversation at /self/messages/4") {
 		t.Errorf("missing confirmation:\n%s", output)
 	}
-	if m.currentLocation().Path() != "/" {
-		t.Errorf("user moved to %s", m.currentLocation().Path())
+	if m.location.Path() != "/" {
+		t.Errorf("user moved to %s", m.location.Path())
 	}
 }
 
@@ -206,8 +206,8 @@ func TestReplyByIDFromMessagesDirectoryDoesNotMoveTheUser(t *testing.T) {
 	if got, want := conversationMessages(t, m, 3), []string{"Lunch again?", "Sounds good."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation 3 holds %q, want %q", got, want)
 	}
-	if m.currentLocation().Path() != "/self/messages" {
-		t.Errorf("location = %s", m.currentLocation().Path())
+	if m.location.Path() != "/self/messages" {
+		t.Errorf("location = %s", m.location.Path())
 	}
 	if !strings.Contains(output, "Reply sent to conversation 3.") {
 		t.Errorf("missing confirmation:\n%s", output)
@@ -233,8 +233,8 @@ func TestReplyInsideConversationStillShowsIt(t *testing.T) {
 	if !strings.Contains(output, "Reply sent.") || !strings.Contains(output, "Fancy lunch?") {
 		t.Errorf("expected confirmation and the conversation:\n%s", output)
 	}
-	if m.currentLocation().Path() != "/self/messages/1" {
-		t.Errorf("location = %s", m.currentLocation().Path())
+	if m.location.Path() != "/self/messages/1" {
+		t.Errorf("location = %s", m.location.Path())
 	}
 }
 

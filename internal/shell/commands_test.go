@@ -247,8 +247,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("ls at root = %q, want immediate boards/, users/, chat, and self/ entries", got)
 	}
 
-	if got := run(member, "cd /boards"); got != "" || member.currentLocation().Path() != "/boards" {
-		t.Fatalf("cd should only change location: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd /boards"); got != "" || member.location.Path() != "/boards" {
+		t.Fatalf("cd should only change location: output=%q path=%q", got, member.location.Path())
 	}
 	if got := run(member, "ls"); got != "general/" {
 		t.Fatalf("ls /boards = %q, want general/", got)
@@ -260,8 +260,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		}
 	}
 
-	if got := run(member, "cd general"); got != "" || member.currentLocation().Path() != "/boards/general" {
-		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd general"); got != "" || member.location.Path() != "/boards/general" {
+		t.Fatalf("cd into board should not display it: output=%q path=%q", got, member.location.Path())
 	}
 	boardContent := run(member, "show")
 	for _, want := range []string{"General Discussion: A place for general threads.", "ID  THREAD", thread, "Thread 001"} {
@@ -273,8 +273,8 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 		t.Fatalf("ls in board = %q, want thread entry %s", got, thread)
 	}
 
-	if got := run(member, "cd "+thread); got != "" || member.currentLocation().Path() != "/boards/general/"+thread {
-		t.Fatalf("cd into thread should only change location: output=%q path=%q", got, member.currentLocation().Path())
+	if got := run(member, "cd "+thread); got != "" || member.location.Path() != "/boards/general/"+thread {
+		t.Fatalf("cd into thread should only change location: output=%q path=%q", got, member.location.Path())
 	}
 	boardsContent = run(member, "show /boards/")
 	if !strings.Contains(boardsContent, "SLUG") || !strings.Contains(boardsContent, "general") {
@@ -389,7 +389,7 @@ func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
 		fs:       virtualFilesystem{root: start.parent},
 	}
 	m.changeDirectory(context.Background(), nil)
-	if got := m.currentLocation().Path(); got != "/" {
+	if got := m.location.Path(); got != "/" {
 		t.Fatalf("cd with no argument went to %q, want /", got)
 	}
 }

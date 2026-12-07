@@ -611,24 +611,14 @@ func (c conversationObject) Display(ctx context.Context, fs virtualFilesystem) (
 	return strings.TrimRight(content.String(), "\n"), nil
 }
 
-func (sh *shell) currentLocation() *pathNode {
-	return sh.location
-}
-
 func (sh *shell) currentBoard() (boardObject, bool) {
-	if sh.currentLocation().object == nil {
-		return boardObject{}, false
-	}
-	loc, ok := sh.currentLocation().object.(boardObject)
-	return loc, ok
+	board, ok := sh.location.object.(boardObject)
+	return board, ok
 }
 
 func (sh *shell) currentThread() (threadObject, bool) {
-	if sh.currentLocation().object == nil {
-		return threadObject{}, false
-	}
-	loc, ok := sh.currentLocation().object.(threadObject)
-	return loc, ok
+	thread, ok := sh.location.object.(threadObject)
+	return thread, ok
 }
 
 // Resolve interprets paths by traversing directory-provided lookups. Relative

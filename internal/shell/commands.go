@@ -99,7 +99,7 @@ func commandRegistry() []command {
 		},
 		{
 			Name: "pwd", Group: "Navigation", Description: "Print the path you are at.",
-			Handler: commandCallNoArgs(func(sh *shell, _ context.Context) { sh.addOutput(sh.currentLocation().Path()) }),
+			Handler: commandCallNoArgs(func(sh *shell, _ context.Context) { sh.addOutput(sh.location.Path()) }),
 		},
 		{
 			Name: "ls", Group: "Navigation", Description: "List what is in the current directory, or in path.",
@@ -247,7 +247,7 @@ func (sh *shell) commandAllowed(cmd command) bool {
 
 // contextSpecificCommands returns the commands supplied by the current location.
 func (sh *shell) contextSpecificCommands() []command {
-	return sh.currentLocation().object.Commands()
+	return sh.location.object.Commands()
 }
 
 func (sh *shell) contextCommands() []command {

@@ -11,7 +11,7 @@ import (
 // access shows or changes the permissions of the current location. It knows
 // nothing about any particular type: the object says which permissions it has.
 func (sh *shell) access(ctx context.Context, args []string) {
-	object, ok := sh.currentLocation().object.(permissioned)
+	object, ok := sh.location.object.(permissioned)
 	if !ok {
 		sh.addOutput("Nothing here has permissions to change.")
 		return
