@@ -584,6 +584,13 @@ func truncate(s string, max int) string {
 	return string(runes[:max-3]) + "..."
 }
 
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
 func relativeTime(t time.Time) string {
 	if t.IsZero() {
 		return "unknown"

@@ -529,8 +529,8 @@ func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 	var content strings.Builder
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "#%d %s\n", thread.ID, thread.Title)
-	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
-		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(replies))
+	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
+		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), plural(len(replies), "reply", "replies"))
 	settings, err := l.Permissions(fs)
 	if err != nil {
 		return "", err
@@ -627,8 +627,9 @@ func (c conversationObject) Display(fs virtualFilesystem) (string, error) {
 	var content strings.Builder
 	separator := strings.Repeat("-", 72)
 	fmt.Fprintf(&content, "[%d] %s\n", conversation.ID, conversation.Subject)
-	fmt.Fprintf(&content, "Started by %s · %s · %d messages\n",
-		conversation.StartedBy.Username, conversation.CreatedAt.Format("2006-01-02 15:04"), len(messages))
+	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
+		conversation.StartedBy.Username, conversation.CreatedAt.Format("2006-01-02 15:04"),
+		plural(len(messages), "message", "messages"))
 	fmt.Fprintf(&content, "%s\n", separator)
 	for _, message := range messages {
 		fmt.Fprintf(&content, "%s · %s\n", message.Author.Username, message.PostedAt.Format("2006-01-02 15:04"))
