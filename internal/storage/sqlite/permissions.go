@@ -75,20 +75,3 @@ func (s *Store) SetRule(ctx context.Context, objectType string, objectID int, pe
 	}
 	return tx.Commit()
 }
-
-func (s *Store) DeleteRules(ctx context.Context, objectType string, objectID int) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, query := range []string{
-		"DELETE FROM permission_exceptions WHERE object_type = ? AND object_id = ?",
-		"DELETE FROM permission_rules WHERE object_type = ? AND object_id = ?",
-	} {
-		if _, err := tx.ExecContext(ctx, query, objectType, objectID); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}

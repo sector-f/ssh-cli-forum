@@ -89,7 +89,4 @@ type Store interface {
 	// SetRule replaces the rule for one (objectType, objectID, permission). It is
 	// the only write path.
 	SetRule(ctx context.Context, objectType string, objectID int, permission string, rule Rule) error
-	// DeleteRules removes every rule for an object (call when the object is
-	// deleted, so rows do not orphan — there are no cross-table foreign keys).
-	DeleteRules(ctx context.Context, objectType string, objectID int) error
 }
