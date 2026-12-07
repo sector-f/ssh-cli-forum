@@ -155,16 +155,11 @@ func authHandler(logger *zap.Logger, forum *service.Forum) ssh.PublicKeyHandler 
 		if username == service.SignupUsername {
 			return true
 		}
-		user, err := forum.Authenticate(ctx, username, key.Marshal())
-		if err != nil {
+		if _, err := forum.Authenticate(ctx, username, key.Marshal()); err != nil {
 			if !errors.Is(err, service.ErrPermissionDenied) && !errors.Is(err, service.ErrUserSuspended) {
 				logger.Error("Failed to authenticate user", zap.Error(err))
 			}
 			return false
-		}
-		if err := forum.RecordLogin(ctx, user.ID); err != nil {
-			// Recording the login is best effort; it must never lock a member out.
-			logger.Error("Failed to update last-seen timestamp", zap.Error(err))
 		}
 		return true
 	}
@@ -198,7 +193,7 @@ func loggingMiddleware(logger *zap.Logger) wish.Middleware {
 func shellMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {
 	return func(ssh.Handler) ssh.Handler {
 		return func(sess ssh.Session) {
-			if err := runShell(sess, forum); err != nil {
+			if err := runShell(sess, logger, forum); err != nil {
 				logger.Warn("Shell ended with an error", zap.String("user", sess.User()), zap.Error(err))
 				fmt.Fprintf(sess, "Unable to start forum session: %v\r\n", err)
 			}
@@ -206,7 +201,7 @@ func shellMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {
 	}
 }
 
-func runShell(sess ssh.Session, forum *service.Forum) error {
+func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error {
 	session, err := forum.SessionFor(sess.Context(), sess.User())
 	if err != nil {
 		return err
@@ -215,6 +210,8 @@ func runShell(sess ssh.Session, forum *service.Forum) error {
 	if err != nil {
 		return err
 	}
+	lastSeen, leave := recordVisit(sess.Context(), logger, forum, user.ID)
+	defer leave()
 	rl, err := newReadline(sess, &readline.Config{
 		// Only commands go in history, and only in memory: shell.Run saves them.
 		HistoryLimit:           1000,
@@ -224,7 +221,31 @@ func runShell(sess ssh.Session, forum *service.Forum) error {
 		return err
 	}
 	defer rl.Close()
-	return shell.Run(sess.Context(), rl, session, user)
+	return shell.Run(sess.Context(), rl, session, user, lastSeen)
+}
+
+// recordVisit records that a member has connected. It returns when they were
+// last seen before, and a function that records that they have left. Failures
+// are logged: recording a visit must never stop a member from connecting.
+func recordVisit(
+	ctx context.Context,
+	logger *zap.Logger,
+	forum *service.Forum,
+	userID int,
+) (lastSeen time.Time, leave func()) {
+	lastSeen, err := forum.RecordSeen(ctx, userID)
+	if err != nil {
+		logger.Error("Failed to record a connection", zap.Error(err))
+	}
+	return lastSeen, func() {
+		// When a member closes their terminal, their network drops, or the server
+		// shuts down, the connection's context is already cancelled by the time
+		// the shell returns. Under that context this write would fail at once and
+		// last seen would never be recorded.
+		if _, err := forum.RecordSeen(context.WithoutCancel(ctx), userID); err != nil {
+			logger.Error("Failed to record a disconnection", zap.Error(err))
+		}
+	}
 }
 
 func signupMiddleware(logger *zap.Logger, forum *service.Forum) wish.Middleware {

@@ -52,7 +52,7 @@ type Store interface {
 	ListUsers(ctx context.Context) ([]User, error)
 	ListInvites(ctx context.Context) ([]Invite, error)
 	AuthenticateUser(ctx context.Context, username string, givenKey []byte) (User, bool, error)
-	UpdateLastSeen(ctx context.Context, userID int) error
+	UpdateLastSeen(ctx context.Context, userID int) (previous time.Time, err error)
 
 	// Boards and threads
 

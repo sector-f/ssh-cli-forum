@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // Forum is the application: the store plus process-wide live state.
@@ -41,9 +42,10 @@ func (f *Forum) Authenticate(ctx context.Context, username string, key []byte) (
 	return user, nil
 }
 
-// RecordLogin stores the member's last-seen time. The caller logs a failure
-// and carries on: it must never lock a member out.
-func (f *Forum) RecordLogin(ctx context.Context, userID int) error {
+// RecordSeen stores the member's last-seen time and returns the one it replaced;
+// the zero time means never. The caller logs a failure and carries on: it must
+// never lock a member out.
+func (f *Forum) RecordSeen(ctx context.Context, userID int) (previous time.Time, err error) {
 	return f.store.UpdateLastSeen(ctx, userID)
 }
 

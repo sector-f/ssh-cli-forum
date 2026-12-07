@@ -53,7 +53,13 @@ type shell struct {
 }
 
 // Run serves one connection until the member exits or disconnects.
-func Run(ctx context.Context, rl *readline.Instance, session *service.Session, user service.User) error {
+func Run(
+	ctx context.Context,
+	rl *readline.Instance,
+	session *service.Session,
+	user service.User,
+	lastSeen time.Time,
+) error {
 	sh := newShell(session, user)
 	sh.out, sh.events = rl, rl
 	sh.readLine = func(prompt string) (string, error) {

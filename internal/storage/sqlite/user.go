@@ -180,19 +180,29 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 }
 
 // UpdateLastSeen records activity after the application has accepted the account.
-func (s *Store) UpdateLastSeen(ctx context.Context, userID int) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE id = ?", now(), userID)
+// It returns the time the member was last seen before this call; the zero time
+// means never.
+func (s *Store) UpdateLastSeen(ctx context.Context, userID int) (time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("update last-seen timestamp: %w", err)
+		return time.Time{}, fmt.Errorf("update last-seen timestamp: %w", err)
 	}
-	n, err := res.RowsAffected()
+	defer tx.Rollback()
+	var previous sql.NullInt64
+	err = tx.QueryRowContext(ctx, "SELECT last_seen_at FROM users WHERE id = ?", userID).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, service.ErrUserNotFound
+	}
 	if err != nil {
-		return fmt.Errorf("check updated account activity: %w", err)
+		return time.Time{}, fmt.Errorf("read last-seen timestamp: %w", err)
 	}
-	if n == 0 {
-		return service.ErrUserNotFound
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE id = ?", now(), userID); err != nil {
+		return time.Time{}, fmt.Errorf("update last-seen timestamp: %w", err)
 	}
-	return nil
+	if err := tx.Commit(); err != nil {
+		return time.Time{}, fmt.Errorf("update last-seen timestamp: %w", err)
+	}
+	return fromUnix(previous), nil
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]service.User, error) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/ssh"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -16,10 +17,8 @@ type authTestUserAuthenticator struct {
 	user                service.User
 	authenticated       bool
 	authenticateErr     error
-	updateLastSeenErr   error
 	authenticateCalls   int
 	updateLastSeenCalls int
-	updatedUserID       int
 }
 
 func (a *authTestUserAuthenticator) AuthenticateUser(_ context.Context, _ string, _ []byte) (service.User, bool, error) {
@@ -27,10 +26,9 @@ func (a *authTestUserAuthenticator) AuthenticateUser(_ context.Context, _ string
 	return a.user, a.authenticated, a.authenticateErr
 }
 
-func (a *authTestUserAuthenticator) UpdateLastSeen(_ context.Context, userID int) error {
+func (a *authTestUserAuthenticator) UpdateLastSeen(_ context.Context, _ int) (time.Time, error) {
 	a.updateLastSeenCalls++
-	a.updatedUserID = userID
-	return a.updateLastSeenErr
+	return time.Time{}, nil
 }
 
 type authTestContext struct {
@@ -56,9 +54,7 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 		status            string
 		authenticated     bool
 		authenticateErr   error
-		updateLastSeenErr error
 		wantAuthenticated bool
-		wantLastSeenCalls int
 	}{
 		{
 			name:              "active member",
@@ -66,7 +62,6 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 			status:            service.StatusActive,
 			authenticated:     true,
 			wantAuthenticated: true,
-			wantLastSeenCalls: 1,
 		},
 		{
 			name:              "active administrator",
@@ -74,33 +69,20 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 			status:            service.StatusActive,
 			authenticated:     true,
 			wantAuthenticated: true,
-			wantLastSeenCalls: 1,
 		},
 		{
-			name:              "suspended account",
-			role:              service.RoleMember,
-			status:            service.StatusSuspended,
-			authenticated:     true,
-			wantLastSeenCalls: 0,
+			name:          "suspended account",
+			role:          service.RoleMember,
+			status:        service.StatusSuspended,
+			authenticated: true,
 		},
 		{
-			name:              "public key mismatch",
-			authenticated:     false,
-			wantLastSeenCalls: 0,
+			name:          "public key mismatch",
+			authenticated: false,
 		},
 		{
-			name:              "authentication storage error",
-			authenticateErr:   errors.New("database unavailable"),
-			wantLastSeenCalls: 0,
-		},
-		{
-			name:              "last-seen update error",
-			role:              service.RoleMember,
-			status:            service.StatusActive,
-			authenticated:     true,
-			updateLastSeenErr: errors.New("database unavailable"),
-			wantAuthenticated: true, // a failed last-seen update must not reject the login
-			wantLastSeenCalls: 1,
+			name:            "authentication storage error",
+			authenticateErr: errors.New("database unavailable"),
 		},
 	}
 
@@ -112,9 +94,8 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 					Role:   tc.role,
 					Status: tc.status,
 				},
-				authenticated:     tc.authenticated,
-				authenticateErr:   tc.authenticateErr,
-				updateLastSeenErr: tc.updateLastSeenErr,
+				authenticated:   tc.authenticated,
+				authenticateErr: tc.authenticateErr,
 			}
 			handler := authHandler(zap.NewNop(), service.NewForum(users))
 
@@ -122,11 +103,10 @@ func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
 			if got != tc.wantAuthenticated {
 				t.Errorf("authHandler() = %t, want %t", got, tc.wantAuthenticated)
 			}
-			if users.updateLastSeenCalls != tc.wantLastSeenCalls {
-				t.Errorf("UpdateLastSeen called %d times, want %d", users.updateLastSeenCalls, tc.wantLastSeenCalls)
-			}
-			if users.updateLastSeenCalls > 0 && users.updatedUserID != 42 {
-				t.Errorf("UpdateLastSeen user ID = %d, want 42", users.updatedUserID)
+			// A member's last seen is recorded when the shell starts and ends, not
+			// when they authenticate.
+			if users.updateLastSeenCalls != 0 {
+				t.Errorf("UpdateLastSeen called %d times, want none", users.updateLastSeenCalls)
 			}
 		})
 	}

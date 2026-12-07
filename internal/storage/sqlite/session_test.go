@@ -38,18 +38,43 @@ func TestAuthenticateRefusesBadLoginsAndSuspendedAccounts(t *testing.T) {
 	}
 }
 
-func TestRecordLoginSetsLastSeen(t *testing.T) {
+func TestRecordSeenReturnsThePreviousTimeAndSetsLastSeen(t *testing.T) {
 	store := openTestStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	forum := service.NewForum(store)
 
-	if err := forum.RecordLogin(ctx, 1); err != nil {
+	previous, err := forum.RecordSeen(ctx, 1)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !previous.IsZero() {
+		t.Errorf("the first visit returned %v, want the zero time", previous)
 	}
 	profile, err := forum.Session(2).UserProfile(ctx, "alice")
 	if err != nil || profile.LastSeenAt.IsZero() {
-		t.Fatalf("alice's profile after login = %+v, %v; want a last-seen time", profile, err)
+		t.Fatalf("alice's profile after a visit = %+v, %v; want a last-seen time", profile, err)
+	}
+
+	// Timestamps are whole seconds, so set a past one instead of waiting.
+	const past = 1_000_000
+	if _, err := store.db.ExecContext(ctx, "UPDATE users SET last_seen_at = ? WHERE id = 1", past); err != nil {
+		t.Fatal(err)
+	}
+	previous, err = forum.RecordSeen(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previous.Unix() != past {
+		t.Errorf("the next visit returned %v, want the stored time %d", previous, past)
+	}
+	profile, err = forum.Session(2).UserProfile(ctx, "alice")
+	if err != nil || profile.LastSeenAt.Unix() == past {
+		t.Errorf("alice's last seen after the visit = %v (error %v), want it replaced", profile.LastSeenAt, err)
+	}
+
+	if _, err := forum.RecordSeen(ctx, 99); !errors.Is(err, service.ErrUserNotFound) {
+		t.Errorf("an unknown member: error = %v, want %v", err, service.ErrUserNotFound)
 	}
 }
 

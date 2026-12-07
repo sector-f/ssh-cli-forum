@@ -310,7 +310,8 @@ func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
 	fs := admin.fs
 	alice, err := f.store.GetUserByUsername(context.Background(), "alice")
 	check(t, err)
-	check(t, f.store.UpdateLastSeen(context.Background(), alice.ID))
+	_, err = f.store.UpdateLastSeen(context.Background(), alice.ID)
+	check(t, err)
 	profile, err := admin.session.UserProfile(context.Background(), "alice")
 	check(t, err)
 
