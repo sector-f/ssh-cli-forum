@@ -528,7 +528,7 @@ func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 
 	var content strings.Builder
 	separator := strings.Repeat("-", 72)
-	fmt.Fprintf(&content, "[%d] %s\n", thread.ID, thread.Title)
+	fmt.Fprintf(&content, "#%d %s\n", thread.ID, thread.Title)
 	fmt.Fprintf(&content, "Started by %s · %s · %d replies\n",
 		thread.Author.Username, thread.CreatedAt.Format("2006-01-02 15:04"), len(replies))
 	settings, err := l.Permissions(fs)
@@ -541,8 +541,8 @@ func (l threadObject) Display(fs virtualFilesystem) (string, error) {
 	fmt.Fprintf(&content, "%s\n", thread.Body)
 	fmt.Fprintf(&content, "%s\n", separator)
 	for _, reply := range replies {
-		fmt.Fprintf(&content, "%s · %s\n",
-			reply.Author.Username, reply.PostedAt.Format("2006-01-02 15:04"))
+		fmt.Fprintf(&content, "#%d %s · %s\n",
+			reply.ID, reply.Author.Username, reply.PostedAt.Format("2006-01-02 15:04"))
 		fmt.Fprintf(&content, "%s\n", reply.Body)
 		fmt.Fprintf(&content, "%s\n", separator)
 	}

@@ -294,7 +294,10 @@ func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 
 	threadContent, err := (threadObject{id: threadID}).Display(fs)
 	check(t, err)
-	for _, want := range []string{"Thread 001", "alice:", "Opening post", "105 replies", "Reply 001", "Reply 105"} {
+	for _, want := range []string{
+		fmt.Sprintf("#%d Thread 001", threadID), "alice:", "Opening post", "105 replies", "Reply 001", "Reply 105",
+		"#1 bob · ", "#105 bob · ", // the numbers delete-reply takes
+	} {
 		if !strings.Contains(threadContent, want) {
 			t.Errorf("thread content does not contain %q", want)
 		}
