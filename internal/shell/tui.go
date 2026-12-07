@@ -93,6 +93,8 @@ func (sh *shell) serve(saveHistory func(string)) {
 		if err != nil { // Ctrl-C, Ctrl-D, or the connection ended
 			return
 		}
+		// An eviction can arrive while the member is waiting at the prompt.
+		sh.moveOutOfEvictedRoom()
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
