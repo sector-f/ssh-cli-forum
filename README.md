@@ -187,7 +187,7 @@ The forum takes the text of `say`, `emote`, and `describe`, and the description 
 - `say` talks to everyone in the room. People appear in a room only while they are connected there. The server does not store anything said in a room. Everyone in a room sees a line when another member enters or leaves it.
 - `emote <action>` (or `me <action>`) shows everyone in the room an action that you perform. For example, other members see `emote waves` as `* alice waves`. In a room, a line that starts with `:` is a shortcut for `emote`, so `:waves` does the same thing. Like `say`, `emote` reaches only the people who are in the room at that moment.
 - `place-item`, `describe`, and `remove-item` change a room. In your own room, you can use all three. In other rooms, the owner uses `access` to decide who can place items. In the chat room, anyone can place items and remove their own items, and only administrators can describe the room or remove other members' items.
-- `examine` reads an item's description.
+- `examine` reads an item's description, and says who placed the item and when.
 
 ### Permissions
 

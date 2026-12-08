@@ -231,7 +231,7 @@ func (sh *shell) examineItem(ctx context.Context, args []string) {
 	sh.addOutput(item.Name)
 	sh.addOutput(strings.Repeat("-", len([]rune(item.Name))))
 	sh.addOutput(item.Description)
-	sh.addOutput("Placed by " + item.Creator + ".")
+	sh.addOutput("Placed by " + item.Creator + ", " + relativeTime(item.CreatedAt) + ".")
 }
 
 func (sh *shell) removeItem(ctx context.Context, args []string) {

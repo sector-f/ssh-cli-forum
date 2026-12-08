@@ -44,6 +44,15 @@ func TestLookListsItemsWithTheNamesToTypeForThem(t *testing.T) {
 	}
 }
 
+func TestExamineSaysWhoPlacedAnItemAndWhen(t *testing.T) {
+	alice := newTestForum(t, "alice").model("alice")
+	run(alice, "cd /self/room")
+	run(alice, "place-item lamp A lamp.")
+	if got, want := run(alice, "examine lamp"), "Placed by alice, just now."; !strings.Contains(got, want) {
+		t.Errorf("examine is missing %q:\n%s", want, got)
+	}
+}
+
 func TestExamineAndRemoveItemCompleteTheRoomsItemSlugs(t *testing.T) {
 	f := newTestForum(t, "alice")
 	alice := f.model("alice")
