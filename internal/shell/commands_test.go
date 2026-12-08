@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"context"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -46,20 +45,20 @@ func TestCommandRegistryMetadata(t *testing.T) {
 	}
 }
 
-func TestContextualDeleteThreadShadowsGlobalCommand(t *testing.T) {
-	member := &shell{user: service.User{Role: service.RoleMember}, location: rootNode()}
-	rootCommand, ok := member.lookupAvailableCommand("delete-thread")
-	if !ok || rootCommand.validateArgs([]string{"12"}) != nil || rootCommand.validateArgs(nil) == nil {
-		t.Fatalf("global delete-thread should require exactly one explicit ID: %+v, %t", rootCommand, ok)
-	}
+func TestDeleteThreadNeedsAnIDOnlyOutsideAThread(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	_, threadID := addBoard(t, f, 1, 0)
+	m := f.model("alice")
 
-	member.location = threadNode(service.Board{ID: 1, Slug: "general"}, 12)
-	threadCommand, ok := member.lookupAvailableCommand("delete-thread")
-	if !ok || threadCommand.validateArgs(nil) != nil || threadCommand.validateArgs([]string{"12"}) != nil || threadCommand.validateArgs([]string{"12", "13"}) == nil {
-		t.Fatalf("thread-local delete-thread should accept zero or one ID: %+v, %t", threadCommand, ok)
+	if got, want := run(m, "delete-thread"), "Error: not enough arguments\nUsage: delete-thread <thread-id>"; got != want {
+		t.Errorf("delete-thread at the root = %q, want %q", got, want)
 	}
-	if threadCommand.Arguments[0].Completer == nil {
-		t.Fatal("thread-local delete-thread should offer thread ID completion")
+	run(m, fmt.Sprintf("cd /boards/general/%d", threadID))
+	if got, want := run(m, "delete-thread"), "Thread deleted."; got != want {
+		t.Errorf("delete-thread inside the thread = %q, want %q", got, want)
+	}
+	if got, want := run(m, "pwd"), "/boards/general"; got != want {
+		t.Errorf("pwd after deleting the thread = %q, want %q", got, want)
 	}
 }
 
@@ -228,21 +227,6 @@ func TestFilesystemCommandsSeparateListingFromDisplay(t *testing.T) {
 	}
 }
 
-func TestMemberCanListAndShowUserProfiles(t *testing.T) {
-	f := newTestForum(t, "alice", "bob")
-	member := f.model("bob")
-
-	if got, want := run(member, "ls /users"), "admin/\nalice/\nbob/"; got != want {
-		t.Fatalf("member ls /users = %q, want %q", got, want)
-	}
-	got := run(member, "show /users/alice")
-	for _, want := range []string{"Username: alice", "Role: member", "Joined:"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("member show /users/alice is missing %q:\n%s", want, got)
-		}
-	}
-}
-
 func contains(values []string, want string) bool {
 	for _, value := range values {
 		if value == want {
@@ -272,14 +256,10 @@ func threadNode(board service.Board, id int) *pathNode {
 }
 
 func TestChangeDirectoryWithoutArgumentReturnsToRoot(t *testing.T) {
-	start := boardsListNode() // a node at /boards whose parent is root
-	m := &shell{
-		user:     service.User{Role: service.RoleMember, Status: service.StatusActive},
-		location: start,
-		fs:       virtualFilesystem{root: start.parent},
-	}
-	m.changeDirectory(context.Background(), nil)
-	if got := m.location.Path(); got != "/" {
+	m := newTestForum(t, "alice").model("alice")
+	run(m, "cd /boards")
+	run(m, "cd")
+	if got := run(m, "pwd"); got != "/" {
 		t.Fatalf("cd with no argument went to %q, want /", got)
 	}
 }

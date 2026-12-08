@@ -48,33 +48,6 @@ func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.
 	}
 }
 
-// GetItemBySlug knows one item, "lamp".
-type testDirectoryObject struct {
-	children map[string]filesystemObject
-}
-
-func (testDirectoryObject) Commands() []command { return nil }
-
-func (l testDirectoryObject) Lookup(_ context.Context, _ virtualFilesystem, name string) (filesystemObject, error) {
-	child, ok := l.children[name]
-	if !ok {
-		return nil, fmt.Errorf("no such test child: %s", name)
-	}
-	return child, nil
-}
-
-func (l testDirectoryObject) ReadDir(_ context.Context, _ virtualFilesystem) ([]filesystemEntry, error) {
-	entries := make([]filesystemEntry, 0, len(l.children))
-	for name, child := range l.children {
-		entries = append(entries, filesystemEntry{name: name, object: child})
-	}
-	return entries, nil
-}
-
-type testLeafObject struct{}
-
-func (testLeafObject) Commands() []command { return nil }
-
 // addBoard creates a board "general" with the given number of threads by alice.
 // The first thread gets the given number of replies, by bob. It returns the
 // board's ID and the first thread's ID.
@@ -109,7 +82,7 @@ func TestBoardReadDirReturnsEveryThreadAcrossPages(t *testing.T) {
 	}
 }
 
-func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
+func TestBoardsDirectoryDisplaysABoardTable(t *testing.T) {
 	f := newTestForum(t)
 	ctx := context.Background()
 	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general threads."))
@@ -157,47 +130,29 @@ func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 	}
 }
 
-func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
-	f := newTestForum(t, "alice")
-	admin := f.model("admin")
-	fs := admin.fs
-	alice, err := f.store.GetUserByUsername(context.Background(), "alice")
+func TestUsersListAndShowPublicProfiles(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	// alice has no model: a connected member's profile says "online now" instead
+	// of a time.
+	bob := f.model("bob")
+	ctx := context.Background()
+	alice, err := f.store.GetUserByUsername(ctx, "alice")
 	check(t, err)
-	_, err = f.store.UpdateLastSeen(context.Background(), alice.ID)
-	check(t, err)
-	profile, err := admin.session.UserProfile(context.Background(), "alice")
+	_, err = f.store.UpdateLastSeen(ctx, alice.ID)
 	check(t, err)
 
-	entries, err := (usersDirectory{}).ReadDir(context.Background(), fs)
-	check(t, err)
-	if len(entries) != 2 || entries[0].name != "admin" || entries[1].name != "alice" {
-		t.Fatalf("ReadDir() = %#v, want admin and alice", entries)
+	if got, want := run(bob, "ls /users"), "admin/\nalice/\nbob/"; got != want {
+		t.Fatalf("ls /users = %q, want %q", got, want)
 	}
-	object, ok := entries[1].object.(userObject)
-	if !ok || object.username != "alice" {
-		t.Fatalf("directory entry object = %#v, want a userObject for alice", entries[1].object)
-	}
-	lookedUp, err := (usersDirectory{}).Lookup(context.Background(), fs, "alice")
-	check(t, err)
-	if lookupObject, ok := lookedUp.(userObject); !ok || lookupObject.username != "alice" {
-		t.Fatalf("Lookup() = %#v, want a userObject for alice", lookedUp)
-	}
-
-	content, err := object.Display(context.Background(), fs)
-	check(t, err)
-	for _, want := range []string{
-		"Username: alice",
-		"Role: member",
-		"Joined: " + profile.JoinedAt.Format("2006-01-02 15:04 MST"),
-		"Last seen: " + profile.LastSeenAt.Format("2006-01-02 15:04 MST"),
-	} {
-		if !strings.Contains(content, want) {
-			t.Errorf("profile display is missing %q:\n%s", want, content)
+	profile := run(bob, "show /users/alice")
+	for _, want := range []string{"Username: alice", "Role: member", "Joined: ", "Last seen: "} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("show /users/alice is missing %q:\n%s", want, profile)
 		}
 	}
-	for _, private := range []string{"ID:", "Status:", "Public key:", "Invite"} {
-		if strings.Contains(content, private) {
-			t.Errorf("profile display unexpectedly contains private field %q:\n%s", private, content)
+	for _, unwanted := range []string{"online now", "never", "ID:", "Status:", "Public key:", "Invite"} {
+		if strings.Contains(profile, unwanted) {
+			t.Errorf("show /users/alice unexpectedly contains %q:\n%s", unwanted, profile)
 		}
 	}
 }

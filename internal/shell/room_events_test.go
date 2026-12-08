@@ -54,29 +54,6 @@ func TestSayReachesTheOthersInTheRoom(t *testing.T) {
 	}
 }
 
-func TestEvictionMovesTheTerminalOutOfTheRoom(t *testing.T) {
-	f := newTestForum(t, "alice", "bob")
-	alice, bob := f.model("alice"), f.model("bob")
-	run(bob, "cd /users/alice/room")
-	if bob.presence == nil {
-		t.Fatal("entering a room did not join it")
-	}
-	run(alice, "cd /self/room")
-	run(alice, "access enter nobody")
-	finished(t, bob)
-
-	bob.moveOutOfEvictedRoom()
-	if got := bob.location.Path(); got != "/users/alice" {
-		t.Errorf("location = %s, want the room's parent", got)
-	}
-	if bob.presence != nil || bob.roomID != 0 {
-		t.Errorf("presence not cleared: room %d, presence %v", bob.roomID, bob.presence)
-	}
-	if got := takeEvents(bob); !strings.HasSuffix(got, "You may no longer enter this room, so the forum has moved you out of it.") {
-		t.Errorf("output = %q, want the eviction notice", got)
-	}
-}
-
 // An eviction that arrives while the member is waiting at the prompt must move
 // them out before the command they type next runs.
 func TestEvictionWhileAtThePromptAppliesToTheNextCommand(t *testing.T) {
@@ -102,6 +79,9 @@ func TestEvictionWhileAtThePromptAppliesToTheNextCommand(t *testing.T) {
 	if got := lines[len(lines)-1]; got != "/users/alice" {
 		t.Errorf("pwd printed %q, want /users/alice", got)
 	}
+	if got := takeEvents(bob); !strings.HasSuffix(got, "You may no longer enter this room, so the forum has moved you out of it.") {
+		t.Errorf("output = %q, want the eviction notice", got)
+	}
 }
 
 func TestEndingTheSessionLeavesTheRoom(t *testing.T) {
@@ -116,34 +96,18 @@ func TestEndingTheSessionLeavesTheRoom(t *testing.T) {
 	}
 }
 
-func TestLeavingARoomYourselfIsNotAnEviction(t *testing.T) {
+func TestLeavingOrChangingRoomsIsNotAnEviction(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	bob := f.model("bob")
-	run(bob, "cd /users/alice/room")
-	left := bob.watching
-	run(bob, "cd /")
-	if bob.presence != nil {
-		t.Fatal("leaving the room kept the presence")
-	}
-	<-left // cd waited for it already
+	bob.readLine = typing("cd /users/alice/room", "cd /chat", "cd /", "pwd")
+	bob.serve(context.Background(), func(string) {})
 
-	bob.moveOutOfEvictedRoom()
-	if got := bob.location.Path(); got != "/" || takeEvents(bob) != "" {
-		t.Errorf("leaving was treated as an eviction: location %s", got)
+	lines := strings.Split(take(bob), "\n")
+	if got := lines[len(lines)-1]; got != "/" {
+		t.Errorf("pwd printed %q, want /", got)
 	}
-}
-
-func TestMovingBetweenRoomsIgnoresTheOldPresence(t *testing.T) {
-	f := newTestForum(t, "alice", "bob")
-	bob := f.model("bob")
-	run(bob, "cd /chat")
-	old := bob.presence
-	run(bob, "cd /users/alice/room")
-	if old == bob.presence || bob.presence == nil {
-		t.Fatal("moving to another room did not replace the presence")
-	}
-	if bob.location.Path() != "/users/alice/room" || strings.Contains(takeEvents(bob), "moved out") {
-		t.Errorf("the old presence disturbed the terminal: location %s", bob.location.Path())
+	if got := takeEvents(bob); strings.Contains(got, "may no longer enter") {
+		t.Errorf("leaving was treated as an eviction: %q", got)
 	}
 }
 
