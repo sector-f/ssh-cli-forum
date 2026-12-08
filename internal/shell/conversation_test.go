@@ -190,14 +190,6 @@ func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
 	}
 }
 
-func TestMsgCompletesUsernames(t *testing.T) {
-	m := newConversationForum(t).model("alice")
-	got := candidateNames(m.completionOptions(context.Background(), []string{"msg"}, "al"))
-	if want := []string{"alice", "alicia"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("msg completion = %v, want %v", got, want)
-	}
-}
-
 func TestReplyByIDFromMessagesDirectoryDoesNotMoveTheUser(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages")

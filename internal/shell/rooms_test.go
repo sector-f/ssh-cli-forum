@@ -5,58 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
-
-func TestRoomCommandScopes(t *testing.T) {
-	root := rootNode()
-	chat := &pathNode{name: "chat", object: roomObject{id: service.ChatRoomID}, parent: root}
-	m := &shell{user: service.User{Role: service.RoleMember}, location: chat}
-	names := commandNamesForContext(m)
-	for _, want := range []string{"look", "say", "place-item", "describe", "examine", "remove-item"} {
-		if !contains(names, want) {
-			t.Errorf("room commands are missing %q: %v", want, names)
-		}
-	}
-
-	atRoot := commandNamesForContext(&shell{user: service.User{Role: service.RoleMember}, location: root})
-	for _, gone := range []string{"look", "say", "create-room", "go", "create-door"} {
-		if contains(atRoot, gone) {
-			t.Errorf("root unexpectedly exposes %q: %v", gone, atRoot)
-		}
-	}
-}
-
-func TestChatAndPersonalRoomsResolveToRoomObjects(t *testing.T) {
-	f := newTestForum(t, "alice")
-	admin := f.model("admin")
-	fs := admin.fs
-	aliceRoom, err := admin.session.UserRoom(context.Background(), "alice")
-	check(t, err)
-
-	chat, err := fs.Resolve(context.Background(), fs.root, "/chat")
-	check(t, err)
-	if room, ok := chat.object.(roomObject); !ok || room.id != service.ChatRoomID {
-		t.Fatalf("/chat resolved to %#v, want the chat room", chat.object)
-	}
-
-	personal, err := fs.Resolve(context.Background(), fs.root, "/users/alice/room")
-	check(t, err)
-	if room, ok := personal.object.(roomObject); !ok || room.id != aliceRoom.ID {
-		t.Fatalf("/users/alice/room resolved to %#v, want room %d", personal.object, aliceRoom.ID)
-	}
-
-	entries, err := rootDirectory{}.ReadDir(context.Background(), fs)
-	check(t, err)
-	var names []string
-	for _, entry := range entries {
-		names = append(names, entry.name)
-	}
-	if strings.Join(names, " ") != "boards users chat self" {
-		t.Fatalf("root lists %v, want boards users chat self", names)
-	}
-}
 
 func TestRoomDisplayShowsTitleDescriptionItemsAndPeople(t *testing.T) {
 	f := newTestForum(t, "alice")

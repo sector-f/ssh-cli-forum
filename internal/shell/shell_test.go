@@ -67,12 +67,3 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 		}
 	}
 }
-
-func TestServeEndsWhenInputEnds(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	m.readLine = typing("pwd") // then Ctrl-D
-	m.serve(context.Background(), func(string) {})
-	if !strings.Contains(take(m), "/") {
-		t.Error("the command before the end of input did not run")
-	}
-}

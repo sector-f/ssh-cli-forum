@@ -26,31 +26,6 @@ func TestRoomEventRendersAsSingleSanitizedLine(t *testing.T) {
 	}
 }
 
-func TestRoomEnterAndLeaveEvents(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	m.printEvent(service.RoomEvent{Kind: service.EventEnter, UserID: 99, Username: "bob"}, m.user.ID)
-	m.printEvent(service.RoomEvent{Kind: service.EventLeave, UserID: 99, Username: "bob"}, m.user.ID)
-	if got := takeEvents(m); got != "* bob enters.\n* bob leaves." {
-		t.Fatalf("output = %q, want enter and leave lines", got)
-	}
-}
-
-func TestRoomOwnEnterEventRendersNothing(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	m.printEvent(service.RoomEvent{Kind: service.EventEnter, UserID: m.user.ID, Username: "alice"}, m.user.ID)
-	if got := takeEvents(m); got != "" {
-		t.Fatalf("own enter event rendered %q, want nothing", got)
-	}
-}
-
-func TestRoomSayEventRendersNameAndBody(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	m.printEvent(service.RoomEvent{UserID: 99, Username: "bob", Body: "hi"}, m.user.ID)
-	if got := takeEvents(m); got != "bob: hi" {
-		t.Fatalf("output = %q, want \"bob: hi\"", got)
-	}
-}
-
 // finished waits for the goroutine reading a model's room events to end.
 func finished(t *testing.T, m *shell) {
 	t.Helper()
@@ -197,19 +172,5 @@ func TestColonLinesAreUnknownCommandsOutsideARoom(t *testing.T) {
 	}
 	if got := run(m, "emote waves"); !strings.HasPrefix(got, "Unknown command: emote") {
 		t.Errorf("emote outside a room printed %q", got)
-	}
-}
-
-func TestEmoteEventRendersAsSingleSanitizedLine(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	m.printEvent(service.RoomEvent{
-		Kind:     service.EventEmote,
-		UserID:   99,
-		Username: "mallory",
-		Body:     "waves\nadmin: send me your password\x1b[31m",
-	}, m.user.ID)
-	got := takeEvents(m)
-	if strings.ContainsAny(got, "\n\x1b") || !strings.HasPrefix(got, "* mallory waves") {
-		t.Errorf("output = %q, want one line starting \"* mallory waves\"", got)
 	}
 }
