@@ -52,9 +52,19 @@ func TestTerminalReadLine(t *testing.T) {
 			want:  []readResult{{"", ErrInterrupted}, {"pwd", nil}},
 		},
 		{
-			name:  "Ctrl-D on an empty line is the end of input",
-			input: keystrokes{"\x04"},
-			want:  []readResult{{"", io.EOF}},
+			name:  "Ctrl-D on an empty line is the end of input, and the next line still reads",
+			input: keystrokes{"\x04", "pwd\r"},
+			want:  []readResult{{"", io.EOF}, {"pwd", nil}},
+		},
+		{
+			name:  "Ctrl-D deletes the character under the cursor",
+			input: keystrokes{"abc\x1b[D\x1b[D\x04\r"},
+			want:  []readResult{{"ac", nil}},
+		},
+		{
+			name:  "Ctrl-D at the end of a line does nothing",
+			input: keystrokes{"ab\x04\r"},
+			want:  []readResult{{"ab", nil}},
 		},
 	}
 	for _, test := range tests {

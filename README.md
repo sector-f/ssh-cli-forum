@@ -147,7 +147,7 @@ The prompt supports line editing. Press Tab to complete a command, a path, a use
 
 ### Create threads and replies
 
-From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
+From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. To abandon the draft, enter `/cancel` at a prompt, press Ctrl-C, or press Ctrl-D on an empty line. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
 
 From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any thread or reply. Run `help delete-thread` and `help delete-reply` to see how to use these commands. `show` prints a number next to each reply, as in `[7] bob · …`, and you pass that number to `delete-reply`.
 
