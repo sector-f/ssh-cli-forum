@@ -88,6 +88,7 @@ func (f testForum) model(username string) *shell {
 	m := newShell(session, user, time.Time{})
 	m.out, m.events = &syncBuffer{}, &syncBuffer{}
 	m.readLine = typing()
+	m.readText = m.readLine
 	// A room's event goroutine outlives a test unless it is told to stop.
 	f.t.Cleanup(m.leaveRoom)
 	return m
@@ -123,7 +124,11 @@ func run(m *shell, line string) string {
 // the given lines, and returns everything printed.
 func runTyping(m *shell, line string, input ...string) string {
 	m.readLine = typing(input...)
-	defer func() { m.readLine = typing() }()
+	m.readText = m.readLine
+	defer func() {
+		m.readLine = typing()
+		m.readText = m.readLine
+	}()
 	return run(m, line)
 }
 

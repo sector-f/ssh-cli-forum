@@ -74,7 +74,7 @@ From the SSH interface, administrators can create invitations and manage boards 
 Once connected, create at least one board and an invitation for the first member, inside the SSH session:
 
 ```
-board create general "General Discussion" "Threads for the community"
+board create general "General Discussion" Threads for the community
 invite create
 ```
 
@@ -143,7 +143,7 @@ The forum shows each time as a date, a time, and a time zone, such as `2026-12-0
 
 ### The command line
 
-The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history.
+The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history. While you write a post or a message, or enter a title or a subject, Tab inserts four spaces, and the up and down arrows don't bring back commands.
 
 ### Create threads and replies
 
@@ -169,23 +169,25 @@ reply
 
 Every member has a personal room at `/users/<username>/room`, and everyone shares the chat room at `/chat`. A room holds items, and each item has a name and a description. Rooms and items persist across sessions and server restarts. A room can hold at most 50 items.
 
-Use `cd` to move between rooms, then explore:
+Use `cd` to move between rooms. When you enter a room, the forum shows it, as `look` does. Then explore:
 
 ```text
 cd /chat
 look
-place-item "strange device" "A small device covered in unfamiliar markings."
+place-item "strange device" A small device covered in unfamiliar markings.
 examine strange-device
 say Hello, everyone.
 ```
 
 `cd /users/<your-username>/room` takes you to your own room, where by default only you can place items.
 
+The forum takes the text of `say`, `emote`, and `describe`, and the description that you give `place-item`, exactly as you type it. You can write apostrophes and quotation marks without escaping them, and if you put quotation marks around the whole text, the forum keeps them as part of the text. An item name that contains spaces does need quotes.
+
 - `look` shows the room's title, description, items, and the people in it. If an item's short name differs from its name, `look` lists the item as `name (short-name)`. Use the short name with `examine` and `remove-item`.
 - `say` talks to everyone in the room. People appear in a room only while they are connected there. The server does not store anything said in a room. Everyone in a room sees a line when another member enters or leaves it.
 - `emote <action>` (or `me <action>`) shows everyone in the room an action that you perform. For example, other members see `emote waves` as `* alice waves`. In a room, a line that starts with `:` is a shortcut for `emote`, so `:waves` does the same thing. Like `say`, `emote` reaches only the people who are in the room at that moment.
 - `place-item`, `describe`, and `remove-item` change a room. In your own room, you can use all three. In other rooms, the owner uses `access` to decide who can place items. In the chat room, anyone can place items and remove their own items, and only administrators can describe the room or remove other members' items.
-- `examine` reads an item's description.
+- `examine` reads an item's description, and says who placed the item and when.
 
 ### Permissions
 
@@ -240,7 +242,7 @@ Administrator accounts have additional commands in the SSH interface:
 
 | Command | Description |
 | --- | --- |
-| `board create <slug> <name> [description]` | Create a board. |
+| `board create <slug> <name> [description]` | Create a board. Put quotes around a name that contains spaces. The forum takes the description exactly as you type it, so don't put quotes around it. |
 | `board archive <slug>` | Archive a board. |
 | `invite create [duration]` | Create an invitation. The default duration is seven days. |
 | `invite list` | List invitation codes and their status, and show when each invitation that can still be used expires. |

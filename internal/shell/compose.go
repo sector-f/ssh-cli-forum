@@ -8,7 +8,7 @@ import (
 // false if they cancel with /cancel or Ctrl-C.
 func (sh *shell) ask(prompt, required string, validate func(string) error) (answer string, ok bool) {
 	for {
-		line, err := sh.readLine(prompt)
+		line, err := sh.readText(prompt)
 		line = strings.TrimSpace(line)
 		if err != nil || line == "/cancel" {
 			return "", false
@@ -31,7 +31,7 @@ func (sh *shell) ask(prompt, required string, validate func(string) error) (answ
 func (sh *shell) readBody() (body string, ok bool) {
 	var lines []string
 	for {
-		line, err := sh.readLine("| ")
+		line, err := sh.readText("| ")
 		if err != nil || strings.TrimSpace(line) == "/cancel" {
 			return "", false
 		}

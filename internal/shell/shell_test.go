@@ -10,21 +10,29 @@ import (
 
 func TestSplitCommand(t *testing.T) {
 	for _, test := range []struct {
-		line string
-		want []string
+		line  string
+		limit int
+		want  []string
 	}{
-		{`place-item "strange device" "a description"`, []string{"place-item", "strange device", "a description"}},
-		{`say "a \"quoted\" word" 'it\'s'`, []string{"say", `a "quoted" word`, "it's"}},
-		{`place-item ""`, []string{"place-item", ""}},
-		{`board create general "General Discussion" "All threads here"`, []string{"board", "create", "general", "General Discussion", "All threads here"}},
+		{`place-item "strange device" "a description"`, 0, []string{"place-item", "strange device", "a description"}},
+		{`say "a \"quoted\" word" 'it\'s'`, 0, []string{"say", `a "quoted" word`, "it's"}},
+		{`place-item ""`, 0, []string{"place-item", ""}},
+		{`board create general "General Discussion" "All threads here"`, 0, []string{"board", "create", "general", "General Discussion", "All threads here"}},
+		{`say  it's  "here"  `, 1, []string{"say", `it's  "here"`}},
+		{`place-item "strange device"  It's "odd".`, 2, []string{"place-item", "strange device", `It's "odd".`}},
+		{`say "unfinished`, 1, []string{"say", `"unfinished`}},
+		{`say hello`, 2, []string{"say", "hello"}},
+		{`say `, 1, []string{"say"}},
 	} {
-		got, err := splitCommand(test.line)
+		got, err := splitCommand(test.line, test.limit)
 		if err != nil || !reflect.DeepEqual(got, test.want) {
-			t.Errorf("splitCommand(%q) = %#v, %v; want %#v", test.line, got, err, test.want)
+			t.Errorf("splitCommand(%q, %d) = %#v, %v; want %#v", test.line, test.limit, got, err, test.want)
 		}
 	}
-	if _, err := splitCommand(`say "unfinished`); err == nil {
-		t.Error("splitCommand accepted an unterminated quote")
+	for _, limit := range []int{0, 2} {
+		if _, err := splitCommand(`say "unfinished`, limit); err == nil {
+			t.Errorf("splitCommand with limit %d accepted an unterminated quote", limit)
+		}
 	}
 }
 
@@ -57,6 +65,7 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 	check(t, f.store.CreateBoard(context.Background(), "general", "General", ""))
 	// "new" asks for a title and a body, which must not reach history.
 	m.readLine = typing("cd /boards/general", "", "new", "Title", "Body", ".", "pwd", "exit", "pwd")
+	m.readText = m.readLine
 	var history []string
 	m.serve(context.Background(), func(line string) { history = append(history, line) })
 

@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
@@ -11,7 +10,7 @@ import (
 func (sh *shell) createAdminBoard(ctx context.Context, args []string) {
 	description := ""
 	if len(args) > 2 {
-		description = strings.Join(args[2:], " ")
+		description = args[2]
 	}
 	if err := sh.session.CreateBoard(ctx, args[0], args[1], description); err != nil {
 		sh.fail(err)

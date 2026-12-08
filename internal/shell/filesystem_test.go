@@ -130,6 +130,19 @@ func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 	}
 }
 
+func TestThreadShowsStoredTabsAsFourSpaces(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	_, threadID := addBoard(t, f, 1, 0)
+	bob := f.model("bob")
+	// Session.CreateReply trims the body, so the test stores the reply directly.
+	check(t, f.store.CreateReply(context.Background(), threadID, bob.user.ID, "\tcode"))
+
+	got := run(bob, fmt.Sprintf("show /boards/general/%d", threadID))
+	if !strings.Contains(got, "\n    code\n") {
+		t.Errorf("show did not print the reply's tab as four spaces:\n%q", got)
+	}
+}
+
 func TestUsersListAndShowPublicProfiles(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	// alice has no model: a connected member's profile says "online now" instead

@@ -22,6 +22,9 @@ const (
 	endKey       = ''
 )
 
+// tabSpaces is what the shell writes in place of a tab.
+const tabSpaces = "    "
+
 // Terminal is the line editor that a member types into. It wraps a
 // term.Terminal, and gives it a History that holds only the commands the shell
 // records.
@@ -34,9 +37,12 @@ type Terminal struct {
 	t       *term.Terminal
 	input   *keyInput
 	history *History
-	// complete handles every key except interruptKey and endKey. Run sets it to
-	// the shell's tab completion. It is nil during signup.
+	// complete handles every key except interruptKey and endKey, unless ReadText
+	// is reading. Run sets it to the shell's tab completion. It is nil during
+	// signup.
 	complete func(line string, pos int, key rune) (newLine string, newPos int, ok bool)
+	// text is true while ReadText reads.
+	text bool
 	// endErr is the error that ReadLine returns for the line it is reading.
 	// handleKey sets it when the member presses Ctrl-C, or Ctrl-D on an empty
 	// line.
@@ -68,6 +74,15 @@ func (t *Terminal) ReadLine(prompt string) (string, error) {
 	return line, err
 }
 
+// ReadText shows prompt and returns a line of text that belongs to a title or
+// a post. While it reads, Tab inserts four spaces, and the up and down arrows
+// don't bring back commands.
+func (t *Terminal) ReadText(prompt string) (string, error) {
+	t.text, t.history.hidden = true, true
+	defer func() { t.text, t.history.hidden = false, false }()
+	return t.ReadLine(prompt)
+}
+
 // Write prints p above the prompt. It is safe to call while another goroutine
 // is in ReadLine.
 func (t *Terminal) Write(p []byte) (int, error) {
@@ -86,8 +101,10 @@ func (t *Terminal) SetSize(width, height int) error {
 // For interruptKey, handleKey shows "^C" at the end of the line and ends the
 // line with ErrInterrupted. For endKey on an empty line, it ends the line with
 // io.EOF. For endKey on a line with text, it deletes the character under the
-// cursor, as term.Terminal does for Ctrl-D. handleKey passes every other key to
-// complete.
+// cursor, as term.Terminal does for Ctrl-D.
+//
+// While ReadText reads, handleKey inserts four spaces for Tab and leaves every
+// other key to term.Terminal. Otherwise, it passes every other key to complete.
 func (t *Terminal) handleKey(line string, pos int, key rune) (newLine string, newPos int, ok bool) {
 	switch {
 	case key == interruptKey:
@@ -100,7 +117,9 @@ func (t *Terminal) handleKey(line string, pos int, key rune) (newLine string, ne
 	case key == endKey:
 		_, size := utf8.DecodeRuneInString(line[pos:])
 		return line[:pos] + line[pos+size:], pos, true
-	case t.complete == nil:
+	case t.text && key == '\t':
+		return line[:pos] + tabSpaces + line[pos:], pos + len(tabSpaces), true
+	case t.text || t.complete == nil:
 		return "", 0, false
 	default:
 		return t.complete(line, pos, key)

@@ -44,15 +44,20 @@ func relativeTime(t time.Time) string {
 	}
 }
 
-// splitCommand splits a command line into arguments. It keeps words inside
-// single or double quotes together, and inside quotes it takes the character
-// after a backslash literally.
-func splitCommand(line string) ([]string, error) {
+// splitCommand splits a command line into arguments. Single or double quotes
+// group words, and inside quotes a backslash escapes the next character. If
+// limit is greater than zero and the line holds more than limit arguments,
+// splitCommand parses only the first limit arguments and returns the rest of
+// the line, trimmed and unparsed, as one more argument.
+func splitCommand(line string, limit int) ([]string, error) {
 	var args []string
 	var current strings.Builder
 	var quote rune
 	started, escaped := false, false // started is true while an argument is open, even if it is empty
-	for _, r := range line {
+	for i, r := range line {
+		if limit > 0 && len(args) == limit && !unicode.IsSpace(r) {
+			return append(args, strings.TrimSpace(line[i:])), nil
+		}
 		switch {
 		case escaped:
 			current.WriteRune(r)

@@ -16,7 +16,10 @@ type commandArgument struct {
 	Description string
 	Optional    bool
 	Variadic    bool
-	Completer   completionProvider
+	// Rest means that the argument takes the rest of the line exactly as typed,
+	// trimmed of surrounding spaces.
+	Rest      bool
+	Completer completionProvider
 	// CompleteIf, when set, limits completion to lines whose earlier arguments
 	// satisfy it.
 	CompleteIf func(preceding []string) bool
@@ -54,16 +57,22 @@ func optionalArgument(name, description string) commandArgument {
 	return commandArgument{Name: name, Description: description, Optional: true}
 }
 
-// variadicArgument declares a required argument that takes one or more values.
-// It must be the last argument.
-func variadicArgument(name, description string) commandArgument {
-	return commandArgument{Name: name, Description: description, Variadic: true}
-}
-
 // optionalVariadicArgument declares a trailing argument that takes zero or more
 // values. It must be the last argument.
 func optionalVariadicArgument(name, description string) commandArgument {
 	return commandArgument{Name: name, Description: description, Optional: true, Variadic: true}
+}
+
+// restOfLine declares a required argument that takes the rest of the line
+// exactly as typed. It must be the last argument.
+func restOfLine(name, description string) commandArgument {
+	return commandArgument{Name: name, Description: description, Variadic: true, Rest: true}
+}
+
+// optionalRestOfLine declares a trailing argument like restOfLine that the member
+// may leave out.
+func optionalRestOfLine(name, description string) commandArgument {
+	return commandArgument{Name: name, Description: description, Optional: true, Variadic: true, Rest: true}
 }
 
 // completedBy attaches a tab-completion provider to an argument, so an argument
@@ -213,7 +222,7 @@ func commandRegistry() []command {
 					Arguments: []commandArgument{
 						argument("slug", "Unique board slug."),
 						argument("name", "Display name."),
-						optionalVariadicArgument("description", "Board description."),
+						optionalRestOfLine("description", "Board description."),
 					},
 					Handler: (*shell).createAdminBoard,
 				},

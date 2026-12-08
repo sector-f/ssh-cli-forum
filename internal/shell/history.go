@@ -10,6 +10,9 @@ const historyLimit = 1000
 type History struct {
 	// entries holds the commands from oldest to newest.
 	entries []string
+	// hidden makes the history look empty to term.Terminal, so the arrows bring
+	// nothing back.
+	hidden bool
 }
 
 // NewHistory returns an empty History.
@@ -29,8 +32,12 @@ func (h *History) record(line string) {
 	h.entries = append(h.entries, line)
 }
 
-// Len returns the number of commands in the history.
+// Len returns the number of commands in the history, or 0 if the history is
+// hidden.
 func (h *History) Len() int {
+	if h.hidden {
+		return 0
+	}
 	return len(h.entries)
 }
 
