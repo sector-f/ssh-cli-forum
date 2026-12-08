@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"strings"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
@@ -66,17 +65,4 @@ func (sh *shell) chatOccupants(ctx context.Context) []string {
 		}
 	}
 	return names
-}
-
-// joinList joins items as "a", "a and b", or "a, b, and c".
-func joinList(items []string) string {
-	switch len(items) {
-	case 0:
-		return ""
-	case 1:
-		return items[0]
-	case 2:
-		return items[0] + " and " + items[1]
-	}
-	return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
 }

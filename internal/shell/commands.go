@@ -304,45 +304,6 @@ func commandRegistry() []command {
 	}
 }
 
-func boardCommands() []command {
-	return []command{
-		{
-			Name:        "new",
-			Group:       "Board",
-			Description: "Create a thread in the current board.",
-			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.startNewThread(ctx) },
-		},
-	}
-}
-
-func threadCommands() []command {
-	return []command{
-		{
-			Name:        "reply",
-			Group:       "Thread",
-			Description: "Reply to the current thread.",
-			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.startReply(ctx) },
-		},
-		{
-			Name:        "delete-thread",
-			Group:       "Thread",
-			Description: "Delete this thread, or another thread by its number.",
-			Arguments: []commandArgument{
-				optionalArgument("thread-id", "Thread to delete, or the current thread if omitted.").
-					completedBy(completeRecentThreadIDs),
-			},
-			Handler: (*shell).deleteOwnThread,
-		},
-		{
-			Name:        "delete-reply",
-			Group:       "Thread",
-			Description: "Delete one of your replies by its number.",
-			Arguments:   []commandArgument{argument("reply-id", "Reply to delete.")},
-			Handler:     (*shell).deleteOwnReply,
-		},
-	}
-}
-
 func lookupSubcommand(parent command, name string) (command, bool) {
 	name = strings.ToLower(name)
 	for _, candidate := range parent.Subcommands {

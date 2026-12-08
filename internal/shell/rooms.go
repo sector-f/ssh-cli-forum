@@ -2,10 +2,90 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
+
+// roomObject is a member's personal room or the chat room. Both are the same
+// kind of object and differ only in their data. A room is a leaf in the tree.
+// Its items appear in the output of look and show, and members refer to items
+// by name in examine and remove-item.
+type roomObject struct {
+	id int
+}
+
+func (roomObject) Commands() []command { return roomCommands() }
+
+func (r roomObject) CanEnter(ctx context.Context, fs virtualFilesystem) error {
+	return fs.session.CanEnterRoom(ctx, r.id)
+}
+
+func (r roomObject) Permissions(ctx context.Context, fs virtualFilesystem) ([]service.PermissionSetting, error) {
+	return fs.session.RoomPermissions(ctx, r.id)
+}
+
+func (r roomObject) SetPermission(ctx context.Context, fs virtualFilesystem, key string, base service.Audience, except []string) error {
+	return fs.session.SetRoomPermission(ctx, r.id, key, base, except)
+}
+
+func (r roomObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
+	return r.render(ctx, fs, true)
+}
+
+// render returns the room's title, description, items and people. It also
+// includes the permission rules if withPermissions is true.
+func (r roomObject) render(ctx context.Context, fs virtualFilesystem, withPermissions bool) (string, error) {
+	room, err := fs.session.Room(ctx, r.id)
+	if err != nil {
+		return "", err
+	}
+	items, err := fs.session.ListItems(ctx, r.id)
+	if err != nil {
+		return "", err
+	}
+	occupants, err := fs.session.Occupants(ctx, r.id)
+	if err != nil {
+		return "", err
+	}
+
+	var content strings.Builder
+	title := room.Title()
+	fmt.Fprintf(&content, "%s\n%s\n", title, strings.Repeat("-", len([]rune(title))))
+	if room.Description != "" {
+		fmt.Fprintf(&content, "%s\n", room.Description)
+	}
+	if withPermissions {
+		settings, err := r.Permissions(ctx, fs)
+		if err != nil {
+			return "", err
+		}
+		writePermissions(&content, settings)
+	}
+	content.WriteString("\nItems:\n")
+	if len(items) == 0 {
+		content.WriteString("  (none)\n")
+	} else {
+		for _, item := range items {
+			// The slug is what examine and remove-item take.
+			if item.Slug != item.Name {
+				fmt.Fprintf(&content, "  %s (%s)\n", item.Name, item.Slug)
+			} else {
+				fmt.Fprintf(&content, "  %s\n", item.Name)
+			}
+		}
+	}
+	content.WriteString("People:\n")
+	if len(occupants) == 0 {
+		content.WriteString("  (none)\n")
+	} else {
+		for _, occupant := range occupants {
+			fmt.Fprintf(&content, "  %s\n", occupant.Username)
+		}
+	}
+	return strings.TrimRight(content.String(), "\n"), nil
+}
 
 func roomCommands() []command {
 	return []command{

@@ -3,10 +3,106 @@ package shell
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
+
+// messagesDirectory holds the viewer's own conversations and names each one
+// after its ID. It exists only under the viewer's own user directory. It is a
+// dynamic directory that loads its children from the database.
+type messagesDirectory struct{}
+
+func (messagesDirectory) Commands() []command { return messagesDirectoryCommands() }
+
+// Display lists the conversations in a table and puts the most recently active
+// conversation first.
+func (d messagesDirectory) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
+	listings, err := fs.session.ListConversations(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(listings) == 0 {
+		return "No conversations.", nil
+	}
+	rows := [][]string{{"ID", "WITH", "MESSAGES", "LAST ACTIVITY", "SUBJECT"}}
+	for _, listing := range listings {
+		id := strconv.Itoa(listing.ID)
+		if listing.Unread {
+			id = "*" + id
+		}
+		rows = append(rows, []string{
+			id, listing.OtherUsername, strconv.Itoa(listing.MessageCount),
+			fs.formatTime(listing.LastActivityAt), listing.Subject,
+		})
+	}
+	return strings.Join(columns(rows), "\n"), nil
+}
+
+func (d messagesDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]filesystemEntry, error) {
+	listings, err := fs.session.ListConversations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]filesystemEntry, 0, len(listings))
+	for _, listing := range listings {
+		entries = append(entries, filesystemEntry{
+			name:   strconv.Itoa(listing.ID),
+			object: conversationObject{id: listing.ID},
+		})
+	}
+	return entries, nil
+}
+
+func (d messagesDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name string) (filesystemObject, error) {
+	id, err := strconv.Atoi(name)
+	if err != nil || id < 1 {
+		return nil, errNoEnt
+	}
+	if _, err := fs.session.Conversation(ctx, id); err != nil {
+		return nil, err
+	}
+	return conversationObject{id: id}, nil
+}
+
+// conversationObject is one of the viewer's conversations. It stores only the
+// conversation's ID.
+type conversationObject struct {
+	id int
+}
+
+func (conversationObject) Commands() []command { return conversationCommands() }
+
+// Display returns the subject and every message.
+func (c conversationObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
+	conversation, err := fs.session.Conversation(ctx, c.id)
+	if err != nil {
+		return "", err
+	}
+
+	messages, err := fs.session.ListMessages(ctx, c.id)
+	if err != nil {
+		return "", err
+	}
+	if err := fs.session.MarkConversationRead(ctx, c.id); err != nil {
+		return "", err
+	}
+
+	var content strings.Builder
+	separator := strings.Repeat("-", 72)
+	fmt.Fprintf(&content, "[%d] %s\n", conversation.ID, conversation.Subject)
+	fmt.Fprintf(&content, "Started by %s · %s · %s\n",
+		conversation.StartedBy.Username, fs.formatTime(conversation.CreatedAt),
+		plural(len(messages), "message", "messages"))
+	fmt.Fprintf(&content, "%s\n", separator)
+	for _, message := range messages {
+		fmt.Fprintf(&content, "%s · %s\n", message.Author.Username, fs.formatTime(message.PostedAt))
+		fmt.Fprintf(&content, "%s\n", message.Body)
+		fmt.Fprintf(&content, "%s\n", separator)
+	}
+	return strings.TrimRight(content.String(), "\n"), nil
+}
 
 func conversationCommands() []command {
 	return []command{
