@@ -197,3 +197,28 @@ func TestRoomEventsArriveWhileTheMemberIsAtThePrompt(t *testing.T) {
 	alice.send(t, "say hi\r")
 	bob.waitFor(t, "alice: hi")
 }
+
+func TestCtrlCAtThePromptDiscardsTheLine(t *testing.T) {
+	addr, keys := startForumWithMembers(t, "alice")
+	alice := connectAs(t, addr, "alice", keys["alice"])
+
+	// If Ctrl-C ran the line, or ended the session, whoami would never answer.
+	alice.send(t, "exit\x03")
+	alice.send(t, "whoami\r")
+	alice.waitFor(t, "(member)")
+}
+
+func TestCtrlCCancelsAMessageAndKeepsTheSession(t *testing.T) {
+	addr, keys := startForumWithMembers(t, "alice", "bob")
+	alice := connectAs(t, addr, "alice", keys["alice"])
+
+	alice.send(t, "msg bob\r")
+	alice.waitFor(t, "Subject: ")
+	alice.send(t, "Hello\r")
+	alice.waitFor(t, "| ")
+	alice.send(t, "half a line\x03")
+	alice.waitFor(t, "Cancelled.")
+
+	alice.send(t, "whoami\r")
+	alice.waitFor(t, "(member)")
+}
