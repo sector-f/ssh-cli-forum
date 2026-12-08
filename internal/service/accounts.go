@@ -142,7 +142,7 @@ func (s *Session) CreateInvite(ctx context.Context, ttl time.Duration) (Invite, 
 	if err := s.forum.store.CreateInvite(ctx, code, now.Add(ttl)); err != nil {
 		return Invite{}, err
 	}
-	return Invite{Code: code, CreatedAt: now, ExpiresAt: now.Add(ttl)}, nil
+	return Invite{Code: code, ExpiresAt: now.Add(ttl)}, nil
 }
 
 func (s *Session) ListInvites(ctx context.Context) ([]Invite, error) {

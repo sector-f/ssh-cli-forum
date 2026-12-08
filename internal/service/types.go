@@ -58,7 +58,6 @@ const (
 
 type Invite struct {
 	Code       string
-	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RedeemedBy string
 	RevokedAt  time.Time

@@ -46,7 +46,6 @@ type Room struct {
 	OwnerID     int
 	Owner       string
 	Description string
-	CreatedAt   time.Time
 }
 
 // Title returns the heading shown for the room. The heading is "Chat" for the
@@ -59,8 +58,6 @@ func (r Room) Title() string {
 }
 
 type Item struct {
-	ID          int
-	RoomID      int
 	Slug        string
 	Name        string
 	Description string
@@ -222,8 +219,7 @@ func (s *Session) Occupants(ctx context.Context, roomID int) ([]Occupant, error)
 // Presence, its member is in the room. The presence ends when Leave is called or
 // when the hub evicts the occupant, and the hub then closes Events.
 type Presence struct {
-	Events    <-chan RoomEvent
-	Occupants []Occupant // the occupants who were present when the member arrived
+	Events <-chan RoomEvent
 
 	session *Session
 	roomID  int
@@ -267,7 +263,7 @@ func (p *Presence) speak(ctx context.Context, kind RoomEventKind, body string) e
 		}
 	}
 	p.hub.Publish(RoomEvent{
-		Kind: kind, RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body, Timestamp: time.Now(),
+		Kind: kind, RoomID: p.roomID, UserID: user.ID, Username: user.Username, Body: body,
 	})
 	return nil
 }
@@ -298,12 +294,11 @@ const (
 )
 
 type RoomEvent struct {
-	Kind      RoomEventKind
-	RoomID    int
-	UserID    int
-	Username  string
-	Body      string
-	Timestamp time.Time
+	Kind     RoomEventKind
+	RoomID   int
+	UserID   int
+	Username string
+	Body     string
 }
 
 type subscriber struct {
@@ -354,17 +349,16 @@ func (h *Hub) Join(roomID int, userID int, username string) *Presence {
 			stillPresent := h.userPresentLocked(roomID, userID)
 			h.mu.Unlock()
 			if !stillPresent {
-				h.Publish(RoomEvent{Kind: EventLeave, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+				h.Publish(RoomEvent{Kind: EventLeave, RoomID: roomID, UserID: userID, Username: username})
 			}
 		})
 	}
 	h.rooms[roomID][subID] = subscriber{user: Occupant{UserID: userID, Username: username}, events: events, cancel: cancel}
-	occupants := h.occupantsLocked(roomID)
 	h.mu.Unlock()
 	if !alreadyPresent {
-		h.Publish(RoomEvent{Kind: EventEnter, RoomID: roomID, UserID: userID, Username: username, Timestamp: time.Now()})
+		h.Publish(RoomEvent{Kind: EventEnter, RoomID: roomID, UserID: userID, Username: username})
 	}
-	return &Presence{Events: events, Occupants: occupants, roomID: roomID, hub: h, subID: subID, cancel: cancel}
+	return &Presence{Events: events, roomID: roomID, hub: h, subID: subID, cancel: cancel}
 }
 
 // EvictUsers removes the given users from a room as if each had disconnected.

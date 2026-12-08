@@ -31,12 +31,12 @@ func TestHubTracksOccupantsAndDeliversRoomMessages(t *testing.T) {
 	hub := NewHub()
 	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
+	if got := len(hub.Occupants(7)); got != 1 {
+		t.Fatalf("the room has %d occupants after alice joins, want 1", got)
+	}
 	bob := hub.Join(7, 2, "bob")
 	defer bob.Leave()
 
-	if got := len(alice.Occupants); got != 1 {
-		t.Fatalf("alice's initial occupant snapshot has %d entries, want 1", got)
-	}
 	occupants := hub.Occupants(7)
 	if len(occupants) != 2 || occupants[0].Username != "alice" || occupants[1].Username != "bob" {
 		t.Fatalf("Occupants() = %+v, want alice and bob", occupants)
