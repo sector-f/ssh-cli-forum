@@ -99,7 +99,7 @@ func roomCommands() []command {
 			Name:        "say",
 			Group:       "Room",
 			Description: "Say something to everyone in the current room.",
-			Arguments:   []commandArgument{variadicArgument("message", "Message to send.")},
+			Arguments:   []commandArgument{restOfLine("message", "Message to send.")},
 			Handler:     (*shell).sayInRoom,
 		},
 		{
@@ -107,7 +107,7 @@ func roomCommands() []command {
 			Aliases:     []string{"me"},
 			Group:       "Room",
 			Description: "Do something everyone in the room sees.",
-			Arguments:   []commandArgument{variadicArgument("action", "What you do, such as \"waves\".")},
+			Arguments:   []commandArgument{restOfLine("action", "What you do, such as \"waves\".")},
 			Handler:     (*shell).emoteInRoom,
 		},
 		{
@@ -116,7 +116,7 @@ func roomCommands() []command {
 			Description: "Place an item in the current room.",
 			Arguments: []commandArgument{
 				argument("name", "Item name."),
-				variadicArgument("description", "Item description."),
+				restOfLine("description", "Item description."),
 			},
 			Handler: (*shell).placeItem,
 		},
@@ -124,7 +124,7 @@ func roomCommands() []command {
 			Name:        "describe",
 			Group:       "Room",
 			Description: "Change the current room's description.",
-			Arguments:   []commandArgument{variadicArgument("description", "New room description.")},
+			Arguments:   []commandArgument{restOfLine("description", "New room description.")},
 			Handler:     (*shell).describeRoom,
 		},
 		{
@@ -179,7 +179,7 @@ func (sh *shell) sayInRoom(ctx context.Context, args []string) {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	if err := sh.presence.Say(ctx, strings.Join(args, " ")); err != nil {
+	if err := sh.presence.Say(ctx, args[0]); err != nil {
 		sh.fail(err)
 	}
 }
@@ -189,7 +189,7 @@ func (sh *shell) emoteInRoom(ctx context.Context, args []string) {
 		sh.addOutput("You are not in a room.")
 		return
 	}
-	if err := sh.presence.Emote(ctx, strings.Join(args, " ")); err != nil {
+	if err := sh.presence.Emote(ctx, args[0]); err != nil {
 		sh.fail(err)
 	}
 }
@@ -199,7 +199,7 @@ func (sh *shell) placeItem(ctx context.Context, args []string) {
 	if !ok {
 		return
 	}
-	if err := sh.session.CreateItem(ctx, room.id, args[0], strings.Join(args[1:], " ")); err != nil {
+	if err := sh.session.CreateItem(ctx, room.id, args[0], args[1]); err != nil {
 		sh.fail(err)
 		return
 	}
@@ -211,7 +211,7 @@ func (sh *shell) describeRoom(ctx context.Context, args []string) {
 	if !ok {
 		return
 	}
-	if err := sh.session.SetRoomDescription(ctx, room.id, strings.Join(args, " ")); err != nil {
+	if err := sh.session.SetRoomDescription(ctx, room.id, args[0]); err != nil {
 		sh.fail(err)
 		return
 	}

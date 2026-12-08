@@ -74,7 +74,7 @@ From the SSH interface, administrators can create invitations and manage boards 
 Once connected, create at least one board and an invitation for the first member, inside the SSH session:
 
 ```
-board create general "General Discussion" "Threads for the community"
+board create general "General Discussion" Threads for the community
 invite create
 ```
 
@@ -174,12 +174,14 @@ Use `cd` to move between rooms, then explore:
 ```text
 cd /chat
 look
-place-item "strange device" "A small device covered in unfamiliar markings."
+place-item "strange device" A small device covered in unfamiliar markings.
 examine strange-device
 say Hello, everyone.
 ```
 
 `cd /users/<your-username>/room` takes you to your own room, where by default only you can place items.
+
+The forum takes the text of `say`, `emote`, and `describe`, and the description that you give `place-item`, exactly as you type it. You can write apostrophes and quotation marks without escaping them, and if you put quotation marks around the whole text, the forum keeps them as part of the text. An item name that contains spaces does need quotes.
 
 - `look` shows the room's title, description, items, and the people in it. If an item's short name differs from its name, `look` lists the item as `name (short-name)`. Use the short name with `examine` and `remove-item`.
 - `say` talks to everyone in the room. People appear in a room only while they are connected there. The server does not store anything said in a room. Everyone in a room sees a line when another member enters or leaves it.
@@ -240,7 +242,7 @@ Administrator accounts have additional commands in the SSH interface:
 
 | Command | Description |
 | --- | --- |
-| `board create <slug> <name> [description]` | Create a board. |
+| `board create <slug> <name> [description]` | Create a board. Put quotes around a name that contains spaces. The forum takes the description exactly as you type it, so don't put quotes around it. |
 | `board archive <slug>` | Archive a board. |
 | `invite create [duration]` | Create an invitation. The default duration is seven days. |
 | `invite list` | List invitation codes and their status, and show when each invitation that can still be used expires. |

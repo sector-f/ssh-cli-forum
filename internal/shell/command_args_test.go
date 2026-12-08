@@ -53,9 +53,10 @@ func roomCommand(t *testing.T, name string) command {
 }
 
 // TestCommandArgumentsAreWellFormed checks the ordering rules that validateArgs
-// and commandArgumentAt rely on. A variadic argument must be last, and a
-// required argument must not follow an optional one, because otherwise the
-// parser could not tell which positional value the member omitted.
+// and commandArgumentAt rely on. A variadic argument must be last, as must an
+// argument that takes the rest of the line. A required argument must not follow
+// an optional one, because otherwise the parser could not tell which positional
+// value the member omitted.
 func TestCommandArgumentsAreWellFormed(t *testing.T) {
 	commandSets := [][]command{
 		commandRegistry(),
@@ -70,7 +71,10 @@ func TestCommandArgumentsAreWellFormed(t *testing.T) {
 			check(child)
 		}
 		var seenOptional, seenVariadic bool
-		for _, arg := range cmd.Arguments {
+		for i, arg := range cmd.Arguments {
+			if arg.Rest && i != len(cmd.Arguments)-1 {
+				t.Errorf("command %q has an argument after %q, which takes the rest of the line", cmd.Name, arg.Name)
+			}
 			if seenVariadic {
 				t.Errorf("command %q has an argument after a variadic one", cmd.Name)
 			}

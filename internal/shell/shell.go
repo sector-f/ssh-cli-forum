@@ -169,7 +169,9 @@ func (sh *shell) execute(ctx context.Context, line string) {
 	if sh.presence != nil && strings.HasPrefix(line, ":") {
 		line = "emote " + strings.TrimPrefix(line, ":")
 	}
-	args, err := splitCommand(line)
+	// execute parses the line only as far as it needs to find the command,
+	// because the command decides how to parse what follows its name.
+	args, err := splitCommand(line, 1)
 	if err != nil {
 		sh.fail(err)
 		return
@@ -202,23 +204,41 @@ func (sh *shell) execute(ctx context.Context, line string) {
 		return
 	}
 
-	cmdArgs := args[1:]
+	words := 1 // the number of words that name the command
 	prefix := ""
 	if len(cmd.Subcommands) > 0 {
-		if len(cmdArgs) == 0 {
+		args, err = splitCommand(line, 2)
+		if err != nil {
+			sh.fail(err)
+			return
+		}
+		if len(args) == 1 {
 			sh.addOutput("Usage: " + cmd.Name + " <subcommand>. Type 'help " + cmd.Name + "' for details.")
 			return
 		}
 
-		subcommand, found := lookupSubcommand(cmd, cmdArgs[0])
+		subcommand, found := lookupSubcommand(cmd, args[1])
 		if !found {
-			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' to list subcommands.")
+			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + args[1] + ". Type 'help " + cmd.Name + "' to list subcommands.")
 			return
 		}
 		prefix = cmd.Name
 		cmd = subcommand
-		cmdArgs = cmdArgs[1:]
+		words = 2
 	}
+
+	limit := 0
+	for i, arg := range cmd.Arguments {
+		if arg.Rest {
+			limit = words + i
+		}
+	}
+	args, err = splitCommand(line, limit)
+	if err != nil {
+		sh.fail(err)
+		return
+	}
+	cmdArgs := args[words:]
 
 	if err := cmd.validateArgs(cmdArgs); err != nil {
 		sh.addOutput("Error: " + err.Error())
