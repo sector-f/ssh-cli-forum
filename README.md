@@ -169,7 +169,7 @@ reply
 
 Every member has a personal room at `/users/<username>/room`, and everyone shares the chat room at `/chat`. A room holds items, and each item has a name and a description. Rooms and items persist across sessions and server restarts. A room can hold at most 50 items.
 
-Use `cd` to move between rooms, then explore:
+Use `cd` to move between rooms. When you enter a room, the forum shows it, as `look` does. Then explore:
 
 ```text
 cd /chat

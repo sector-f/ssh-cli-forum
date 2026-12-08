@@ -331,5 +331,11 @@ func (sh *shell) changeDirectory(ctx context.Context, args []string) {
 		return
 	}
 	sh.location = node
+	before := sh.roomID
 	sh.syncPresence(ctx)
+	// Show a room that the member has just entered. presence is nil if the
+	// member is not in a room, or if joining it failed.
+	if sh.presence != nil && sh.roomID != before {
+		sh.lookRoom(ctx)
+	}
 }

@@ -63,6 +63,19 @@ func TestExamineAndRemoveItemCompleteTheRoomsItemSlugs(t *testing.T) {
 	}
 }
 
+func TestEnteringARoomShowsIt(t *testing.T) {
+	alice := newTestForum(t, "alice").model("alice")
+	got := run(alice, "cd /chat")
+	for _, want := range []string{"Chat\n----\n", "People:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("cd /chat is missing %q:\n%s", want, got)
+		}
+	}
+	if got := run(alice, "cd /chat"); got != "" {
+		t.Errorf("cd to the room that alice is in printed %q, want nothing", got)
+	}
+}
+
 func TestRoomsAreLeaves(t *testing.T) {
 	alice := newTestForum(t, "alice").model("alice")
 	if got := run(alice, "cd /chat/items"); !strings.Contains(got, "not a directory") {
