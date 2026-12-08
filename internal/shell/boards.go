@@ -9,8 +9,8 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// boardsDirectory lists the boards. It is a dynamic directory, so its children
-// come from the database.
+// boardsDirectory lists the boards. It is a dynamic directory that loads them
+// from the database.
 type boardsDirectory struct{}
 
 func (boardsDirectory) Commands() []command { return nil }
@@ -55,8 +55,8 @@ func (boardsDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]fil
 	return entries, nil
 }
 
-// boardObject is one board, which holds its threads. It is a dynamic directory,
-// so its children come from the database.
+// boardObject is one board. It is a dynamic directory that loads the board's
+// threads from the database.
 type boardObject struct {
 	id int
 }
@@ -101,8 +101,8 @@ func (b boardObject) ReadDir(ctx context.Context, fs virtualFilesystem) ([]files
 	return entries, nil
 }
 
-// Display returns the board metadata followed by its threads. The directory
-// entries remain independently available through ls and path navigation.
+// Display returns the board's metadata and a table of its threads. Members can
+// also reach each thread with ls and cd.
 func (b boardObject) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
 	board, err := fs.session.Board(ctx, b.id)
 	if err != nil {

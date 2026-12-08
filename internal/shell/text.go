@@ -8,8 +8,8 @@ import (
 	"unicode"
 )
 
-// truncate shortens s to at most max characters, ending in "..." if it was cut.
-// It counts runes, so it never splits a multi-byte character.
+// truncate shortens s to at most max characters. If it has to cut s, it ends the
+// result with "...". It counts runes, so it never splits a multi-byte character.
 func truncate(s string, max int) string {
 	runes := []rune(s)
 	if len(runes) <= max {
@@ -44,13 +44,14 @@ func relativeTime(t time.Time) string {
 	}
 }
 
-// splitCommand splits a command line into arguments. Single or double quotes
-// group words, and inside quotes a backslash escapes the next character.
+// splitCommand splits a command line into arguments. It keeps words inside
+// single or double quotes together, and inside quotes it takes the character
+// after a backslash literally.
 func splitCommand(line string) ([]string, error) {
 	var args []string
 	var current strings.Builder
 	var quote rune
-	started, escaped := false, false // started is true while an argument is open, even an empty one
+	started, escaped := false, false // started is true while an argument is open, even if it is empty
 	for _, r := range line {
 		switch {
 		case escaped:

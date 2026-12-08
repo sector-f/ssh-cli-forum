@@ -9,14 +9,15 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-// messagesDirectory holds the viewer's own conversations, named by their IDs.
-// It exists only under the viewer's own user directory. It is a dynamic
-// directory, so its children come from the database.
+// messagesDirectory holds the viewer's own conversations and names each one
+// after its ID. It exists only under the viewer's own user directory. It is a
+// dynamic directory that loads its children from the database.
 type messagesDirectory struct{}
 
 func (messagesDirectory) Commands() []command { return messagesDirectoryCommands() }
 
-// Display lists the conversations as a table, most recently active first.
+// Display lists the conversations in a table and puts the most recently active
+// conversation first.
 func (d messagesDirectory) Display(ctx context.Context, fs virtualFilesystem) (string, error) {
 	listings, err := fs.session.ListConversations(ctx)
 	if err != nil {
@@ -65,7 +66,8 @@ func (d messagesDirectory) Lookup(ctx context.Context, fs virtualFilesystem, nam
 	return conversationObject{id: id}, nil
 }
 
-// conversationObject is one of the viewer's conversations, identified by its ID.
+// conversationObject is one of the viewer's conversations. It stores only the
+// conversation's ID.
 type conversationObject struct {
 	id int
 }

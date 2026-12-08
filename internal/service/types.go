@@ -8,8 +8,9 @@ import (
 
 const SignupUsername = "signup"
 
-// ErrNotFound is wrapped by every error that says something does not exist,
-// such as ErrBoardNotFound.
+// ErrNotFound reports that something does not exist. The service has a more
+// specific error for each kind of object, and each of those errors wraps
+// ErrNotFound.
 var ErrNotFound = errors.New("not found")
 
 var (

@@ -26,7 +26,7 @@ func (sh *shell) ask(prompt, required string, validate func(string) error) (answ
 }
 
 // readBody reads lines until the member enters a line that contains only ".".
-// A line that contains only ".." stands for a literal ".". ok is false if the
+// It stores a line that contains only ".." as a literal ".". ok is false if the
 // member entered /cancel or pressed Ctrl-C.
 func (sh *shell) readBody() (body string, ok bool) {
 	var lines []string

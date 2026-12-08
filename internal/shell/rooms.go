@@ -34,8 +34,8 @@ func (r roomObject) Display(ctx context.Context, fs virtualFilesystem) (string, 
 	return r.render(ctx, fs, true)
 }
 
-// render describes the room: its title, description, items and people, and the
-// permission rules when withPermissions is set.
+// render returns the room's title, description, items and people. It also
+// includes the permission rules if withPermissions is true.
 func (r roomObject) render(ctx context.Context, fs virtualFilesystem, withPermissions bool) (string, error) {
 	room, err := fs.session.Room(ctx, r.id)
 	if err != nil {

@@ -6,16 +6,15 @@ import (
 	"strings"
 )
 
-// usersDirectory lists the members. It is a dynamic directory, so its children
-// come from the database.
+// usersDirectory lists the members. It is a dynamic directory that loads them
+// from the database.
 type usersDirectory struct{}
 
 func (d usersDirectory) Commands() []command { return nil }
 
 func (d usersDirectory) Lookup(ctx context.Context, fs virtualFilesystem, name string) (filesystemObject, error) {
 	// Confirm that the account exists, so that navigation fails on a bad name.
-	// The object keeps only the username and reloads the profile when it is
-	// displayed.
+	// The object keeps only the username, and Display loads the profile again.
 	if _, err := fs.session.UserProfile(ctx, name); err != nil {
 		return nil, err
 	}
@@ -38,9 +37,9 @@ func (d usersDirectory) ReadDir(ctx context.Context, fs virtualFilesystem) ([]fi
 	return entries, nil
 }
 
-// userObject is one member. It holds the member's room and, if the member is
-// the viewer, their conversations. It is a dynamic directory, so its children
-// come from the database.
+// userObject is one member. It holds the member's room. If the member is the
+// viewer, it also holds their conversations. It is a dynamic directory that
+// loads its children from the database.
 type userObject struct {
 	username string
 }
@@ -56,7 +55,7 @@ func (u userObject) Lookup(ctx context.Context, fs virtualFilesystem, name strin
 		}
 		return room.object, nil
 	case "messages":
-		// Only your own conversations are visible.
+		// Members can see only their own conversations.
 		if !u.isViewer(fs) {
 			return nil, errNoEnt
 		}
