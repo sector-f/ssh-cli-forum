@@ -13,7 +13,6 @@ import (
 type visitStore struct {
 	service.Store
 	previous time.Time
-	err      error
 	userIDs  []int
 	ctxErrs  []error // ctx.Err() as each call saw it
 }
@@ -21,7 +20,7 @@ type visitStore struct {
 func (s *visitStore) UpdateLastSeen(ctx context.Context, userID int) (time.Time, error) {
 	s.userIDs = append(s.userIDs, userID)
 	s.ctxErrs = append(s.ctxErrs, ctx.Err())
-	return s.previous, s.err
+	return s.previous, nil
 }
 
 func TestRecordVisitReturnsWhenTheMemberWasLastSeenAndRecordsTheirLeaving(t *testing.T) {

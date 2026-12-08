@@ -102,6 +102,7 @@ func TestHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
 	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
 		t.Fatalf("event after bob's last session left = %+v, want leave", got)
 	}
+	expectNoEvent(t, alice)
 }
 
 // channelClosed drains a subscription's buffered events and reports whether its
