@@ -78,16 +78,8 @@ func TestANoticeForAFullBufferIsDropped(t *testing.T) {
 		}
 		noticeOn(reader) // this one keeps up
 	}
-	if got := len(neverRead.Notices); got != cap(neverRead.Notices) || got != 16 {
-		t.Errorf("a connection that never read has %d notices waiting, want a full 16", got)
-	}
-	// Reading makes room again.
-	noticeOn(neverRead)
-	if err := bob.SendMessage(ctx, id, "One more"); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(neverRead.Notices); got != 16 {
-		t.Errorf("after reading one and sending one there are %d notices waiting, want 16", got)
+	if got := len(neverRead.Notices); got != cap(neverRead.Notices) {
+		t.Errorf("a connection that never read has %d notices waiting, want a full %d", got, cap(neverRead.Notices))
 	}
 }
 

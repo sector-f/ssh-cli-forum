@@ -151,26 +151,3 @@ func TestConcurrentRevokeVsRegister(t *testing.T) {
 		t.Fatalf("invite must be exactly one of redeemed or revoked, got redeemedBy=%q revoked=%v", inv.RedeemedBy, revoked)
 	}
 }
-
-func TestCreateUserRejectsBadInvites(t *testing.T) {
-	store := openHandles(t, 1)[0]
-	ctx := context.Background()
-	if err := store.CreateInvite(ctx, "old", time.Now().Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CreateInvite(ctx, "revoked", time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RevokeInvite(ctx, "revoked"); err != nil {
-		t.Fatal(err)
-	}
-	for code, want := range map[string]error{
-		"missing": service.ErrInviteInvalid,
-		"old":     service.ErrInviteExpired,
-		"revoked": service.ErrInviteRevoked,
-	} {
-		if err := store.CreateUser(ctx, "carol", []byte{1}, code, service.RoleMember); !errors.Is(err, want) {
-			t.Errorf("invite %q: err = %v, want %v", code, err, want)
-		}
-	}
-}

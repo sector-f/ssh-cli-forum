@@ -50,6 +50,11 @@ func TestDeletingThreadsAndReplies(t *testing.T) {
 			if err := test.session.DeleteThread(ctx, threadID); !errors.Is(err, test.want) {
 				t.Errorf("DeleteThread() error = %v, want %v", err, test.want)
 			}
+			if test.want == nil {
+				if _, err := test.session.Thread(ctx, threadID); !errors.Is(err, service.ErrThreadNotFound) {
+					t.Errorf("reading the deleted thread: error = %v, want %v", err, service.ErrThreadNotFound)
+				}
+			}
 		})
 	}
 }
