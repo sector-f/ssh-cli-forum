@@ -163,3 +163,46 @@ func TestCompleterOffersWhatToTypeNext(t *testing.T) {
 		t.Errorf("a cursor in the middle of the line was completed: %q", candidates)
 	}
 }
+
+func TestTabCompletesTheWordAtTheEndOfTheLine(t *testing.T) {
+	f := newTestForum(t, "alice", "alicia")
+	check(t, f.store.CreateBoard(context.Background(), "general", "General", ""))
+
+	for _, test := range []struct {
+		name string
+		line string
+		key  rune
+		want string // the new line, or "" if the line is left alone
+		list string // what is printed above the prompt
+	}{
+		{"a command", "hel", '\t', "help ", ""},
+		{"a directory", "cd /bo", '\t', "cd /boards/", ""},
+		{"a directory below another", "cd /boards/ge", '\t', "cd /boards/general/", ""},
+		{"the shared part of several names", "msg al", '\t', "msg alic", ""},
+		{"several names with nothing more in common", "msg a", '\t', "", "admin  alice  alicia"},
+		{"every command on an empty line", "", '\t', "", "help"},
+		{"no candidate", "nosuchcommand", '\t', "", ""},
+		{"matching is case-sensitive", "HEL", '\t', "", ""},
+		{"a quote", `say "hel`, '\t', "", ""},
+		{"a backslash", `cd a\ b`, '\t', "", ""},
+		{"a key other than Tab", "hel", 'x', "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := f.model("alice")
+			c := completer{sh: m, ctx: context.Background()}
+			got, pos, ok := c.complete(test.line, len(test.line), test.key)
+			if ok != (test.want != "") || got != test.want || (ok && pos != len(got)) {
+				t.Errorf("complete(%q) = %q, %d, %v; want %q", test.line, got, pos, ok, test.want)
+			}
+			if out := take(m); test.list == "" && out != "" || test.list != "" && !strings.Contains(out, test.list) {
+				t.Errorf("complete(%q) printed %q, want %q", test.line, out, test.list)
+			}
+		})
+	}
+
+	m := f.model("alice")
+	c := completer{sh: m, ctx: context.Background()}
+	if got, _, ok := c.complete("hel", 1, '\t'); ok {
+		t.Errorf("a cursor in the middle of the line was completed: %q", got)
+	}
+}

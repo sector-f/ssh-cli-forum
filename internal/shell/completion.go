@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type completionCandidate struct {
@@ -16,12 +17,108 @@ type completionCandidate struct {
 
 type completionProvider func(ctx context.Context, sh *shell, preceding []string, prefix string) ([]completionCandidate, error)
 
-// completer adapts the shell's completion to readline.
+// completer adapts the shell's completion to the terminal.
 type completer struct {
 	sh *shell
-	// ctx is the connection's context. completer stores it because readline's
-	// AutoCompleter interface cannot pass one.
+	// ctx is the connection's context. completer stores it because the
+	// terminal's AutoCompleteCallback cannot pass one.
 	ctx context.Context
+}
+
+// completionWidth is the width in characters of the list that complete prints
+// when several candidates match. The terminal does not report its width to the
+// shell.
+const completionWidth = 80
+
+// complete is the terminal's AutoCompleteCallback. When the member presses
+// Tab, it completes the word at the end of the line and returns the whole new
+// line, with the cursor at its end. For any other key, or when nothing
+// completes, it returns ok = false and the terminal handles the key itself.
+//
+// If one candidate matches, complete inserts it, followed by a space, or by a
+// slash if it is a directory. If several match and they share more than what
+// is typed, complete inserts the shared part. If they share nothing more,
+// complete prints the candidates above the prompt and leaves the line as it is.
+func (c completer) complete(line string, pos int, key rune) (newLine string, newPos int, ok bool) {
+	if key != '\t' {
+		return "", 0, false
+	}
+	// No completion contains a quote, a backslash, or a space, so complete
+	// offers nothing on a line that contains a quote or a backslash, or when the
+	// cursor is not at the end of the line.
+	if pos != len(line) || strings.ContainsAny(line, `'"\`) {
+		return "", 0, false
+	}
+	before, prefix := strings.Fields(line), ""
+	if last, _ := utf8.DecodeLastRuneInString(line); len(before) > 0 && !unicode.IsSpace(last) {
+		before, prefix = before[:len(before)-1], before[len(before)-1]
+	}
+	// Refresh the acting user once for this completion so command visibility
+	// reflects the current account without a database read per candidate.
+	if c.sh.refreshActor(c.ctx) != nil {
+		return "", 0, false
+	}
+	candidates := c.sh.completionOptions(c.ctx, before, prefix)
+	switch len(candidates) {
+	case 0:
+		return "", 0, false
+	case 1:
+		completed := line + candidates[0].Value[len(prefix):] + " "
+		if candidates[0].IsDirectory {
+			completed = line + candidates[0].Value[len(prefix):] + "/"
+		}
+		return completed, len(completed), true
+	}
+
+	values := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		values = append(values, candidate.Value)
+	}
+	if shared := commonPrefix(values); len(shared) > len(prefix) {
+		completed := line + shared[len(prefix):]
+		return completed, len(completed), true
+	}
+	c.sh.writeCandidates(candidates)
+	return "", 0, false
+}
+
+// commonPrefix returns the longest prefix that every string in values starts
+// with. It returns a whole number of runes.
+func commonPrefix(values []string) string {
+	shared := []rune(values[0])
+	for _, value := range values[1:] {
+		n := 0
+		for _, r := range value {
+			if n == len(shared) || shared[n] != r {
+				break
+			}
+			n++
+		}
+		shared = shared[:n]
+	}
+	return string(shared)
+}
+
+// writeCandidates prints the candidates in columns that fit completionWidth.
+// It marks each directory with a trailing slash.
+func (sh *shell) writeCandidates(candidates []completionCandidate) {
+	names := make([]string, 0, len(candidates))
+	widest := 0
+	for _, candidate := range candidates {
+		name := candidate.Value
+		if candidate.IsDirectory {
+			name += "/"
+		}
+		names = append(names, name)
+		widest = max(widest, utf8.RuneCountInString(name))
+	}
+	perRow := max(1, completionWidth/(widest+2))
+	var rows [][]string
+	for len(names) > perRow {
+		rows, names = append(rows, names[:perRow]), names[perRow:]
+	}
+	rows = append(rows, names)
+	sh.writeColumns(rows)
 }
 
 // Do completes the word at the end of the line. It returns the text to insert
