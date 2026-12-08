@@ -38,6 +38,9 @@ type shell struct {
 	// ErrInterrupted when the member presses Ctrl-C, and another error when they
 	// press Ctrl-D on an empty line or the connection ends.
 	readLine func(prompt string) (string, error)
+	// readText is like readLine, but it reads a line of a title or a post, so it
+	// offers no tab completion and no command history.
+	readText func(prompt string) (string, error)
 
 	location *pathNode
 	fs       virtualFilesystem
@@ -77,7 +80,7 @@ func Run(
 // tab completion.
 func (sh *shell) useTerminal(ctx context.Context, t *Terminal) {
 	sh.out, sh.events = t, t
-	sh.readLine = t.ReadLine
+	sh.readLine, sh.readText = t.ReadLine, t.ReadText
 	t.complete = completer{sh: sh, ctx: ctx}.complete
 }
 
@@ -159,6 +162,8 @@ func writeLines(w io.Writer, value string) {
 	for _, line := range strings.Split(strings.TrimRight(value, "\n"), "\n") {
 		// Forum content is untrusted terminal output. Strip control characters
 		// so posts cannot inject ANSI escape sequences into SSH clients.
+		// A tab is a control character too, so expand it before stripping them.
+		line = strings.ReplaceAll(line, "\t", tabSpaces)
 		fmt.Fprintln(w, cleanTerminalText(line))
 	}
 }
