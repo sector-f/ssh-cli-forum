@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/ssh"
 	"github.com/ergochat/readline"
+	"golang.org/x/term"
 )
 
 // newReadline returns a readline instance that talks to the SSH client. It
@@ -41,4 +42,18 @@ func newReadline(sess ssh.Session, cfg *readline.Config) (*readline.Instance, er
 		mu.Unlock()
 	}
 	return readline.NewFromConfig(cfg)
+}
+
+// newTerminal returns a line editor that talks to the SSH client, and keeps its
+// size in step with the client's window.
+func newTerminal(sess ssh.Session) *term.Terminal {
+	pty, windows, _ := sess.Pty() // activeterm middleware guarantees a PTY
+	t := term.NewTerminal(sess, "")
+	_ = t.SetSize(pty.Window.Width, pty.Window.Height)
+	go func() {
+		for w := range windows { // closed when the session ends
+			_ = t.SetSize(w.Width, w.Height)
+		}
+	}()
+	return t
 }
