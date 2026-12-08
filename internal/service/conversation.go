@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	ErrConversationNotFound     = errors.New("conversation not found")
+	ErrConversationNotFound     = fmt.Errorf("conversation %w", ErrNotFound)
 	ErrConversationWithSelf     = errors.New("you cannot start a conversation with yourself")
 	ErrEmptyConversationSubject = errors.New("subject cannot be empty")
 	ErrEmptyConversationMessage = errors.New("message cannot be empty")

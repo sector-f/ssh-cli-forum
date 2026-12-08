@@ -240,16 +240,7 @@ func (fs virtualFilesystem) Children(ctx context.Context, parent *pathNode) ([]*
 // isNotFound reports whether a Lookup failed because the thing does not exist, as
 // opposed to a real failure such as a database error.
 func isNotFound(err error) bool {
-	for _, notFound := range []error{
-		errNoEnt, service.ErrBoardNotFound, service.ErrThreadNotFound,
-		service.ErrRoomNotFound, service.ErrItemNotFound, service.ErrUserNotFound,
-		service.ErrConversationNotFound,
-	} {
-		if errors.Is(err, notFound) {
-			return true
-		}
-	}
-	return false
+	return errors.Is(err, errNoEnt) || errors.Is(err, service.ErrNotFound)
 }
 
 // isDirectory reports whether object can be navigated into.

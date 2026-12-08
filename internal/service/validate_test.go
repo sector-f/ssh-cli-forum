@@ -50,6 +50,28 @@ func TestValidateTitle(t *testing.T) {
 	}
 }
 
+func TestNotFoundErrorsWrapErrNotFound(t *testing.T) {
+	for _, test := range []struct {
+		err     error
+		message string
+	}{
+		{ErrUserNotFound, "user not found"},
+		{ErrBoardNotFound, "board not found"},
+		{ErrThreadNotFound, "thread not found"},
+		{ErrReplyNotFound, "reply not found"},
+		{ErrRoomNotFound, "room not found"},
+		{ErrItemNotFound, "item not found"},
+		{ErrConversationNotFound, "conversation not found"},
+	} {
+		if !errors.Is(test.err, ErrNotFound) {
+			t.Errorf("%q does not match ErrNotFound", test.err)
+		}
+		if got := test.err.Error(); got != test.message {
+			t.Errorf("message = %q, want %q", got, test.message)
+		}
+	}
+}
+
 func TestLocationFallsBackToUTCForAnUnknownName(t *testing.T) {
 	if got := (User{Timezone: "No/Such_Zone"}).Location(); got.String() != "UTC" {
 		t.Errorf("Location() = %s, want UTC", got)

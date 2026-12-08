@@ -2,17 +2,22 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
 const SignupUsername = "signup"
+
+// ErrNotFound is wrapped by every error that says something does not exist,
+// such as ErrBoardNotFound.
+var ErrNotFound = errors.New("not found")
 
 var (
 	ErrUserExists       = errors.New("username already exists")
 	ErrUsernameInvalid  = errors.New("username is not valid")
 	ErrUsernameTooShort = errors.New("username is too short")
 	ErrUsernameTooLong  = errors.New("username is too long")
-	ErrUserNotFound     = errors.New("user not found")
+	ErrUserNotFound     = fmt.Errorf("user %w", ErrNotFound)
 	ErrUserSuspended    = errors.New("user account is suspended")
 
 	ErrInviteUsed    = errors.New("invite code has already been used")
@@ -24,9 +29,9 @@ var (
 	// been used to register an account.
 	ErrInviteRedeemed = errors.New("invite has already been redeemed and cannot be revoked")
 
-	ErrBoardNotFound    = errors.New("board not found")
-	ErrThreadNotFound   = errors.New("thread not found")
-	ErrReplyNotFound    = errors.New("reply not found")
+	ErrBoardNotFound    = fmt.Errorf("board %w", ErrNotFound)
+	ErrThreadNotFound   = fmt.Errorf("thread %w", ErrNotFound)
+	ErrReplyNotFound    = fmt.Errorf("reply %w", ErrNotFound)
 	ErrPermissionDenied = errors.New("permission denied")
 	ErrBoardArchived    = errors.New("this board is archived")
 	ErrBoardClosed      = errors.New("posting is closed in this board")

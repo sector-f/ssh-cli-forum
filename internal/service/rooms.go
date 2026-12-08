@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -12,12 +13,12 @@ import (
 )
 
 var (
-	ErrRoomNotFound           = errors.New("room not found")
+	ErrRoomNotFound           = fmt.Errorf("room %w", ErrNotFound)
 	ErrRoomDescriptionTooLong = errors.New("room description is too long")
 	ErrRoomFull               = errors.New("this room is full")
 	ErrRoomClosed             = errors.New("you may not place items in this room")
 	ErrRoomEntryDenied        = errors.New("you may not enter this room")
-	ErrItemNotFound           = errors.New("item not found")
+	ErrItemNotFound           = fmt.Errorf("item %w", ErrNotFound)
 	ErrItemExists             = errors.New("an item with that name already exists")
 	ErrItemNameInvalid        = errors.New("item name is invalid")
 	ErrItemDescriptionEmpty   = errors.New("item description cannot be empty")
