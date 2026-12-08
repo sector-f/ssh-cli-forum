@@ -19,7 +19,6 @@ import (
 	"unicode"
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
-	"golang.org/x/term"
 )
 
 type shell struct {
@@ -36,8 +35,9 @@ type shell struct {
 	// room event landing in the middle of it.
 	out    io.Writer
 	events io.Writer
-	// readLine shows the prompt and returns what the member types. It returns an
-	// error when the member presses Ctrl-C or Ctrl-D, or the connection ends.
+	// readLine shows the prompt and returns what the member types. It returns
+	// ErrInterrupted when the member presses Ctrl-C, and another error when they
+	// press Ctrl-D on an empty line or the connection ends.
 	readLine func(prompt string) (string, error)
 
 	location *pathNode
@@ -57,11 +57,11 @@ type shell struct {
 	done bool
 }
 
-// Run serves one connection until the member exits or disconnects. It gives t
-// a History that holds only commands, and its tab completion.
+// Run serves one connection until the member exits or disconnects. It records
+// each command in t's history, and gives t the shell's tab completion.
 func Run(
 	ctx context.Context,
-	t *term.Terminal,
+	t *Terminal,
 	session *service.Session,
 	user service.User,
 	lastSeen time.Time,
@@ -69,16 +69,11 @@ func Run(
 ) {
 	sh := newShell(session, user, lastSeen)
 	sh.out, sh.events = t, t
-	sh.readLine = func(prompt string) (string, error) {
-		t.SetPrompt(prompt)
-		return t.ReadLine()
-	}
-	history := NewHistory()
-	t.History = history
-	t.AutoCompleteCallback = completer{sh: sh, ctx: ctx}.complete
+	sh.readLine = t.ReadLine
+	t.complete = completer{sh: sh, ctx: ctx}.complete
 
 	go sh.printNotices(notices)
-	sh.serve(ctx, history.record)
+	sh.serve(ctx, t.history.record)
 }
 
 // newShell builds the model for one signed-in member. Tests build it the
@@ -102,7 +97,10 @@ func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 	for {
 		sh.moveOutOfEvictedRoom()
 		line, err := sh.readLine(sh.prompt())
-		if err != nil { // Ctrl-C, Ctrl-D, or the connection ended
+		if errors.Is(err, ErrInterrupted) {
+			continue // Ctrl-C discards the line
+		}
+		if err != nil { // Ctrl-D on an empty line, or the connection ended
 			return
 		}
 		// An eviction can arrive while the member is waiting at the prompt.

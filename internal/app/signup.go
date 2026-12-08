@@ -17,10 +17,6 @@ var errSignupAborted = errors.New("signup aborted")
 
 func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error {
 	t := newTerminal(s)
-	readLine := func(prompt string) (string, error) {
-		t.SetPrompt(prompt)
-		return t.ReadLine()
-	}
 	register := func(username, inviteCode string) error {
 		err := forum.Register(s.Context(), username, s.PublicKey().Marshal(), inviteCode)
 		if err != nil {
@@ -28,7 +24,7 @@ func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error
 		}
 		return err
 	}
-	return signup(readLine, t, register)
+	return signup(t.ReadLine, t, register)
 }
 
 // signup asks for an invitation code and a username, and creates the account
