@@ -26,7 +26,7 @@ func typed(lines ...string) func(string) (string, error) {
 // registrations records what signup asked to create.
 type registrations struct {
 	calls  [][2]string // username, invite code
-	errors []error     // returned by the calls in order; nil once used up
+	errors []error     // returned by the calls in order, or nil after the list is used up
 }
 
 func (r *registrations) register(username, inviteCode string) error {
@@ -46,8 +46,8 @@ func TestSignupCreatesTheAccountAndSaysHowToConnect(t *testing.T) {
 	if len(reg.calls) != 1 || reg.calls[0] != [2]string{"alice", "code1"} {
 		t.Errorf("register calls = %v, want one for alice with code1", reg.calls)
 	}
-	want := "Usernames are 3 to 20 characters: letters, digits, '_' and '-'.\n" +
-		"Welcome, alice. Connect again as alice, with the same SSH key, to start.\n"
+	want := "A username must be 3 to 20 characters long and can contain letters, digits, '_', and '-'.\n" +
+		"Welcome, alice. To start, connect again as alice with the same SSH key.\n"
 	if out.String() != want {
 		t.Errorf("output = %q, want %q", out.String(), want)
 	}

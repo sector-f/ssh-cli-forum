@@ -29,7 +29,7 @@ func TestConfigTimezoneChangesHowTimesAreShown(t *testing.T) {
 		t.Errorf("Joined line = %q, want it to end in EST or EDT", joined)
 	}
 
-	// Another member's zone is their own.
+	// Each member's time zone applies only to that member.
 	bob := f.model("bob")
 	if got := lineWithPrefix(run(bob, "show /users/alice"), "Joined: "); !strings.HasSuffix(got, " UTC") {
 		t.Errorf("bob sees Joined line %q, want UTC", got)
@@ -81,7 +81,7 @@ func TestConfigBioShowsOnTheProfileForOthers(t *testing.T) {
 	}
 
 	got := runTyping(alice, "config bio", "I like lamps.", "A lot.\x1b[31m", ".")
-	if !strings.Contains(got, "Write your bio. End with a line containing only '.'") || !strings.HasSuffix(got, "Bio saved.") {
+	if !strings.Contains(got, "Write your bio. End it with a line that contains only '.'") || !strings.HasSuffix(got, "Bio saved.") {
 		t.Errorf("config bio printed:\n%s", got)
 	}
 	profile := run(bob, "show /users/alice")

@@ -7,17 +7,20 @@ import (
 	"time"
 )
 
-// Forum is the application: the store plus process-wide live state.
+// Forum is the application. It holds the store and the live state that the
+// whole process shares.
 type Forum struct {
 	store Store
 	hub   *Hub
 	// admission makes "check a room's enter rule, then change who is inside"
-	// atomic. JoinRoom holds it from reading the rule through joining the hub;
-	// SetRoomPermission holds it from writing the rule through evicting. Without
-	// it a join that read the old rule could land just after an eviction and
-	// leave someone inside a room they may not enter. It is held across SQLite
-	// calls; that is fine at this size.
-	// Take it before the hub's lock, never while holding it.
+	// atomic. JoinRoom holds it from reading the rule until it has joined the
+	// hub, and SetRoomPermission holds it from writing the rule until it has
+	// evicted everyone the rule shuts out. Without admission, a join that read
+	// the old rule could complete just after an eviction and leave someone
+	// inside a room they may not enter. Callers hold admission across SQLite
+	// calls, which is acceptable at this scale.
+	// Take admission before the hub's lock, and never while holding the hub's
+	// lock.
 	admission sync.Mutex
 
 	connections connections
@@ -27,9 +30,9 @@ func NewForum(store Store) *Forum {
 	return &Forum{store: store, hub: NewHub(), connections: connections{byUser: make(map[int]map[*Connection]struct{})}}
 }
 
-// Authenticate checks a login's key. An unknown user or a wrong key is
-// ErrPermissionDenied, so the caller cannot tell which; a suspended account is
-// ErrUserSuspended.
+// Authenticate checks a login's key. It returns ErrPermissionDenied for both an
+// unknown user and a wrong key, so the caller cannot tell which one failed, and
+// it returns ErrUserSuspended for a suspended account.
 func (f *Forum) Authenticate(ctx context.Context, username string, key []byte) (User, error) {
 	user, ok, err := f.store.AuthenticateUser(ctx, username, key)
 	if err != nil {
@@ -44,9 +47,10 @@ func (f *Forum) Authenticate(ctx context.Context, username string, key []byte) (
 	return user, nil
 }
 
-// RecordSeen stores the member's last-seen time and returns the one it replaced;
-// the zero time means never. The caller logs a failure and carries on: it must
-// never lock a member out.
+// RecordSeen stores the member's last-seen time and returns the time it
+// replaced, or the zero time if the member was never seen before. The caller
+// logs any failure and continues, because a failure here must never lock a
+// member out.
 func (f *Forum) RecordSeen(ctx context.Context, userID int) (previous time.Time, err error) {
 	return f.store.UpdateLastSeen(ctx, userID)
 }
@@ -59,8 +63,7 @@ func (f *Forum) Register(ctx context.Context, username string, key []byte, invit
 	if len(key) == 0 {
 		return ErrUsernameInvalid
 	}
-	// Invite validity is enforced by the store in the same transaction as the
-	// insert.
+	// The store checks the invite in the same transaction as the insert.
 	return f.store.CreateUser(ctx, username, key, inviteCode, RoleMember)
 }
 

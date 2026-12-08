@@ -46,8 +46,9 @@ func TestBootstrapAdminRules(t *testing.T) {
 		}
 	})
 
-	// Pins current behaviour: a suspended administrator still counts as "an
-	// administrator exists", matching User.IsAdmin (role only).
+	// This test pins the current behaviour. A suspended administrator still
+	// counts as "an administrator exists", which matches User.IsAdmin because
+	// IsAdmin checks only the role.
 	t.Run("only a suspended admin exists", func(t *testing.T) {
 		s := openHandles(t, 1)[0]
 		seedUser(t, s, "alice", service.RoleAdmin, service.StatusSuspended)
@@ -76,7 +77,7 @@ func TestSetUserStatusRules(t *testing.T) {
 		target     string
 		status     string
 		wantErr    error
-		wantStatus string // target's status afterwards; "" skips the check
+		wantStatus string // target's status afterwards, or "" to skip the check
 	}{
 		{"suspend the sole active admin",
 			[]seed{{"alice", admin, active}}, "alice", suspended, service.ErrLastAdmin, active},

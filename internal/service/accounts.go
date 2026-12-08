@@ -14,7 +14,7 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/token"
 )
 
-var ErrUnknownTimezone = errors.New("unknown time zone; use a name like America/New_York or Europe/London")
+var ErrUnknownTimezone = errors.New("unknown time zone (use a name such as America/New_York or Europe/London)")
 
 const (
 	minUsernameLength = 3
@@ -48,8 +48,8 @@ func (s *Session) UserProfile(ctx context.Context, username string) (UserProfile
 	return s.forum.publicUserProfile(user), nil
 }
 
-// ListUserProfiles is available to every active member. The administrative
-// account listing is ListUsers.
+// ListUserProfiles returns the public profile of every member, and any active
+// member may call it. Administrators use ListUsers for the full account listing.
 func (s *Session) ListUserProfiles(ctx context.Context) ([]UserProfile, error) {
 	if _, err := s.actor(ctx); err != nil {
 		return nil, err
@@ -76,7 +76,8 @@ func (f *Forum) publicUserProfile(user User) UserProfile {
 	}
 }
 
-// SetBio sets the bio shown on the member's profile. An empty bio removes it.
+// SetBio sets the bio shown on the member's profile. If bio is empty, SetBio
+// removes the member's bio.
 func (s *Session) SetBio(ctx context.Context, bio string) error {
 	user, err := s.actor(ctx)
 	if err != nil {
@@ -96,7 +97,8 @@ func (s *Session) SetTimezone(ctx context.Context, name string) error {
 		return err
 	}
 	name = strings.TrimSpace(name)
-	// LoadLocation accepts "" as UTC and "Local" as the server's own zone.
+	// LoadLocation accepts "" as UTC and "Local" as the server's own zone, so
+	// reject both names explicitly.
 	if name == "" || name == "Local" {
 		return ErrUnknownTimezone
 	}

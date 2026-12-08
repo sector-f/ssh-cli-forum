@@ -71,8 +71,8 @@ func insertUser(ctx context.Context, tx *sql.Tx, username string, pubKey []byte,
 	if err != nil {
 		return err
 	}
-	// A new room starts closed to other people's items; the owner opens it with
-	// `access place everyone`.
+	// A new room starts closed to other people's items, and the owner can open
+	// it with `access place everyone`.
 	_, err = tx.ExecContext(ctx, `INSERT INTO permission_rules (object_type, object_id, permission, base)
 		VALUES ('room', ?, 'place', 'nobody')`, roomID)
 	return err
@@ -119,10 +119,10 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (service
 	return scanUser(s.db.QueryRowContext(ctx, userSelect+" WHERE username = ? COLLATE NOCASE", username))
 }
 
-// userColumns is the projection every query that loads a service.User uses; the
-// users table must be aliased as "u" (as a JOIN does naturally). Scan it with
-// userScan so the column list and its conversion live in one place: adding a
-// column to service.User means editing userColumns, dest, and finish, and nothing
+// userColumns is the column list that every query that loads a service.User
+// selects. The query must alias the users table as "u". Scan the columns with
+// userScan, so that the column list and its conversion stay in one place. To add
+// a column to service.User, edit userColumns, dest, and finish, and nothing
 // else.
 const userColumns = `u.id, u.username, u.role, u.status, u.created_at, u.last_seen_at, u.timezone, u.bio`
 
@@ -153,8 +153,9 @@ func scanUser(row rowScanner) (service.User, error) {
 	return u, nil
 }
 
-// AuthenticateUser verifies the supplied public key and returns the persisted account.
-// Whether the account may establish a session is an application-layer decision.
+// AuthenticateUser verifies the supplied public key and returns the stored
+// account. The service layer, not the store, decides whether the account may
+// start a session.
 func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey []byte) (service.User, bool, error) {
 	if len(givenKey) == 0 {
 		return service.User{}, false, nil
@@ -179,9 +180,9 @@ func (s *Store) AuthenticateUser(ctx context.Context, username string, givenKey 
 	return user, true, nil
 }
 
-// UpdateLastSeen records activity after the application has accepted the account.
-// It returns the time the member was last seen before this call; the zero time
-// means never.
+// UpdateLastSeen records activity after the application has accepted the
+// account. It returns the time the member was last seen before this call, or the
+// zero time if the member was never seen.
 func (s *Store) UpdateLastSeen(ctx context.Context, userID int) (time.Time, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -273,8 +274,8 @@ func (s *Store) SetUserTimezone(ctx context.Context, userID int, name string) er
 	return nil
 }
 
-// SetUserStatus updates an account's status. Suspending the last active
-// administrator is refused; the count and the update share one transaction so
+// SetUserStatus updates an account's status. It refuses to suspend the last
+// active administrator. The count and the update share one transaction, so
 // concurrent suspensions cannot leave the forum with no active admin.
 func (s *Store) SetUserStatus(ctx context.Context, username, status string) error {
 	tx, err := s.db.BeginTx(ctx, nil)

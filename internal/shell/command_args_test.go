@@ -52,10 +52,10 @@ func roomCommand(t *testing.T, name string) command {
 	return cmd
 }
 
-// TestCommandArgumentsAreWellFormed guards the assumptions argumentArity relies
-// on now that Arguments is the only source of arity: a variadic argument must be
-// last, and a required argument must not follow an optional one (the parser
-// could not tell which positional value was omitted otherwise).
+// TestCommandArgumentsAreWellFormed checks the ordering rules that validateArgs
+// and commandArgumentAt rely on. A variadic argument must be last, and a
+// required argument must not follow an optional one, because otherwise the
+// parser could not tell which positional value the member omitted.
 func TestCommandArgumentsAreWellFormed(t *testing.T) {
 	commandSets := [][]command{
 		commandRegistry(),

@@ -60,11 +60,11 @@ type Invite struct {
 }
 
 // RedeemableAt reports whether the invite can be used to register at time now,
-// and if not, why. This is the single definition of invite precedence, highest
-// first: redeemed (ErrInviteUsed), revoked (ErrInviteRevoked), expired
-// (ErrInviteExpired). A redeemed invite stays "redeemed" even if it later
-// expires, so the record of who used it is never hidden. Both StatusAt (display)
-// and the store's CreateUser (enforcement) use it.
+// and if not, why. It is the single definition of invite precedence, from
+// highest to lowest: redeemed (ErrInviteUsed), revoked (ErrInviteRevoked), and
+// expired (ErrInviteExpired). A redeemed invite stays "redeemed" even if it
+// later expires, so the record of who used it is never hidden. StatusAt uses
+// RedeemableAt for display, and the store's CreateUser uses it for enforcement.
 func (i Invite) RedeemableAt(now time.Time) error {
 	switch {
 	case i.RedeemedBy != "":

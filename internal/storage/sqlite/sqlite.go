@@ -1,6 +1,5 @@
 // Package sqlite stores the forum in a SQLite database. Store implements
-// service.Store. The schema lives in migrations/ and is applied with goose by
-// Migrate.
+// service.Store. Migrate uses goose to apply the schema in migrations/.
 package sqlite
 
 import (

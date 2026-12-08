@@ -15,8 +15,9 @@ const (
 )
 
 func (s *Store) Rule(ctx context.Context, objectType string, objectID int, key string) (service.Rule, error) {
-	// One query, so a concurrent SetRule can't pair a base with another rule's
-	// exceptions. No row is the zero Rule: open to everyone.
+	// Read the base and the exceptions in one query, so that a concurrent
+	// SetRule cannot pair a base with another rule's exceptions. If no row
+	// exists, Rule returns the zero Rule, which is open to everyone.
 	rows, err := s.db.QueryContext(ctx, `SELECT r.base, e.user_id
 		FROM permission_rules r
 		LEFT JOIN permission_exceptions e USING (object_type, object_id, permission)
@@ -67,7 +68,7 @@ func (s *Store) SetRule(ctx context.Context, objectType string, objectID int, pe
 		return err
 	}
 	for _, userID := range rule.Exceptions {
-		// OR IGNORE: naming the same user twice is not an error.
+		// OR IGNORE makes naming the same user twice harmless instead of an error.
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO permission_exceptions (object_type, object_id, permission, user_id)
 			VALUES (?, ?, ?, ?)`, objectType, objectID, permission, userID); err != nil {
 			return err

@@ -3,7 +3,8 @@
 // rooms and members that cd, ls and show move around in.
 //
 // Run serves one connection. Every command calls into a service.Session, which
-// decides what the member may do; the shell only hides commands they can't use.
+// decides what the member may do. The shell only hides the commands that the
+// member cannot use.
 package shell
 
 import (
@@ -24,15 +25,15 @@ import (
 type shell struct {
 	session *service.Session
 	user    service.User
-	// lastSeen is when the member was last here before this connection; the zero
-	// time means never.
+	// lastSeen is when the member was last here before this connection, or the
+	// zero time if they have never been here.
 	lastSeen time.Time
 
-	// out receives command output; events receives what other members do in the
-	// room. Both are the readline instance in production, which redraws the
-	// prompt under anything written while the member is typing. They are
-	// separate so a test can read a command's output without a room event
-	// landing in the middle of it.
+	// out receives command output, and events receives what other members do in
+	// the room. In production, both writers are the readline instance, which
+	// redraws the prompt under anything written while the member is typing. They
+	// are separate writers so that a test can read a command's output without a
+	// room event landing in the middle of it.
 	out    io.Writer
 	events io.Writer
 	// readLine shows the prompt and returns what the member types. It returns an
@@ -47,8 +48,9 @@ type shell struct {
 	// watching is closed when the goroutine reading presence's events has
 	// finished.
 	watching chan struct{}
-	// evicted holds the presence the room dropped. The goroutine reading events
-	// sets it; the main loop acts on it, so only one goroutine moves location.
+	// evicted holds the presence that the room dropped. The goroutine that reads
+	// events sets it, and the main loop acts on it, so only one goroutine changes
+	// location.
 	evicted atomic.Pointer[service.Presence]
 	// done is set by a command that ends the session. serve returns once the
 	// command that set it has finished.
@@ -72,7 +74,7 @@ func Run(
 	}
 
 	// The completer needs the model, and the model needs the readline instance,
-	// so the completer is installed once both exist.
+	// so Run installs the completer after both exist.
 	cfg := rl.GetConfig()
 	cfg.AutoComplete = completer{sh: sh, ctx: ctx}
 	if err := rl.SetConfig(cfg); err != nil {
@@ -123,7 +125,7 @@ func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 }
 
 // moveOutOfEvictedRoom moves the member out of a room that dropped them. The
-// goroutine that noticed already told them why.
+// goroutine that noticed the eviction has already told the member why.
 func (sh *shell) moveOutOfEvictedRoom() {
 	evicted := sh.evicted.Swap(nil)
 	if evicted == nil || evicted != sh.presence {
@@ -184,9 +186,9 @@ func (sh *shell) execute(ctx context.Context, line string) {
 		return
 	}
 
-	// Refresh the acting user once for this command so the admin check below
-	// reads a current account without hitting the database again. A member who
-	// can no longer act is disconnected.
+	// Refresh the acting user once for this command, so that the admin check
+	// below reads a current account without querying the database again. If the
+	// member can no longer act, the shell disconnects them.
 	if err := sh.refreshActor(ctx); err != nil {
 		if errors.Is(err, service.ErrUserSuspended) {
 			sh.addOutput("Your account is suspended.")
@@ -199,7 +201,7 @@ func (sh *shell) execute(ctx context.Context, line string) {
 
 	cmd, ok := sh.lookupContextCommand(args[0])
 	if !ok {
-		sh.addOutput("Unknown command: " + args[0] + ". Type 'help' for commands.")
+		sh.addOutput("Unknown command: " + args[0] + ". Type 'help' to list commands.")
 		return
 	}
 
@@ -218,7 +220,7 @@ func (sh *shell) execute(ctx context.Context, line string) {
 
 		subcommand, found := lookupSubcommand(cmd, cmdArgs[0])
 		if !found {
-			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' for commands.")
+			sh.addOutput("Unknown " + cmd.Name + " subcommand: " + cmdArgs[0] + ". Type 'help " + cmd.Name + "' to list subcommands.")
 			return
 		}
 		prefix = cmd.Name
@@ -283,8 +285,9 @@ type commandGroup struct {
 	commands []command
 }
 
-// groupCommands preserves the order in which groups first appear in the
-// command definitions. This keeps help ordering data-driven.
+// groupCommands groups commands by their Group field. It keeps the groups in
+// the order in which they first appear in the command definitions, so the
+// command definitions control the order of the help output.
 func groupCommands(commands []command) []commandGroup {
 	groups := make([]commandGroup, 0)
 	indices := make(map[string]int)
@@ -315,8 +318,9 @@ func withoutShadowedCommands(commands, scopedCommands []command) []command {
 	return result
 }
 
-// commandRows returns the rows of help for the commands the member may use:
-// each group's name, its commands as usage and description, and a blank line.
+// commandRows returns the help rows for the commands that the member may use.
+// For each group, it returns a heading row with the group's name, one row with
+// the usage and description of each command, and a blank row.
 func (sh *shell) commandRows(commands []command) [][]string {
 	var rows [][]string
 	for _, group := range groupCommands(commands) {
@@ -476,8 +480,9 @@ func (sh *shell) ask(prompt, required string, validate func(string) error) (answ
 	}
 }
 
-// readBody reads lines until "." alone. ".." stands for a literal ".". ok is
-// false if the member entered /cancel or pressed Ctrl-C.
+// readBody reads lines until the member enters a line that contains only ".".
+// A line that contains only ".." stands for a literal ".". ok is false if the
+// member entered /cancel or pressed Ctrl-C.
 func (sh *shell) readBody() (body string, ok bool) {
 	var lines []string
 	for {
@@ -501,7 +506,8 @@ func (sh *shell) startNewThread(ctx context.Context) {
 		sh.addOutput("'new' is only available inside a board.")
 		return
 	}
-	// Refuse before the member writes anything; the service checks again on save.
+	// Refuse before the member writes anything. The service checks the
+	// permission again when it saves the thread.
 	if err := sh.session.CanCreateThread(ctx, currentBoard.id); err != nil {
 		sh.fail(err)
 		return
@@ -538,7 +544,8 @@ func (sh *shell) startReply(ctx context.Context) {
 		sh.addOutput("'reply' is only available inside a thread.")
 		return
 	}
-	// Refuse before the member writes anything; the service checks again on save.
+	// Refuse before the member writes anything. The service checks the
+	// permission again when it saves the reply.
 	if err := sh.session.CanReply(ctx, thread.id); err != nil {
 		sh.fail(err)
 		return
@@ -560,7 +567,7 @@ func (sh *shell) startReply(ctx context.Context) {
 // composeHint tells the member how to finish writing. noun is "post" or
 // "message".
 func composeHint(noun string) string {
-	return "Write your " + noun + ". End with a line containing only '.'; type /cancel to give up."
+	return "Write your " + noun + ". End it with a line that contains only '.', or type /cancel to give up."
 }
 
 func (sh *shell) deleteOwnThread(ctx context.Context, args []string) {
@@ -646,7 +653,7 @@ func splitCommand(line string) ([]string, error) {
 	var args []string
 	var current strings.Builder
 	var quote rune
-	started, escaped := false, false // started: an argument is open, even if empty
+	started, escaped := false, false // started is true while an argument is open, even an empty one
 	for _, r := range line {
 		switch {
 		case escaped:

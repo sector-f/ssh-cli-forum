@@ -12,8 +12,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// errSignupAborted means the member gave up (Ctrl-C or Ctrl-D) or the
-// connection ended. Nothing is printed for it.
+// errSignupAborted means that the member gave up by pressing Ctrl-C or Ctrl-D,
+// or that the connection ended. signupMiddleware prints nothing for it.
 var errSignupAborted = errors.New("signup aborted")
 
 func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error {
@@ -38,8 +38,9 @@ func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error
 }
 
 // signup asks for an invitation code and a username, and creates the account
-// with register. A username that is not valid or is already taken is asked for
-// again. Any other error from register ends the signup and is returned.
+// with register. If the username is not valid or is already taken, signup asks
+// for another one. If register returns any other error, signup stops and
+// returns that error.
 func signup(
 	readLine func(prompt string) (string, error),
 	out io.Writer,
@@ -61,7 +62,7 @@ func signup(
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Usernames are 3 to 20 characters: letters, digits, '_' and '-'.")
+	fmt.Fprintln(out, "A username must be 3 to 20 characters long and can contain letters, digits, '_', and '-'.")
 	for {
 		username, err := ask("Enter desired username: ")
 		if err != nil {
@@ -79,7 +80,7 @@ func signup(
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Welcome, %s. Connect again as %s, with the same SSH key, to start.\n", username, username)
+		fmt.Fprintf(out, "Welcome, %s. To start, connect again as %s with the same SSH key.\n", username, username)
 		return nil
 	}
 }

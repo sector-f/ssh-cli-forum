@@ -6,9 +6,10 @@ import (
 )
 
 // Session is one connection's view of the forum. Every method begins with
-// s.actor(ctx), which loads the actor and rejects a suspended account. That is
-// the only place deciding who may act. Callers never supply a trusted role or
-// ownership flag: the acting user is always resolved from actorID.
+// s.actor(ctx), which loads the actor and rejects a suspended account. s.actor
+// is the only place that decides who may act. Callers never supply a trusted
+// role or ownership flag, because Session always resolves the acting user from
+// actorID.
 type Session struct {
 	forum   *Forum
 	actorID int

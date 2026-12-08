@@ -1,4 +1,5 @@
-// Package token makes random hexadecimal strings, used for invitation codes.
+// Package token makes random hexadecimal strings, which the forum uses as
+// invitation codes.
 package token
 
 import (

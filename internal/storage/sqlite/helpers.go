@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// fromUnix converts a nullable Unix-seconds column; NULL becomes the zero time.
+// fromUnix converts a nullable Unix-seconds column to a time.Time. It converts
+// NULL to the zero time.
 func fromUnix(v sql.NullInt64) time.Time {
 	if !v.Valid {
 		return time.Time{}

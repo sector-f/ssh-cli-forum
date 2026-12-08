@@ -22,7 +22,8 @@ type commandArgument struct {
 	CompleteIf func(preceding []string) bool
 }
 
-// completedOnlyIf restricts an argument's completion; see CompleteIf.
+// completedOnlyIf restricts an argument's completion to lines whose earlier
+// arguments satisfy condition, as described for CompleteIf.
 func (a commandArgument) completedOnlyIf(condition func(preceding []string) bool) commandArgument {
 	a.CompleteIf = condition
 	return a
@@ -96,7 +97,7 @@ func commandRegistry() []command {
 			Group:       "Navigation",
 			Description: "List what is in the current directory, or in path.",
 			Arguments: []commandArgument{
-				optionalArgument("path", "Directory to list; defaults to the current directory.").
+				optionalArgument("path", "Directory to list, or the current directory if omitted.").
 					completedBy(completeFilesystemPaths),
 			},
 			Handler: (*shell).listLocation,
@@ -104,9 +105,9 @@ func commandRegistry() []command {
 		{
 			Name:        "cd",
 			Group:       "Navigation",
-			Description: "Go to path. With no path, go to /.",
+			Description: "Go to path, or to / if no path is given.",
 			Arguments: []commandArgument{
-				optionalArgument("path", "Where to go; .. is the parent directory.").
+				optionalArgument("path", "Where to go. Use .. for the parent directory.").
 					completedBy(completeFilesystemPaths),
 			},
 			Handler: (*shell).changeDirectory,
@@ -114,10 +115,10 @@ func commandRegistry() []command {
 		{
 			Name:  "show",
 			Group: "Navigation",
-			Description: "Display the board, thread, room, or profile at path. " +
-				"With no path, display the current one.",
+			Description: "Display the board, thread, room, or profile at path, " +
+				"or at the current location if no path is given.",
 			Arguments: []commandArgument{
-				optionalArgument("path", "What to display; defaults to the current one.").
+				optionalArgument("path", "What to display, or the current location if omitted.").
 					completedBy(completeFilesystemPaths),
 			},
 			Handler: (*shell).showLocation,
@@ -139,7 +140,7 @@ func commandRegistry() []command {
 		{
 			Name:        "who",
 			Group:       "General",
-			Description: "See who's here.",
+			Description: "List the connected members and where they are.",
 			Handler:     func(sh *shell, ctx context.Context, _ []string) { sh.who(ctx) },
 		},
 		{
@@ -154,7 +155,7 @@ func commandRegistry() []command {
 				},
 				{
 					Name:        "timezone",
-					Description: "Show times in another time zone.",
+					Description: "Choose the time zone that times are shown in.",
 					Arguments: []commandArgument{
 						argument("zone", "A name such as America/New_York, Europe/London or UTC."),
 					},
@@ -190,11 +191,11 @@ func commandRegistry() []command {
 			Group:       "Permissions",
 			Description: "Show or change who may do what at this location.",
 			Arguments: []commandArgument{
-				optionalArgument("permission", "Permission to change; omit to show all.").
+				optionalArgument("permission", "Permission to change. Omit it to show every permission.").
 					completedBy(completePermissionKeys),
 				optionalArgument("audience", "everyone | nobody | only | everyone-except").
 					completedBy(completeAudienceWords),
-				optionalVariadicArgument("users", "Members, for only / everyone-except.").
+				optionalVariadicArgument("users", "Members to name after only or everyone-except.").
 					completedBy(completeDirectory("/users")).
 					completedOnlyIf(followsListAudience),
 			},
@@ -325,9 +326,9 @@ func threadCommands() []command {
 		{
 			Name:        "delete-thread",
 			Group:       "Thread",
-			Description: "Delete this thread, or another by number.",
+			Description: "Delete this thread, or another thread by its number.",
 			Arguments: []commandArgument{
-				optionalArgument("thread-id", "Thread to delete; defaults to the current thread.").
+				optionalArgument("thread-id", "Thread to delete, or the current thread if omitted.").
 					completedBy(completeRecentThreadIDs),
 			},
 			Handler: (*shell).deleteOwnThread,
@@ -335,7 +336,7 @@ func threadCommands() []command {
 		{
 			Name:        "delete-reply",
 			Group:       "Thread",
-			Description: "Delete one of your replies, by number.",
+			Description: "Delete one of your replies by its number.",
 			Arguments:   []commandArgument{argument("reply-id", "Reply to delete.")},
 			Handler:     (*shell).deleteOwnReply,
 		},
@@ -422,9 +423,9 @@ func lookupCommand(commands []command, name string) (command, bool) {
 	return command{}, false
 }
 
-// lookupContextCommand resolves over every command in scope, so a command the
-// user may not run still resolves (execute then reports permission
-// denied) rather than looking like a typo.
+// lookupContextCommand searches every command in scope, including commands
+// that the member may not run. For such a command, execute then reports
+// permission denied instead of treating the name as a typo.
 func (sh *shell) lookupContextCommand(name string) (command, bool) {
 	return lookupCommand(sh.contextCommands(), name)
 }
@@ -449,7 +450,7 @@ var (
 )
 
 // validateArgs checks the number of arguments. Optional arguments may be left
-// out; a variadic last argument takes any number.
+// out, and a variadic last argument accepts any number of values.
 func (c command) validateArgs(args []string) error {
 	required := 0
 	for _, arg := range c.Arguments {

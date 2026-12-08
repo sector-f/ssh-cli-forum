@@ -32,7 +32,7 @@ func (sh *shell) who(ctx context.Context) {
 	sh.writeColumns(rows)
 }
 
-// roomPath is where a room is in the filesystem.
+// roomPath returns a room's path in the filesystem.
 func roomPath(room service.Room) string {
 	if room.ID == service.ChatRoomID {
 		return "/chat"

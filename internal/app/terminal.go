@@ -7,9 +7,9 @@ import (
 	"github.com/ergochat/readline"
 )
 
-// newReadline returns a readline instance that talks to the SSH client. Every
-// terminal hook is overridden: readline's defaults inspect the server process's
-// own terminal, not the client's.
+// newReadline returns a readline instance that talks to the SSH client. It
+// overrides every terminal hook, because readline's default hooks inspect the
+// server process's own terminal instead of the client's.
 func newReadline(sess ssh.Session, cfg *readline.Config) (*readline.Instance, error) {
 	pty, windows, _ := sess.Pty() // activeterm middleware guarantees a PTY
 	var mu sync.Mutex

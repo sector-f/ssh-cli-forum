@@ -51,8 +51,9 @@ func (sh *shell) currentConversation() (conversationObject, bool) {
 	return conversation, ok
 }
 
-// startConversation writes a new conversation with the named member. It does not
-// move the user: the conversation's path is printed once the message is sent.
+// startConversation starts a new conversation with the named member. It does
+// not move the member. Instead, it prints the conversation's path after it sends
+// the message.
 func (sh *shell) startConversation(ctx context.Context, args []string) {
 	profile, err := sh.session.UserProfile(ctx, args[0])
 	if err != nil {
@@ -80,7 +81,7 @@ func (sh *shell) startConversation(ctx context.Context, args []string) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput(fmt.Sprintf("Message sent. Conversation at /self/messages/%d", conversationID))
+	sh.addOutput(fmt.Sprintf("Message sent. The conversation is at /self/messages/%d.", conversationID))
 }
 
 func (sh *shell) startConversationReplyInCurrent(ctx context.Context) {
@@ -92,9 +93,10 @@ func (sh *shell) startConversationReplyInCurrent(ctx context.Context) {
 	sh.startConversationReply(ctx, conversation.id)
 }
 
-// startConversationReplyTo replies to the conversation at path, which is normally
-// just its ID. Resolving through the filesystem applies the same visibility
-// rules as cd, so a conversation that is not listed here cannot be replied to.
+// startConversationReplyTo replies to the conversation at path, which is
+// normally just its ID. It resolves path through the filesystem, which applies
+// the same visibility rules as cd, so a member cannot reply to a conversation
+// that is not listed here.
 func (sh *shell) startConversationReplyTo(ctx context.Context, path string) {
 	target, err := sh.fs.Resolve(ctx, sh.location, path)
 	if err != nil {
@@ -120,8 +122,8 @@ func (sh *shell) startConversationReply(ctx context.Context, conversationID int)
 		sh.fail(err)
 		return
 	}
-	// Show the conversation only if the user is already in it; otherwise leave
-	// them where they are.
+	// If the member is already in the conversation, show it. Otherwise, leave
+	// the member where they are.
 	if current, ok := sh.currentConversation(); ok && current.id == conversationID {
 		sh.addOutput("Reply sent.")
 		sh.showCurrent(ctx)

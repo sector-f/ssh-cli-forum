@@ -19,18 +19,20 @@ type completionProvider func(ctx context.Context, sh *shell, preceding []string,
 // completer adapts the shell's completion to readline.
 type completer struct {
 	sh *shell
-	// ctx is the connection's context; readline's AutoCompleter can't pass one.
+	// ctx is the connection's context. completer stores it because readline's
+	// AutoCompleter interface cannot pass one.
 	ctx context.Context
 }
 
 // Do completes the word at the end of the line. It returns the text to insert
 // after the cursor for each candidate, and how many runes of the word are
-// already typed. readline inserts a single candidate, and for several it lists
-// them and inserts what they share.
+// already typed. If there is one candidate, readline inserts it. If there are
+// several, readline lists them and inserts their common prefix.
 func (c completer) Do(line []rune, pos int) ([][]rune, int) {
 	text := string(line)
-	// Nothing we complete contains a quote, a backslash or a space, so on a line
-	// that has one, or with the cursor in the middle, there is nothing to offer.
+	// No completion contains a quote, a backslash, or a space, so Do offers
+	// nothing on a line that contains a quote or a backslash, or when the cursor
+	// is not at the end of the line.
 	if pos != len(line) || strings.ContainsAny(text, `'"\`) {
 		return nil, 0
 	}
@@ -138,7 +140,8 @@ func completeFilesystemPaths(ctx context.Context, sh *shell, _ []string, prefix 
 	}
 	entries, err := fs.Children(ctx, parent)
 	if err != nil {
-		// A non-directory current location still permits moving to its parent.
+		// If the current location is not a directory, still offer .. so that the
+		// member can move to the parent.
 		if directoryPart == "" && !isDirectory(parent.object) {
 			return options, nil
 		}
@@ -192,7 +195,8 @@ func completeDirectory(directoryPath string) completionProvider {
 		}
 		options := make([]completionCandidate, 0, len(entries))
 		for _, entry := range entries {
-			// A navigable directory can still be a scalar command argument.
+			// Offer each entry as a plain name without a trailing slash, even if
+			// it is a directory, because the argument is a name and not a path.
 			options = append(options, completionCandidate{Value: entry.name})
 		}
 		return options, nil
