@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
+	"golang.org/x/term"
 )
 
 type shell struct {
@@ -30,7 +30,7 @@ type shell struct {
 	lastSeen time.Time
 
 	// out receives command output, and events receives what other members do in
-	// the room. In production, both writers are the readline instance, which
+	// the room. In production, both writers are the member's terminal, which
 	// redraws the prompt under anything written while the member is typing. They
 	// are separate writers so that a test can read a command's output without a
 	// room event landing in the middle of it.
@@ -57,33 +57,28 @@ type shell struct {
 	done bool
 }
 
-// Run serves one connection until the member exits or disconnects.
+// Run serves one connection until the member exits or disconnects. It gives t
+// a History that holds only commands, and its tab completion.
 func Run(
 	ctx context.Context,
-	rl *readline.Instance,
+	t *term.Terminal,
 	session *service.Session,
 	user service.User,
 	lastSeen time.Time,
 	notices <-chan string,
-) error {
+) {
 	sh := newShell(session, user, lastSeen)
-	sh.out, sh.events = rl, rl
+	sh.out, sh.events = t, t
 	sh.readLine = func(prompt string) (string, error) {
-		rl.SetPrompt(prompt)
-		return rl.Readline()
+		t.SetPrompt(prompt)
+		return t.ReadLine()
 	}
-
-	// The completer needs the model, and the model needs the readline instance,
-	// so Run installs the completer after both exist.
-	cfg := rl.GetConfig()
-	cfg.AutoComplete = completer{sh: sh, ctx: ctx}
-	if err := rl.SetConfig(cfg); err != nil {
-		return err
-	}
+	history := NewHistory()
+	t.History = history
+	t.AutoCompleteCallback = completer{sh: sh, ctx: ctx}.complete
 
 	go sh.printNotices(notices)
-	sh.serve(ctx, func(line string) { _ = rl.SaveToHistory(line) })
-	return nil
+	sh.serve(ctx, history.record)
 }
 
 // newShell builds the model for one signed-in member. Tests build it the

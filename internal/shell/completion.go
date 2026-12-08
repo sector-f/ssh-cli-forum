@@ -121,38 +121,6 @@ func (sh *shell) writeCandidates(candidates []completionCandidate) {
 	sh.writeColumns(rows)
 }
 
-// Do completes the word at the end of the line. It returns the text to insert
-// after the cursor for each candidate, and how many runes of the word are
-// already typed. If there is one candidate, readline inserts it. If there are
-// several, readline lists them and inserts their common prefix.
-func (c completer) Do(line []rune, pos int) ([][]rune, int) {
-	text := string(line)
-	// No completion contains a quote, a backslash, or a space, so Do offers
-	// nothing on a line that contains a quote or a backslash, or when the cursor
-	// is not at the end of the line.
-	if pos != len(line) || strings.ContainsAny(text, `'"\`) {
-		return nil, 0
-	}
-	before, prefix := strings.Fields(text), ""
-	if n := len(before); n > 0 && !unicode.IsSpace(line[len(line)-1]) {
-		before, prefix = before[:n-1], before[n-1]
-	}
-	// Refresh the acting user once for this completion so command visibility
-	// reflects the current account without a database read per candidate.
-	if c.sh.refreshActor(c.ctx) != nil {
-		return nil, 0
-	}
-	var suffixes [][]rune
-	for _, candidate := range c.sh.completionOptions(c.ctx, before, prefix) {
-		suffix := candidate.Value[len(prefix):] + " "
-		if candidate.IsDirectory {
-			suffix = candidate.Value[len(prefix):] + "/"
-		}
-		suffixes = append(suffixes, []rune(suffix))
-	}
-	return suffixes, len([]rune(prefix))
-}
-
 func (sh *shell) completionOptions(ctx context.Context, before []string, prefix string) []completionCandidate {
 	if len(before) == 0 {
 		options := make([]completionCandidate, 0)

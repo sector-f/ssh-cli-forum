@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/ssh"
-	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"go.uber.org/zap"
 )
@@ -17,15 +16,10 @@ import (
 var errSignupAborted = errors.New("signup aborted")
 
 func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error {
-	rl, err := newReadline(s, &readline.Config{HistoryLimit: -1})
-	if err != nil {
-		return fmt.Errorf("failed to create readline: %w", err)
-	}
-	defer rl.Close()
-
+	t := newTerminal(s)
 	readLine := func(prompt string) (string, error) {
-		rl.SetPrompt(prompt)
-		return rl.Readline()
+		t.SetPrompt(prompt)
+		return t.ReadLine()
 	}
 	register := func(username, inviteCode string) error {
 		err := forum.Register(s.Context(), username, s.PublicKey().Marshal(), inviteCode)
@@ -34,7 +28,7 @@ func handleSignup(logger *zap.Logger, s ssh.Session, forum *service.Forum) error
 		}
 		return err
 	}
-	return signup(readLine, rl, register)
+	return signup(readLine, t, register)
 }
 
 // signup asks for an invitation code and a username, and creates the account
