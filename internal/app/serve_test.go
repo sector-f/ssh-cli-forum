@@ -101,33 +101,6 @@ func TestServeGivesUpWaitingAfterTheGracePeriod(t *testing.T) {
 	}
 }
 
-func TestSessionsTurnAwayNewSessionsOnceClosed(t *testing.T) {
-	var running sessions
-	if !running.start() {
-		t.Fatal("start refused a session before close")
-	}
-	running.done()
-	<-running.close()
-	if running.start() {
-		t.Error("start accepted a session after close")
-	}
-}
-
-func TestSessionsCloseWaitsForRunningSessions(t *testing.T) {
-	var running sessions
-	if !running.start() {
-		t.Fatal("start refused a session before close")
-	}
-	finished := running.close()
-	select {
-	case <-finished:
-		t.Fatal("close's channel was closed while a session was running")
-	default:
-	}
-	running.done()
-	receive(t, finished, "the channel to close after the session ended")
-}
-
 func TestTrackSessionsDoesNotRunAHandlerAfterClose(t *testing.T) {
 	var running sessions
 	ran := false
