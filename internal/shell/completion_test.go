@@ -127,39 +127,45 @@ func TestHelpCompletesAllowedSubcommandNames(t *testing.T) {
 	}
 }
 
-func TestCompleterOffersWhatToTypeNext(t *testing.T) {
+func TestTabCompletesTheWordAtTheEndOfTheLine(t *testing.T) {
 	f := newTestForum(t, "alice", "alicia")
 	check(t, f.store.CreateBoard(context.Background(), "general", "General", ""))
-	c := completer{sh: f.model("alice"), ctx: context.Background()}
-	complete := func(line string) (suffixes []string, typed int) {
-		candidates, typed := c.Do([]rune(line), len([]rune(line)))
-		for _, candidate := range candidates {
-			suffixes = append(suffixes, string(candidate))
-		}
-		return suffixes, typed
-	}
 
 	for _, test := range []struct {
-		line     string
-		suffixes []string
-		typed    int
+		name string
+		line string
+		key  rune
+		want string // the new line, or "" if the line is left alone
+		list string // what is printed above the prompt
 	}{
-		{"hel", []string{"p "}, 3},
-		{"cd /bo", []string{"ards/"}, 3},
-		{"cd /boards/ge", []string{"neral/"}, 10},
-		{"msg al", []string{"ice ", "icia "}, 2},
-		{"msg ", []string{"admin ", "alice ", "alicia "}, 0},
-		{"HEL", nil, 3},      // matching is case-sensitive
-		{`say "hel`, nil, 0}, // nothing is offered on a line with a quote
-		{`cd a\ b`, nil, 0},  // or a backslash
-		{"nosuchcommand", nil, 13},
+		{"a command", "hel", '\t', "help ", ""},
+		{"a directory", "cd /bo", '\t', "cd /boards/", ""},
+		{"a directory below another", "cd /boards/ge", '\t', "cd /boards/general/", ""},
+		{"the shared part of several names", "msg al", '\t', "msg alic", ""},
+		{"several names with nothing more in common", "msg a", '\t', "", "admin  alice  alicia"},
+		{"every command on an empty line", "", '\t', "", "help"},
+		{"no candidate", "nosuchcommand", '\t', "", ""},
+		{"matching is case-sensitive", "HEL", '\t', "", ""},
+		{"a quote", `say "hel`, '\t', "", ""},
+		{"a backslash", `cd a\ b`, '\t', "", ""},
+		{"a key other than Tab", "hel", 'x', "", ""},
 	} {
-		suffixes, typed := complete(test.line)
-		if !reflect.DeepEqual(suffixes, test.suffixes) || (len(suffixes) > 0 && typed != test.typed) {
-			t.Errorf("complete(%q) = %q, %d; want %q, %d", test.line, suffixes, typed, test.suffixes, test.typed)
-		}
+		t.Run(test.name, func(t *testing.T) {
+			m := f.model("alice")
+			c := completer{sh: m, ctx: context.Background()}
+			got, pos, ok := c.complete(test.line, len(test.line), test.key)
+			if ok != (test.want != "") || got != test.want || (ok && pos != len(got)) {
+				t.Errorf("complete(%q) = %q, %d, %v; want %q", test.line, got, pos, ok, test.want)
+			}
+			if out := take(m); test.list == "" && out != "" || test.list != "" && !strings.Contains(out, test.list) {
+				t.Errorf("complete(%q) printed %q, want %q", test.line, out, test.list)
+			}
+		})
 	}
-	if candidates, _ := c.Do([]rune("hel"), 1); candidates != nil {
-		t.Errorf("a cursor in the middle of the line was completed: %q", candidates)
+
+	m := f.model("alice")
+	c := completer{sh: m, ctx: context.Background()}
+	if got, _, ok := c.complete("hel", 1, '\t'); ok {
+		t.Errorf("a cursor in the middle of the line was completed: %q", got)
 	}
 }

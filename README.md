@@ -143,11 +143,11 @@ The forum shows each time as a date, a time, and a time zone, such as `2026-12-0
 
 ### The command line
 
-The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID, and use the up and down arrows to bring back earlier commands. To disconnect, press Ctrl-D on an empty line or Ctrl-C at the prompt. The shell never adds the text of a post or message to the history.
+The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history.
 
 ### Create threads and replies
 
-From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. Enter `/cancel` at a prompt, or press Ctrl-C, to abandon the draft. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
+From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. To abandon the draft, enter `/cancel` at a prompt, press Ctrl-C, or press Ctrl-D on an empty line. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
 
 From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any thread or reply. Run `help delete-thread` and `help delete-reply` to see how to use these commands. `show` prints a number next to each reply, as in `[7] bob · …`, and you pass that number to `delete-reply`.
 

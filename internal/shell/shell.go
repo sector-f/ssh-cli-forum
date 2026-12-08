@@ -18,7 +18,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
@@ -30,14 +29,15 @@ type shell struct {
 	lastSeen time.Time
 
 	// out receives command output, and events receives what other members do in
-	// the room. In production, both writers are the readline instance, which
+	// the room. In production, both writers are the member's terminal, which
 	// redraws the prompt under anything written while the member is typing. They
 	// are separate writers so that a test can read a command's output without a
 	// room event landing in the middle of it.
 	out    io.Writer
 	events io.Writer
-	// readLine shows the prompt and returns what the member types. It returns an
-	// error when the member presses Ctrl-C or Ctrl-D, or the connection ends.
+	// readLine shows the prompt and returns what the member types. It returns
+	// ErrInterrupted when the member presses Ctrl-C, and another error when they
+	// press Ctrl-D on an empty line or the connection ends.
 	readLine func(prompt string) (string, error)
 
 	location *pathNode
@@ -57,33 +57,23 @@ type shell struct {
 	done bool
 }
 
-// Run serves one connection until the member exits or disconnects.
+// Run serves one connection until the member exits or disconnects. It records
+// each command in t's history, and gives t the shell's tab completion.
 func Run(
 	ctx context.Context,
-	rl *readline.Instance,
+	t *Terminal,
 	session *service.Session,
 	user service.User,
 	lastSeen time.Time,
 	notices <-chan string,
-) error {
+) {
 	sh := newShell(session, user, lastSeen)
-	sh.out, sh.events = rl, rl
-	sh.readLine = func(prompt string) (string, error) {
-		rl.SetPrompt(prompt)
-		return rl.Readline()
-	}
-
-	// The completer needs the model, and the model needs the readline instance,
-	// so Run installs the completer after both exist.
-	cfg := rl.GetConfig()
-	cfg.AutoComplete = completer{sh: sh, ctx: ctx}
-	if err := rl.SetConfig(cfg); err != nil {
-		return err
-	}
+	sh.out, sh.events = t, t
+	sh.readLine = t.ReadLine
+	t.complete = completer{sh: sh, ctx: ctx}.complete
 
 	go sh.printNotices(notices)
-	sh.serve(ctx, func(line string) { _ = rl.SaveToHistory(line) })
-	return nil
+	sh.serve(ctx, t.history.record)
 }
 
 // newShell builds the model for one signed-in member. Tests build it the
@@ -107,7 +97,10 @@ func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 	for {
 		sh.moveOutOfEvictedRoom()
 		line, err := sh.readLine(sh.prompt())
-		if err != nil { // Ctrl-C, Ctrl-D, or the connection ended
+		if errors.Is(err, ErrInterrupted) {
+			continue // Ctrl-C discards the line
+		}
+		if err != nil { // Ctrl-D on an empty line, or the connection ended
 			return
 		}
 		// An eviction can arrive while the member is waiting at the prompt.

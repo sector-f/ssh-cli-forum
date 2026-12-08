@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/ssh"
 	"github.com/charmbracelet/wish"
 	"github.com/charmbracelet/wish/activeterm"
-	"github.com/ergochat/readline"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 	"github.com/sector-f/ssh-cli-forum/internal/shell"
 	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
@@ -286,17 +285,8 @@ func runShell(sess ssh.Session, logger *zap.Logger, forum *service.Forum) error 
 	defer connection.Close()
 	lastSeen, leave := recordVisit(sess.Context(), logger, forum, user.ID)
 	defer leave()
-	rl, err := newReadline(sess, &readline.Config{
-		// shell.Run saves only commands to the history, and the history stays in
-		// memory.
-		HistoryLimit:           1000,
-		DisableAutoSaveHistory: true,
-	})
-	if err != nil {
-		return err
-	}
-	defer rl.Close()
-	return shell.Run(sess.Context(), rl, session, user, lastSeen, connection.Notices)
+	shell.Run(sess.Context(), newTerminal(sess), session, user, lastSeen, connection.Notices)
+	return nil
 }
 
 // recordVisit records that a member has connected. It returns the time the
