@@ -222,3 +222,33 @@ func TestCtrlCCancelsAMessageAndKeepsTheSession(t *testing.T) {
 	alice.send(t, "whoami\r")
 	alice.waitFor(t, "(member)")
 }
+
+func TestCtrlDOnAnEmptyLineCancelsAMessageAndKeepsTheSession(t *testing.T) {
+	addr, keys := startForumWithMembers(t, "alice", "bob")
+	alice := connectAs(t, addr, "alice", keys["alice"])
+
+	alice.send(t, "msg bob\r")
+	alice.waitFor(t, "Subject: ")
+	alice.send(t, "Hello\r")
+	alice.waitFor(t, "| ")
+	alice.send(t, "\x04")
+	alice.waitFor(t, "Cancelled.")
+
+	alice.send(t, "whoami\r")
+	alice.waitFor(t, "(member)")
+}
+
+func TestCtrlDOnAnEmptyPromptDisconnects(t *testing.T) {
+	addr, keys := startForumWithMembers(t, "alice")
+	alice := connectAs(t, addr, "alice", keys["alice"])
+
+	alice.send(t, "whoami\r")
+	alice.waitFor(t, "(member)")
+	alice.send(t, "\x04")
+	ended := make(chan struct{})
+	go func() {
+		_ = alice.session.Wait() // an error such as a missing exit status is fine
+		close(ended)
+	}()
+	receive(t, ended, "the session to end after Ctrl-D")
+}
