@@ -67,12 +67,18 @@ func Run(
 	notices <-chan string,
 ) {
 	sh := newShell(session, user, lastSeen)
-	sh.out, sh.events = t, t
-	sh.readLine = t.ReadLine
-	t.complete = completer{sh: sh, ctx: ctx}.complete
+	sh.useTerminal(ctx, t)
 
 	go sh.printNotices(notices)
 	sh.serve(ctx, t.history.record)
+}
+
+// useTerminal makes t the shell's input and output, and gives t the shell's
+// tab completion.
+func (sh *shell) useTerminal(ctx context.Context, t *Terminal) {
+	sh.out, sh.events = t, t
+	sh.readLine = t.ReadLine
+	t.complete = completer{sh: sh, ctx: ctx}.complete
 }
 
 // newShell builds the model for one signed-in member. Tests build it the
