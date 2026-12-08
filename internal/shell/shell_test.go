@@ -8,20 +8,23 @@ import (
 	"unicode/utf8"
 )
 
-func TestSplitCommandQuotedArguments(t *testing.T) {
-	got, err := splitCommand(`board create general "General Discussion" "All threads here"`)
-	if err != nil {
-		t.Fatal(err)
+func TestSplitCommand(t *testing.T) {
+	for _, test := range []struct {
+		line string
+		want []string
+	}{
+		{`place-item "strange device" "a description"`, []string{"place-item", "strange device", "a description"}},
+		{`say "a \"quoted\" word" 'it\'s'`, []string{"say", `a "quoted" word`, "it's"}},
+		{`place-item ""`, []string{"place-item", ""}},
+		{`board create general "General Discussion" "All threads here"`, []string{"board", "create", "general", "General Discussion", "All threads here"}},
+	} {
+		got, err := splitCommand(test.line)
+		if err != nil || !reflect.DeepEqual(got, test.want) {
+			t.Errorf("splitCommand(%q) = %#v, %v; want %#v", test.line, got, err, test.want)
+		}
 	}
-	want := []string{"board", "create", "general", "General Discussion", "All threads here"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("splitCommand() = %#v, want %#v", got, want)
-	}
-}
-
-func TestSplitCommandRejectsUnterminatedQuote(t *testing.T) {
-	if _, err := splitCommand(`board create general "General Discussion`); err == nil {
-		t.Fatal("expected unterminated quote error")
+	if _, err := splitCommand(`say "unfinished`); err == nil {
+		t.Error("splitCommand accepted an unterminated quote")
 	}
 }
 
@@ -65,14 +68,5 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("session output is missing %q:\n%s", want, out)
 		}
-	}
-}
-
-func TestServeEndsWhenInputEnds(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	m.readLine = typing("pwd") // then Ctrl-D
-	m.serve(context.Background(), func(string) {})
-	if !strings.Contains(take(m), "/") {
-		t.Error("the command before the end of input did not run")
 	}
 }

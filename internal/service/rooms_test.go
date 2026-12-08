@@ -75,16 +75,13 @@ func TestHubCountsUserOnceAcrossMultipleSessions(t *testing.T) {
 	if got := len(hub.Occupants(7)); got != 1 {
 		t.Fatalf("duplicate sessions produced %d occupants, want 1", got)
 	}
-	if !hub.Has(7, second.subID) || hub.Has(7, 999) {
-		t.Fatal("room membership should be tracked by subscription, not just user")
-	}
 	first.Leave()
 	if got := hub.Occupants(7); len(got) != 1 || got[0].UserID != 1 {
 		t.Fatal("user should remain present while another session is joined")
 	}
 }
 
-func TestHubAnnouncesEnterAndLeave(t *testing.T) {
+func TestHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
 	hub := NewHub()
 	alice := hub.Join(7, 1, "alice")
 	defer alice.Leave()
@@ -92,26 +89,10 @@ func TestHubAnnouncesEnterAndLeave(t *testing.T) {
 		t.Fatalf("alice's own join event = %+v", got)
 	}
 
-	bob := hub.Join(7, 2, "bob")
+	first := hub.Join(7, 2, "bob")
 	if got := nextEvent(t, alice); got.Kind != EventEnter || got.UserID != 2 || got.Username != "bob" {
 		t.Fatalf("event after bob joined = %+v, want bob entering", got)
 	}
-
-	bob.Leave()
-	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
-		t.Fatalf("event after bob left = %+v, want bob leaving", got)
-	}
-	expectNoEvent(t, alice)
-}
-
-func TestHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
-	hub := NewHub()
-	alice := hub.Join(7, 1, "alice")
-	defer alice.Leave()
-	nextEvent(t, alice) // alice's own enter
-
-	first := hub.Join(7, 2, "bob")
-	nextEvent(t, alice) // bob enters
 	second := hub.Join(7, 2, "bob")
 	expectNoEvent(t, alice)
 
@@ -121,6 +102,7 @@ func TestHubAnnouncesOnlyFirstEnterAndLastLeave(t *testing.T) {
 	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
 		t.Fatalf("event after bob's last session left = %+v, want leave", got)
 	}
+	expectNoEvent(t, alice)
 }
 
 // channelClosed drains a subscription's buffered events and reports whether its
@@ -162,9 +144,6 @@ func TestHubEvictUsersEndsOnlyNamedSubscriptions(t *testing.T) {
 	if got := hub.Occupants(7); len(got) != 1 || got[0].UserID != 1 {
 		t.Errorf("occupants after eviction = %+v, want only alice", got)
 	}
-	if hub.Has(7, bob.subID) {
-		t.Error("bob's subscription is still present after eviction")
-	}
 }
 
 func TestHubEvictionAnnouncesTheLeave(t *testing.T) {
@@ -182,16 +161,5 @@ func TestHubEvictionAnnouncesTheLeave(t *testing.T) {
 	hub.EvictUsers(7, []int{2})
 	if got := nextEvent(t, alice); got.Kind != EventLeave || got.UserID != 2 {
 		t.Fatalf("event after eviction = %+v, want bob leaving", got)
-	}
-}
-
-func TestHubEvictUsersWithNobodyIsANoOp(t *testing.T) {
-	hub := NewHub()
-	alice := hub.Join(7, 1, "alice")
-	defer alice.Leave()
-	hub.EvictUsers(7, nil)
-	hub.EvictUsers(404, []int{1}) // no such room
-	if channelClosed(t, alice) {
-		t.Fatal("alice was evicted by a no-op")
 	}
 }

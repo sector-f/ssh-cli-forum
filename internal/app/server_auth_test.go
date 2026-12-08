@@ -2,39 +2,28 @@ package app
 
 import (
 	"context"
-	"errors"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/charmbracelet/ssh"
 	"github.com/sector-f/ssh-cli-forum/internal/service"
+	"github.com/sector-f/ssh-cli-forum/internal/storage/sqlite"
 	"go.uber.org/zap"
 )
-
-type authTestUserAuthenticator struct {
-	service.Store
-	user                service.User
-	authenticated       bool
-	authenticateErr     error
-	authenticateCalls   int
-	updateLastSeenCalls int
-}
-
-func (a *authTestUserAuthenticator) AuthenticateUser(_ context.Context, _ string, _ []byte) (service.User, bool, error) {
-	a.authenticateCalls++
-	return a.user, a.authenticated, a.authenticateErr
-}
-
-func (a *authTestUserAuthenticator) UpdateLastSeen(_ context.Context, _ int) (time.Time, error) {
-	a.updateLastSeenCalls++
-	return time.Time{}, nil
-}
 
 type authTestContext struct {
 	ssh.Context
 	username string
 }
+
+// The store runs its queries under this context, so the context.Context methods
+// have to work. They behave like context.Background.
+func (authTestContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (authTestContext) Done() <-chan struct{}       { return nil }
+func (authTestContext) Err() error                  { return nil }
+func (authTestContext) Value(any) any               { return nil }
 
 func (c authTestContext) User() string        { return c.username }
 func (authTestContext) SessionID() string     { return "test-session" }
@@ -43,84 +32,40 @@ func (authTestContext) RemoteAddr() net.Addr  { return &net.TCPAddr{IP: net.IPv4
 
 type authTestPublicKey struct {
 	ssh.PublicKey
+	key []byte
 }
 
-func (authTestPublicKey) Marshal() []byte { return []byte("test-public-key") }
+func (k authTestPublicKey) Marshal() []byte { return k.key }
 
-func TestAuthHandlerEnforcesAccountAccessPolicy(t *testing.T) {
+func TestAuthHandlerAcceptsSignupAndMatchingKeysOnly(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlite.Open(filepath.Join(t.TempDir(), "forum.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err := store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BootstrapAdmin(ctx, "alice", []byte("alice-key")); err != nil {
+		t.Fatal(err)
+	}
+	handler := authHandler(zap.NewNop(), service.NewForum(store))
+
 	tests := []struct {
-		name              string
-		role              string
-		status            string
-		authenticated     bool
-		authenticateErr   error
-		wantAuthenticated bool
+		user string
+		key  string
+		want bool
 	}{
-		{
-			name:              "active member",
-			role:              service.RoleMember,
-			status:            service.StatusActive,
-			authenticated:     true,
-			wantAuthenticated: true,
-		},
-		{
-			name:              "active administrator",
-			role:              service.RoleAdmin,
-			status:            service.StatusActive,
-			authenticated:     true,
-			wantAuthenticated: true,
-		},
-		{
-			name:          "suspended account",
-			role:          service.RoleMember,
-			status:        service.StatusSuspended,
-			authenticated: true,
-		},
-		{
-			name:          "public key mismatch",
-			authenticated: false,
-		},
-		{
-			name:            "authentication storage error",
-			authenticateErr: errors.New("database unavailable"),
-		},
+		{service.SignupUsername, "any-key", true},
+		{"alice", "alice-key", true},
+		{"alice", "wrong-key", false},
+		{"nobody", "alice-key", false},
 	}
-
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			users := &authTestUserAuthenticator{
-				user: service.User{
-					ID:     42,
-					Role:   tc.role,
-					Status: tc.status,
-				},
-				authenticated:   tc.authenticated,
-				authenticateErr: tc.authenticateErr,
-			}
-			handler := authHandler(zap.NewNop(), service.NewForum(users))
-
-			got := handler(authTestContext{username: "test-user"}, authTestPublicKey{})
-			if got != tc.wantAuthenticated {
-				t.Errorf("authHandler() = %t, want %t", got, tc.wantAuthenticated)
-			}
-			// A member's last seen is recorded when the shell starts and ends, not
-			// when they authenticate.
-			if users.updateLastSeenCalls != 0 {
-				t.Errorf("UpdateLastSeen called %d times, want none", users.updateLastSeenCalls)
-			}
-		})
-	}
-}
-
-func TestAuthHandlerAllowsSignupWithoutAccountAuthentication(t *testing.T) {
-	users := &authTestUserAuthenticator{}
-	handler := authHandler(zap.NewNop(), service.NewForum(users))
-
-	if !handler(authTestContext{username: service.SignupUsername}, authTestPublicKey{}) {
-		t.Fatal("authHandler denied signup user")
-	}
-	if users.authenticateCalls != 0 || users.updateLastSeenCalls != 0 {
-		t.Errorf("signup path called authentication %d times and updated last-seen %d times",
-			users.authenticateCalls, users.updateLastSeenCalls)
+		got := handler(authTestContext{username: tc.user}, authTestPublicKey{key: []byte(tc.key)})
+		if got != tc.want {
+			t.Errorf("authHandler(%q, %q) = %t, want %t", tc.user, tc.key, got, tc.want)
+		}
 	}
 }

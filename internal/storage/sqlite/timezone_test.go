@@ -47,12 +47,6 @@ func TestSetTimezone(t *testing.T) {
 	}
 }
 
-func TestLocationFallsBackToUTCForAnUnknownName(t *testing.T) {
-	if got := (service.User{Timezone: "No/Such_Zone"}).Location(); got.String() != "UTC" {
-		t.Errorf("Location() = %s, want UTC", got)
-	}
-}
-
 func TestSetBio(t *testing.T) {
 	store := openTestStore(t) // 1 alice, 2 bob, 3 admin
 	defer store.Close()

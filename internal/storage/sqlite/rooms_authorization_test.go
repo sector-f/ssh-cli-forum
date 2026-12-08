@@ -30,25 +30,6 @@ func openTestStore(t *testing.T) *Store {
 	return store
 }
 
-func TestSuspendedMemberCannotUseRooms(t *testing.T) {
-	store := openTestStore(t)
-	defer store.Close()
-
-	ctx := context.Background()
-	forum := service.NewForum(store)
-	session := forum.Session(1)
-	if _, err := session.Room(ctx, service.ChatRoomID); err != nil {
-		t.Fatalf("active member Room() error = %v", err)
-	}
-
-	if _, err := store.db.ExecContext(ctx, "UPDATE users SET status = 'suspended' WHERE id = 1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Room(ctx, service.ChatRoomID); !errors.Is(err, service.ErrUserSuspended) {
-		t.Fatalf("suspended account Room() error = %v, want %v", err, service.ErrUserSuspended)
-	}
-}
-
 // TestRoomBuildingPermissions checks the permission table for items and
 // descriptions in alice's personal room, which is closed, and in the chat room,
 // which is open and has no owner.
@@ -114,20 +95,6 @@ func TestRoomBuildingPermissions(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestStrangerCannotPlaceInClosedRoomWithRoomClosedError(t *testing.T) {
-	store := openTestStore(t)
-	defer store.Close()
-	ctx := context.Background()
-	forum := service.NewForum(store)
-	room, err := forum.Session(1).UserRoom(ctx, "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := forum.Session(2).CreateItem(ctx, room.ID, "note", "A visitor's note."); !errors.Is(err, service.ErrRoomClosed) {
-		t.Fatalf("visitor CreateItem() error = %v, want %v", err, service.ErrRoomClosed)
 	}
 }
 

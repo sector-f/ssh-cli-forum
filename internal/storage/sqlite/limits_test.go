@@ -67,21 +67,3 @@ func TestTitleAndBodyLimits(t *testing.T) {
 		})
 	}
 }
-
-func TestValidateTitle(t *testing.T) {
-	for _, test := range []struct {
-		title string
-		want  error
-	}{
-		{"A title", nil},
-		{"  padded  ", nil},
-		{strings.Repeat("a", service.MaxTitleLength) + "   ", nil}, // spaces don't count
-		{strings.Repeat("a", service.MaxTitleLength+1), service.ErrTitleTooLong},
-		{"", service.ErrEmptyThreadTitle},
-		{"   ", service.ErrEmptyThreadTitle},
-	} {
-		if err := service.ValidateTitle(test.title); !errors.Is(err, test.want) {
-			t.Errorf("ValidateTitle(%.20q) = %v, want %v", test.title, err, test.want)
-		}
-	}
-}

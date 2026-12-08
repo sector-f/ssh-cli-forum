@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -9,87 +10,26 @@ import (
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
-func TestSplitCommandKeepsQuotedWords(t *testing.T) {
-	args, err := splitCommand("place-item \"strange device\" \"a description\"")
-	if err != nil {
-		t.Fatal(err)
+func TestPathCompletionOnTheRealTree(t *testing.T) {
+	f := newTestForum(t, "alice", "alicia", "bob")
+	_, threadID := addBoard(t, f, 1, 0)
+	m := f.model("alice")
+	cands := func(word string) []string {
+		return candidateNames(m.completionOptions(context.Background(), []string{"cd"}, word))
 	}
-	want := []string{"place-item", "strange device", "a description"}
-	if !reflect.DeepEqual(args, want) {
-		t.Fatalf("splitCommand() = %#v, want %#v", args, want)
-	}
-}
-
-func TestSplitCommandHonorsEscapesInsideQuotes(t *testing.T) {
-	args, err := splitCommand(`say "a \"quoted\" word" 'it\'s'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"say", `a "quoted" word`, "it's"}; !reflect.DeepEqual(args, want) {
-		t.Fatalf("splitCommand() = %#v, want %#v", args, want)
-	}
-}
-
-func TestSplitCommandPreservesEmptyQuotedArguments(t *testing.T) {
-	args, err := splitCommand("place-item \"\"")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(args, []string{"place-item", ""}) {
-		t.Fatalf("splitCommand() = %#v, want an explicit empty argument", args)
-	}
-}
-
-func TestSplitCommandRejectsUnterminatedQuotes(t *testing.T) {
-	if _, err := splitCommand("say \"unfinished"); err == nil {
-		t.Fatal("expected command execution to reject an unterminated quote")
-	}
-}
-
-func TestCompletionUsesNestedRelativeAndAbsolutePaths(t *testing.T) {
-	rooms := testDirectoryObject{children: map[string]filesystemObject{
-		"workshop": testDirectoryObject{children: map[string]filesystemObject{
-			"items": testDirectoryObject{children: map[string]filesystemObject{"strange-device": testLeafObject{}}},
-		}},
-		"warehouse": testLeafObject{},
-	}}
-	root := &pathNode{object: testDirectoryObject{children: map[string]filesystemObject{"rooms": rooms}}}
-	model := &shell{location: root, fs: virtualFilesystem{root: root}, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
-
-	relative := model.completionOptions(context.Background(), []string{"cd"}, "rooms/w")
-	if got, want := candidateNames(relative), []string{"rooms/warehouse", "rooms/workshop/"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("nested relative candidates = %v, want %v", got, want)
+	expect := func(word string, want ...string) {
+		t.Helper()
+		if got := cands(word); !reflect.DeepEqual(got, want) {
+			t.Errorf("completing %q at %s = %v, want %v", word, m.location.Path(), got, want)
+		}
 	}
 
-	absolute := model.completionOptions(context.Background(), []string{"cd"}, "/rooms/w")
-	if got, want := candidateNames(absolute), []string{"/rooms/warehouse", "/rooms/workshop/"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("nested absolute candidates = %v, want %v", got, want)
-	}
-
-	current, err := model.fs.Resolve(context.Background(), root, "rooms")
-	if err != nil {
-		t.Fatal(err)
-	}
-	model.location = current
-	local := model.completionOptions(context.Background(), []string{"cd"}, "w")
-	if got, want := candidateNames(local), []string{"warehouse", "workshop/"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("current-directory candidates = %v, want %v", got, want)
-	}
-}
-
-func TestPathCompletionOffersParentFromNonDirectoryLocation(t *testing.T) {
-	root := &pathNode{object: testDirectoryObject{children: map[string]filesystemObject{
-		"thread": testLeafObject{},
-	}}}
-	thread, err := (virtualFilesystem{root: root}).Resolve(context.Background(), root, "thread")
-	if err != nil {
-		t.Fatal(err)
-	}
-	model := &shell{location: thread, fs: virtualFilesystem{root: root}, user: service.User{Role: service.RoleMember, Status: service.StatusActive}}
-	got := model.completionOptions(context.Background(), []string{"cd"}, "..")
-	if values := candidateNames(got); !reflect.DeepEqual(values, []string{".."}) {
-		t.Fatalf("parent completion from a resource = %v, want [..]", values)
-	}
+	expect("users/al", "users/alice/", "users/alicia/")
+	expect("/users/al", "/users/alice/", "/users/alicia/")
+	run(m, "cd /users")
+	expect("al", "alice/", "alicia/")
+	run(m, fmt.Sprintf("cd /boards/general/%d", threadID))
+	expect("..", "..")
 }
 
 func TestCommandArgumentPositionHandlesOptionalAndVariadicArguments(t *testing.T) {

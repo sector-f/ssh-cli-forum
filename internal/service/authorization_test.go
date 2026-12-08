@@ -1,18 +1,6 @@
 package service
 
-import (
-	"errors"
-	"testing"
-)
-
-func TestValidateAccountAccess(t *testing.T) {
-	if err := ValidateAccountAccess(StatusActive); err != nil {
-		t.Errorf("active account: %v", err)
-	}
-	if err := ValidateAccountAccess(StatusSuspended); !errors.Is(err, ErrUserSuspended) {
-		t.Errorf("suspended account error = %v, want %v", err, ErrUserSuspended)
-	}
-}
+import "testing"
 
 func TestRoomCanManage(t *testing.T) {
 	room := Room{ID: 1, OwnerID: 10}

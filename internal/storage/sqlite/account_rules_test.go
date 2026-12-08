@@ -143,6 +143,10 @@ func TestCreateUserRules(t *testing.T) {
 	if err := s.CreateUser(ctx, "carol", []byte{4}, "two", service.RoleMember); err != nil {
 		t.Fatalf("invite consumed by a failed registration: %v", err)
 	}
+
+	if err := s.CreateUser(ctx, "dave", []byte{5}, "missing", service.RoleMember); !errors.Is(err, service.ErrInviteInvalid) {
+		t.Fatalf("unknown invite: err = %v, want ErrInviteInvalid", err)
+	}
 }
 
 func TestRevokeInviteRules(t *testing.T) {

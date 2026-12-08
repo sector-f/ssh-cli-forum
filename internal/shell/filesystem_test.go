@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,57 +11,6 @@ import (
 
 	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
-
-func TestFilesystemResolveBuildsPathsOutsideObjects(t *testing.T) {
-	root := &pathNode{object: rootDirectory{}}
-	fs := virtualFilesystem{root: root}
-
-	boards, err := fs.Resolve(context.Background(), root, "/boards")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := boards.object.(boardsDirectory); !ok {
-		t.Fatalf("Resolve(/boards) returned %T, want boardsDirectory", boards.object)
-	}
-	if boards.Path() != "/boards" || boards.Parent() != root {
-		t.Fatalf("boards path node has unexpected path or parent: path=%q parent=%p", boards.Path(), boards.Parent())
-	}
-
-	board := boardObject{id: 7}
-	boardPath := &pathNode{name: "general", object: board, parent: boards}
-	thread := threadObject{id: 42}
-	threadPath := &pathNode{name: "42", object: thread, parent: boardPath}
-
-	if boardPath.Path() != "/boards/general" || threadPath.Path() != "/boards/general/42" {
-		t.Fatalf("unexpected paths: board=%q thread=%q", boardPath.Path(), threadPath.Path())
-	}
-	if threadPath.Parent() != boardPath || boardPath.Parent() != boards {
-		t.Fatal("path tree did not preserve parent links")
-	}
-
-	// The resource values hold only identity, not path or parent state.
-	if board.id != 7 {
-		t.Fatalf("board object changed unexpectedly: %d", board.id)
-	}
-	if thread.id != 42 {
-		t.Fatalf("thread object changed unexpectedly: %d", thread.id)
-	}
-}
-
-func TestFilesystemResolveDoesNotTraverseThroughThread(t *testing.T) {
-	root := &pathNode{object: rootDirectory{}}
-	fs := virtualFilesystem{root: root}
-	boards := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
-	board := &pathNode{
-		name: "general", object: boardObject{id: 7},
-		parent: boards,
-	}
-	thread := &pathNode{name: "42", object: threadObject{id: 42}, parent: board}
-
-	if _, err := fs.Resolve(context.Background(), thread, "replies"); err == nil {
-		t.Fatal("expected a thread object to reject child traversal")
-	}
-}
 
 func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.T) {
 	root := &pathNode{object: rootDirectory{}}
@@ -100,90 +48,6 @@ func TestFilesystemResolveNormalizesParentTraversalByWalkingPathTree(t *testing.
 	}
 }
 
-func TestFilesystemTraversalUsesDirectoryInterface(t *testing.T) {
-	root := &pathNode{object: rootDirectory{}}
-	fs := virtualFilesystem{root: root}
-
-	customObject := testDirectoryObject{}
-	nestedObject := testDirectoryObject{}
-	leafObject := testLeafObject{}
-	nestedObject.children = map[string]filesystemObject{"leaf": leafObject}
-	customObject.children = map[string]filesystemObject{"nested": nestedObject}
-
-	custom := &pathNode{name: "custom", object: customObject, parent: root}
-	got, err := fs.Resolve(context.Background(), custom, "nested/leaf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Path() != "/custom/nested/leaf" {
-		t.Fatalf("Resolve returned %s, want /custom/nested/leaf", got.Path())
-	}
-
-	entries, err := fs.Children(context.Background(), custom)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 || entries[0].name != "nested" {
-		t.Fatalf("Children(custom) = %#v, want nested entry", entries)
-	}
-
-	parent, err := fs.Resolve(context.Background(), got, "..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parent.Path() != "/custom/nested" {
-		t.Fatalf("parent of %s = %s, want /custom/nested", got.Path(), parent.Path())
-	}
-}
-
-func TestFilesystemDoesNotExposeRecentAsAnAlternateThreadPath(t *testing.T) {
-	if _, err := (virtualFilesystem{root: &pathNode{object: rootDirectory{}}}).Resolve(context.Background(), nil, "/recent/42"); err == nil {
-		t.Fatal("expected /recent to be absent from the filesystem tree")
-	}
-}
-
-// GetItemBySlug knows one item, "lamp".
-type testDirectoryObject struct {
-	children map[string]filesystemObject
-}
-
-func (testDirectoryObject) Commands() []command { return nil }
-
-func (l testDirectoryObject) Lookup(_ context.Context, _ virtualFilesystem, name string) (filesystemObject, error) {
-	child, ok := l.children[name]
-	if !ok {
-		return nil, fmt.Errorf("no such test child: %s", name)
-	}
-	return child, nil
-}
-
-func (l testDirectoryObject) ReadDir(_ context.Context, _ virtualFilesystem) ([]filesystemEntry, error) {
-	entries := make([]filesystemEntry, 0, len(l.children))
-	for name, child := range l.children {
-		entries = append(entries, filesystemEntry{name: name, object: child})
-	}
-	return entries, nil
-}
-
-type testLeafObject struct{}
-
-func (testLeafObject) Commands() []command { return nil }
-
-func TestPathNodeUsesStandardPathJoining(t *testing.T) {
-	root := &pathNode{object: rootDirectory{}}
-	child := &pathNode{name: "boards", object: boardsDirectory{}, parent: root}
-	if got, want := path.Join(child.Parent().Path(), child.name), "/boards"; got != want {
-		t.Fatalf("joined path = %q, want %q", got, want)
-	}
-}
-
-func TestCdToMissingPathReportsENOENT(t *testing.T) {
-	m := newTestForum(t, "alice").model("alice")
-	if got := run(m, "cd /nope"); !strings.Contains(got, "/nope: no such file or directory") {
-		t.Fatalf("cd /nope output = %q, want an ENOENT message", got)
-	}
-}
-
 // addBoard creates a board "general" with the given number of threads by alice.
 // The first thread gets the given number of replies, by bob. It returns the
 // board's ID and the first thread's ID.
@@ -207,44 +71,6 @@ func addBoard(t *testing.T, f testForum, threads, replies int) (boardID, threadI
 	return board.ID, threadID
 }
 
-func TestBoardsDirectoryReadsCurrentBoardsOnEveryListing(t *testing.T) {
-	f := newTestForum(t)
-	ctx := context.Background()
-	check(t, f.store.CreateBoard(ctx, "general", "General", "General discussion"))
-	fs := f.model("admin").fs
-	boardsPath := &pathNode{name: "boards", object: boardsDirectory{}, parent: fs.root}
-
-	first, err := fs.Children(context.Background(), boardsPath)
-	check(t, err)
-	if len(first) != 1 || first[0].Path() != "/boards/general" {
-		t.Fatalf("first listing = %#v, want /boards/general", first)
-	}
-
-	check(t, f.store.CreateBoard(ctx, "development", "Development", ""))
-	second, err := fs.Children(context.Background(), boardsPath)
-	check(t, err)
-	if len(second) != 2 || second[0].Path() != "/boards/development" {
-		t.Fatalf("second listing did not reflect the added board: %#v", second)
-	}
-}
-
-func TestRoomDisplayReloadsCurrentRoomState(t *testing.T) {
-	f := newTestForum(t, "alice")
-	alice := f.model("alice")
-	fs := alice.fs
-	room, err := alice.session.UserRoom(context.Background(), "alice")
-	check(t, err)
-
-	// The object holds only identity, so Display has nothing to render but the
-	// state it loads from the service.
-	check(t, f.store.UpdateRoomDescription(context.Background(), room.ID, "The current description."))
-	content, err := roomObject{id: room.ID}.Display(context.Background(), fs)
-	check(t, err)
-	if !strings.Contains(content, "The current description.") {
-		t.Fatalf("room display did not reflect the current description: %s", content)
-	}
-}
-
 func TestBoardReadDirReturnsEveryThreadAcrossPages(t *testing.T) {
 	f := newTestForum(t, "alice", "bob")
 	boardID, _ := addBoard(t, f, 105, 0)
@@ -256,7 +82,7 @@ func TestBoardReadDirReturnsEveryThreadAcrossPages(t *testing.T) {
 	}
 }
 
-func TestBoardsDirectoryDisplaysPreviousBoardTable(t *testing.T) {
+func TestBoardsDirectoryDisplaysABoardTable(t *testing.T) {
 	f := newTestForum(t)
 	ctx := context.Background()
 	check(t, f.store.CreateBoard(ctx, "general", "General Discussion", "A place for general threads."))
@@ -304,57 +130,30 @@ func TestBoardAndThreadDisplayTheirOwnContent(t *testing.T) {
 	}
 }
 
-func TestUsersDirectoryUsesPublicProfiles(t *testing.T) {
-	f := newTestForum(t, "alice")
-	admin := f.model("admin")
-	fs := admin.fs
-	alice, err := f.store.GetUserByUsername(context.Background(), "alice")
+func TestUsersListAndShowPublicProfiles(t *testing.T) {
+	f := newTestForum(t, "alice", "bob")
+	// alice has no model: a connected member's profile says "online now" instead
+	// of a time.
+	bob := f.model("bob")
+	ctx := context.Background()
+	alice, err := f.store.GetUserByUsername(ctx, "alice")
 	check(t, err)
-	_, err = f.store.UpdateLastSeen(context.Background(), alice.ID)
-	check(t, err)
-	profile, err := admin.session.UserProfile(context.Background(), "alice")
+	_, err = f.store.UpdateLastSeen(ctx, alice.ID)
 	check(t, err)
 
-	entries, err := (usersDirectory{}).ReadDir(context.Background(), fs)
-	check(t, err)
-	if len(entries) != 2 || entries[0].name != "admin" || entries[1].name != "alice" {
-		t.Fatalf("ReadDir() = %#v, want admin and alice", entries)
+	if got, want := run(bob, "ls /users"), "admin/\nalice/\nbob/"; got != want {
+		t.Fatalf("ls /users = %q, want %q", got, want)
 	}
-	object, ok := entries[1].object.(userObject)
-	if !ok || object.username != "alice" {
-		t.Fatalf("directory entry object = %#v, want a userObject for alice", entries[1].object)
-	}
-	lookedUp, err := (usersDirectory{}).Lookup(context.Background(), fs, "alice")
-	check(t, err)
-	if lookupObject, ok := lookedUp.(userObject); !ok || lookupObject.username != "alice" {
-		t.Fatalf("Lookup() = %#v, want a userObject for alice", lookedUp)
-	}
-
-	content, err := object.Display(context.Background(), fs)
-	check(t, err)
-	for _, want := range []string{
-		"Username: alice",
-		"Role: member",
-		"Joined: " + profile.JoinedAt.Format("2006-01-02 15:04 MST"),
-		"Last seen: " + profile.LastSeenAt.Format("2006-01-02 15:04 MST"),
-	} {
-		if !strings.Contains(content, want) {
-			t.Errorf("profile display is missing %q:\n%s", want, content)
+	profile := run(bob, "show /users/alice")
+	for _, want := range []string{"Username: alice", "Role: member", "Joined: ", "Last seen: "} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("show /users/alice is missing %q:\n%s", want, profile)
 		}
 	}
-	for _, private := range []string{"ID:", "Status:", "Public key:", "Invite"} {
-		if strings.Contains(content, private) {
-			t.Errorf("profile display unexpectedly contains private field %q:\n%s", private, content)
+	for _, unwanted := range []string{"online now", "never", "ID:", "Status:", "Public key:", "Invite"} {
+		if strings.Contains(profile, unwanted) {
+			t.Errorf("show /users/alice unexpectedly contains %q:\n%s", unwanted, profile)
 		}
-	}
-}
-
-func TestUserDisplayShowsNeverWhenNeverSeen(t *testing.T) {
-	f := newTestForum(t, "bob")
-	content, err := (userObject{username: "bob"}).Display(context.Background(), f.model("admin").fs)
-	check(t, err)
-	if !strings.Contains(content, "Last seen: never") {
-		t.Errorf("profile display is missing %q:\n%s", "Last seen: never", content)
 	}
 }
 

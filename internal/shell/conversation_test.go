@@ -81,23 +81,16 @@ func TestOtherUsersHaveNoMessagesDirectory(t *testing.T) {
 }
 
 func TestConversationResolvesAndDisplays(t *testing.T) {
-	fs := newConversationForum(t).model("alice").fs
-	node, err := fs.Resolve(context.Background(), fs.root, "/self/messages/1")
-	check(t, err)
-	conversation, ok := node.object.(conversationObject)
-	if !ok || conversation.id != 1 {
-		t.Fatalf("/self/messages/1 resolved to %#v", node.object)
-	}
-	content, err := conversation.Display(context.Background(), fs)
-	check(t, err)
+	m := newConversationForum(t).model("alice")
+	content := run(m, "show /self/messages/1")
 	for _, want := range []string{"[1] Lunch", "Started by alice", "2 messages", "Fancy lunch?", "bob · "} {
 		if !strings.Contains(content, want) {
 			t.Errorf("display is missing %q:\n%s", want, content)
 		}
 	}
 	for _, bad := range []string{"/self/messages/9", "/self/messages/abc", "/self/messages/0"} {
-		if _, err := fs.Resolve(context.Background(), fs.root, bad); !errors.Is(err, errNoEnt) && !errors.Is(err, service.ErrConversationNotFound) {
-			t.Errorf("Resolve(%q) error = %v, want not found", bad, err)
+		if got, want := run(m, "show "+bad), "Error: "+bad+": no such file or directory"; got != want {
+			t.Errorf("show %s = %q, want %q", bad, got, want)
 		}
 	}
 }
@@ -169,9 +162,15 @@ func TestMsgAsksForASubjectUntilItGetsOne(t *testing.T) {
 func TestReplyInsideConversationSendsToIt(t *testing.T) {
 	m := newConversationForum(t).model("alice")
 	run(m, "cd /self/messages/1")
-	runTyping(m, "reply", "Great.", ".")
+	output := runTyping(m, "reply", "Great.", ".")
 	if got, want := conversationMessages(t, m, 1), []string{"Fancy lunch?", "Sure.", "Great."}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("conversation 1 holds %q, want %q", got, want)
+	}
+	if !strings.Contains(output, "Reply sent.") || !strings.Contains(output, "Fancy lunch?") {
+		t.Errorf("expected confirmation and the conversation:\n%s", output)
+	}
+	if m.location.Path() != "/self/messages/1" {
+		t.Errorf("location = %s", m.location.Path())
 	}
 
 	// Outside a conversation, reply is not available.
@@ -182,19 +181,19 @@ func TestReplyInsideConversationSendsToIt(t *testing.T) {
 }
 
 func TestMessagesDirectoryDisplaysAListing(t *testing.T) {
-	content, err := messagesDirectory{}.Display(context.Background(), newConversationForum(t).model("alice").fs)
-	check(t, err)
+	content := run(newConversationForum(t).model("alice"), "show /self/messages")
 	lines := strings.Split(content, "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[1], "3   bob") || !strings.HasSuffix(lines[1], "Again") || !strings.Contains(lines[3], "2") {
-		t.Fatalf("unexpected listing:\n%s", content)
+	if len(lines) != 4 {
+		t.Fatalf("listing has %d lines, want 4:\n%s", len(lines), content)
 	}
-}
-
-func TestMsgCompletesUsernames(t *testing.T) {
-	m := newConversationForum(t).model("alice")
-	got := candidateNames(m.completionOptions(context.Background(), []string{"msg"}, "al"))
-	if want := []string{"alice", "alicia"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("msg completion = %v, want %v", got, want)
+	// The lines hold the current time, so compare fields rather than whole lines.
+	for i, want := range []string{"ID", "3", "2", "*1"} {
+		if fields := strings.Fields(lines[i]); len(fields) == 0 || fields[0] != want {
+			t.Errorf("line %d starts %q, want %q:\n%s", i, lines[i], want, content)
+		}
+	}
+	if fields := strings.Fields(lines[1]); len(fields) == 0 || fields[len(fields)-1] != "Again" {
+		t.Errorf("line 1 = %q, want the subject Again as its last field", lines[1])
 	}
 }
 
@@ -223,18 +222,6 @@ func TestReplyByIDRejectsUnknownAndNonConversations(t *testing.T) {
 	}
 	if !strings.Contains(output, "no such file or directory") || !strings.Contains(output, "is not a conversation") {
 		t.Errorf("expected both errors:\n%s", output)
-	}
-}
-
-func TestReplyInsideConversationStillShowsIt(t *testing.T) {
-	m := newConversationForum(t).model("alice")
-	run(m, "cd /self/messages/1")
-	output := runTyping(m, "reply", "Great.", ".")
-	if !strings.Contains(output, "Reply sent.") || !strings.Contains(output, "Fancy lunch?") {
-		t.Errorf("expected confirmation and the conversation:\n%s", output)
-	}
-	if m.location.Path() != "/self/messages/1" {
-		t.Errorf("location = %s", m.location.Path())
 	}
 }
 
