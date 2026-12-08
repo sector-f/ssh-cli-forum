@@ -91,8 +91,8 @@ func TestUnreadConversations(t *testing.T) {
 		t.Errorf("alice's own messages made a conversation unread: %v", got)
 	}
 
-	// MarkConversationRead refuses a conversation that belongs to other members,
-	// and a conversation that does not exist.
+	// MarkConversationRead refuses both conversations that belongs to other members
+	// and conversations that don't exist.
 	for _, id := range []int{hello, 99} {
 		if err := admin.MarkConversationRead(ctx, id); !errors.Is(err, service.ErrConversationNotFound) {
 			t.Errorf("admin marking conversation %d: error = %v, want %v", id, err, service.ErrConversationNotFound)
