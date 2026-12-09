@@ -8,7 +8,7 @@ Members sign in with SSH keys. An administrator creates invitation codes for new
 
 To run the server from source, install:
 
-- Go 1.24.4 or newer.
+- Go 1.26 or newer.
 - A C compiler and CGO support, required by the SQLite driver.
 - An OpenSSH client to connect to the server.
 
