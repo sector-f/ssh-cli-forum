@@ -47,9 +47,15 @@ type Terminal struct {
 	out io.Writer
 	// env is the environment that Edit gives Bubble Tea.
 	env []string
-	// mu guards width and height, which are the size of the member's window.
-	mu            sync.Mutex
+	// mu guards width, height, program and held.
+	mu sync.Mutex
+	// width and height are the size of the member's window.
 	width, height int
+	// program is the editor that Edit is running, or nil. While it runs, Bubble
+	// Tea owns the screen, so Write must not write through term.Terminal.
+	program *tea.Program
+	// held is what Write received while program was running.
+	held []byte
 	// complete handles every key except interruptKey and endKey, unless ReadText
 	// is reading. Run sets it to the shell's tab completion. It is nil during
 	// signup.
@@ -110,10 +116,6 @@ func (t *Terminal) ReadText(prompt string) (string, error) {
 // Ctrl-D does, and limit is the most characters that the editor accepts. Call
 // it only between two ReadLine calls.
 func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text string, ok bool) {
-	t.mu.Lock()
-	width, height := t.width, t.height
-	t.mu.Unlock()
-
 	// Bubble Tea keeps running after its input ends, so Edit stops it when the
 	// session's input ends.
 	ctx, cancel := context.WithCancel(ctx)
@@ -127,6 +129,10 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 	}()
 
 	input := t.keys.borrow()
+	// Edit holds mu while it creates the program, so that SetSize can't change
+	// the size without telling the program.
+	t.mu.Lock()
+	width, height := t.width, t.height
 	program := tea.NewProgram(newEditor(verb, limit, width, height),
 		tea.WithInput(input),
 		tea.WithOutput(t.out),
@@ -141,8 +147,12 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 		// SIGINT and SIGTERM.
 		tea.WithoutSignalHandler(),
 	)
+	t.program = program
+	t.mu.Unlock()
+
 	model, err := program.Run()
 	input.Close()
+	t.closeEditor()
 	if err != nil {
 		return "", false
 	}
@@ -153,6 +163,16 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 	return final.text.Value(), true
 }
 
+// closeEditor writes what Write held while the editor was open. It holds mu
+// until it has written, so that nothing newer can print first.
+func (t *Terminal) closeEditor() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// If the write fails, the connection has ended, and ReadLine reports that.
+	_, _ = t.t.Write(t.held)
+	t.program, t.held = nil, nil
+}
+
 // SetEnvironment sets the environment that Edit gives Bubble Tea, which reads
 // TERM and other variables from it to decide what the member's terminal can do.
 func (t *Terminal) SetEnvironment(env []string) {
@@ -160,8 +180,15 @@ func (t *Terminal) SetEnvironment(env []string) {
 }
 
 // Write prints p above the prompt. It is safe to call while another goroutine
-// is in ReadLine.
+// is in ReadLine or Edit. While the editor is open, Write holds p, and Edit
+// prints it after the editor closes.
 func (t *Terminal) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.program != nil {
+		t.held = append(t.held, p...)
+		return len(p), nil
+	}
 	return t.t.Write(p)
 }
 
@@ -175,7 +202,12 @@ func (t *Terminal) Close() {
 func (t *Terminal) SetSize(width, height int) error {
 	t.mu.Lock()
 	t.width, t.height = width, height
+	program := t.program
 	t.mu.Unlock()
+	if program != nil {
+		// Send returns at once if the program has ended.
+		program.Send(tea.WindowSizeMsg{Width: width, Height: height})
+	}
 	return t.t.SetSize(width, height)
 }
 

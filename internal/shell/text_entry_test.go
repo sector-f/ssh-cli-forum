@@ -111,3 +111,28 @@ func TestTheEditorClosesWhenTheSessionEnds(t *testing.T) {
 		t.Errorf("Edit() = %q, %v; want \"\", false", got.text, got.ok)
 	}
 }
+
+func TestNoticesWaitWhileTheEditorIsOpen(t *testing.T) {
+	term, member, written := pipeTerminal(t)
+
+	edited := inBackground(func() (string, bool) { return term.Edit(context.Background(), "post", 100) })
+	typeKeys(t, member, "a")
+	// The Terminal reads "b" only after the editor has taken "a", so the editor
+	// is running once this returns.
+	typeKeys(t, member, "b")
+	if _, err := term.Write([]byte("notice\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	before := written.take()
+	if strings.Contains(before, "notice") {
+		t.Errorf("the notice appeared while the editor was open:\n%q", before)
+	}
+
+	typeKeys(t, member, "\x04")
+	await(t, edited)
+	output := before + written.take()
+	closed := strings.LastIndex(output, "\x1b[?2004l")
+	if closed < 0 || strings.LastIndex(output, "notice") < closed {
+		t.Errorf("the notice did not appear after the editor closed:\n%q", output)
+	}
+}
