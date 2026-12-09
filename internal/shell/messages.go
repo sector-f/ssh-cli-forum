@@ -166,8 +166,7 @@ func (sh *shell) startConversation(ctx context.Context, args []string) {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	sh.addOutput(composeHint("message"))
-	body, ok := sh.readBody()
+	body, ok := sh.readBody(ctx, "send", service.MaxBodyLength)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return
@@ -208,8 +207,7 @@ func (sh *shell) startConversationReplyTo(ctx context.Context, path string) {
 }
 
 func (sh *shell) startConversationReply(ctx context.Context, conversationID int) {
-	sh.addOutput(composeHint("message"))
-	body, ok := sh.readBody()
+	body, ok := sh.readBody(ctx, "send", service.MaxBodyLength)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return

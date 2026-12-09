@@ -3,6 +3,8 @@ package shell
 import (
 	"context"
 	"strings"
+
+	"github.com/sector-f/ssh-cli-forum/internal/service"
 )
 
 func (sh *shell) showSettings() {
@@ -16,9 +18,8 @@ func (sh *shell) showSettings() {
 }
 
 func (sh *shell) writeBio(ctx context.Context) {
-	sh.addOutput("Write your bio. End it with a line that contains only '.'. " +
-		"Enter an empty bio to remove your current one, or type /cancel to keep it.")
-	bio, ok := sh.readBody()
+	sh.addOutput("Write your bio. An empty bio removes your current one.")
+	bio, ok := sh.readBody(ctx, "save", service.MaxBioLength)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return

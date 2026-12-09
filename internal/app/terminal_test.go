@@ -208,34 +208,48 @@ func TestCtrlCAtThePromptDiscardsTheLine(t *testing.T) {
 	alice.waitFor(t, "(member)")
 }
 
+// startMessage runs msg up to the point where the editor is open.
+func startMessage(t *testing.T, member *clientTerminal, to string) {
+	t.Helper()
+	member.send(t, "msg "+to+"\r")
+	member.waitFor(t, "Subject: ")
+	member.send(t, "Hello\r")
+	member.waitFor(t, "Esc cancel")
+}
+
 func TestCtrlCCancelsAMessageAndKeepsTheSession(t *testing.T) {
 	addr, keys := startForumWithMembers(t, "alice", "bob")
 	alice := connectAs(t, addr, "alice", keys["alice"])
 
-	alice.send(t, "msg bob\r")
-	alice.waitFor(t, "Subject: ")
-	alice.send(t, "Hello\r")
-	alice.waitFor(t, "| ")
+	startMessage(t, alice, "bob")
 	alice.send(t, "half a line\x03")
+	alice.waitFor(t, "Discard this draft?")
+	alice.send(t, "y")
 	alice.waitFor(t, "Cancelled.")
 
 	alice.send(t, "whoami\r")
 	alice.waitFor(t, "(member)")
 }
 
-func TestCtrlDOnAnEmptyLineCancelsAMessageAndKeepsTheSession(t *testing.T) {
+func TestCtrlDSendsAMessage(t *testing.T) {
 	addr, keys := startForumWithMembers(t, "alice", "bob")
 	alice := connectAs(t, addr, "alice", keys["alice"])
 
-	alice.send(t, "msg bob\r")
-	alice.waitFor(t, "Subject: ")
-	alice.send(t, "Hello\r")
-	alice.waitFor(t, "| ")
-	alice.send(t, "\x04")
-	alice.waitFor(t, "Cancelled.")
+	startMessage(t, alice, "bob")
+	alice.send(t, "Hello there\x04")
+	alice.waitFor(t, "Message sent.")
 
 	alice.send(t, "whoami\r")
 	alice.waitFor(t, "(member)")
+}
+
+func TestTheEditorShowsASelectionInReverseVideo(t *testing.T) {
+	addr, keys := startForumWithMembers(t, "alice", "bob")
+	alice := connectAs(t, addr, "alice", keys["alice"])
+
+	startMessage(t, alice, "bob")
+	alice.send(t, "ab\x1b[1;2D") // Shift-Left selects the b.
+	alice.waitFor(t, "\x1b[7m")
 }
 
 func TestCtrlDOnAnEmptyPromptDisconnects(t *testing.T) {

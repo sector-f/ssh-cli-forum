@@ -1,17 +1,24 @@
 package shell
 
 import (
+	"context"
+	"errors"
 	"strings"
 )
 
-// ask prompts until the member enters something that validate accepts. ok is
-// false if they cancel with /cancel or Ctrl-C.
+// ask prompts until the member enters something that validate accepts. It
+// accepts a pasted answer if the answer is a single line. ok is false if the
+// member cancels with /cancel or Ctrl-C.
 func (sh *shell) ask(prompt, required string, validate func(string) error) (answer string, ok bool) {
 	for {
 		line, err := sh.readText(prompt)
 		line = strings.TrimSpace(line)
-		if err != nil || line == "/cancel" {
+		if (err != nil && !errors.Is(err, ErrPasted)) || line == "/cancel" {
 			return "", false
+		}
+		if strings.Contains(line, "\n") {
+			sh.addOutput("Enter a single line.")
+			continue
 		}
 		if line == "" {
 			sh.addOutput(required)
@@ -25,28 +32,9 @@ func (sh *shell) ask(prompt, required string, validate func(string) error) (answ
 	}
 }
 
-// readBody reads lines until the member enters a line that contains only ".".
-// It stores a line that contains only ".." as a literal ".". ok is false if the
-// member entered /cancel or pressed Ctrl-C.
-func (sh *shell) readBody() (body string, ok bool) {
-	var lines []string
-	for {
-		line, err := sh.readText("| ")
-		if err != nil || strings.TrimSpace(line) == "/cancel" {
-			return "", false
-		}
-		switch line {
-		case ".":
-			return strings.Join(lines, "\n"), true
-		case "..":
-			line = "."
-		}
-		lines = append(lines, line)
-	}
-}
-
-// composeHint tells the member how to finish writing. noun is "post" or
-// "message".
-func composeHint(noun string) string {
-	return "Write your " + noun + ". End it with a line that contains only '.', or type /cancel to give up."
+// readBody opens the editor and returns what the member writes. verb names what
+// Ctrl-D does, and limit is the most characters that the editor accepts. ok is
+// false if the member cancels or the connection ends.
+func (sh *shell) readBody(ctx context.Context, verb string, limit int) (body string, ok bool) {
+	return sh.editText(ctx, verb, limit)
 }

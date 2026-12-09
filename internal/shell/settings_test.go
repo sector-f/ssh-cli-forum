@@ -81,7 +81,7 @@ func TestConfigBioShowsOnTheProfileForOthers(t *testing.T) {
 	}
 
 	got := runTyping(alice, "config bio", "I like lamps.", "A lot.\x1b[31m", ".")
-	if !strings.Contains(got, "Write your bio. End it with a line that contains only '.'") || !strings.HasSuffix(got, "Bio saved.") {
+	if !strings.Contains(got, "Write your bio. An empty bio removes your current one.") || !strings.HasSuffix(got, "Bio saved.") {
 		t.Errorf("config bio printed:\n%s", got)
 	}
 	profile := run(bob, "show /users/alice")

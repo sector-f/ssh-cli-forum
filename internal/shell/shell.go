@@ -35,12 +35,16 @@ type shell struct {
 	out    io.Writer
 	events io.Writer
 	// readLine shows the prompt and returns what the member types. It returns
-	// ErrInterrupted when the member presses Ctrl-C, and another error when they
-	// press Ctrl-D on an empty line or the connection ends.
+	// ErrInterrupted when the member presses Ctrl-C, ErrPasted with a line that
+	// came from a paste, and another error when they press Ctrl-D on an empty
+	// line or the connection ends.
 	readLine func(prompt string) (string, error)
-	// readText is like readLine, but it reads a line of a title or a post, so it
-	// offers no tab completion and no command history.
+	// readText is like readLine, but it reads a title or a subject, so it offers
+	// no tab completion and no command history.
 	readText func(prompt string) (string, error)
+	// editText opens the editor for a post, a message or a bio. See
+	// Terminal.Edit.
+	editText func(ctx context.Context, verb string, limit int) (string, bool)
 
 	location *pathNode
 	fs       virtualFilesystem
@@ -73,6 +77,8 @@ func Run(
 	sh.useTerminal(ctx, t)
 
 	go sh.printNotices(notices)
+	t.SetBracketedPaste(true)
+	defer t.SetBracketedPaste(false)
 	sh.serve(ctx, t.history.record)
 }
 
@@ -80,7 +86,7 @@ func Run(
 // tab completion.
 func (sh *shell) useTerminal(ctx context.Context, t *Terminal) {
 	sh.out, sh.events = t, t
-	sh.readLine, sh.readText = t.ReadLine, t.ReadText
+	sh.readLine, sh.readText, sh.editText = t.ReadLine, t.ReadText, t.Edit
 	t.complete = completer{sh: sh, ctx: ctx}.complete
 }
 
@@ -91,6 +97,7 @@ func newShell(session *service.Session, user service.User, lastSeen time.Time) *
 	return &shell{
 		session: session, user: user, lastSeen: lastSeen,
 		out: io.Discard, events: io.Discard,
+		editText: func(context.Context, string, int) (string, bool) { return "", false },
 		location: root,
 		fs:       virtualFilesystem{session: session, username: user.Username, root: root, timezone: user.Location()},
 	}
@@ -107,6 +114,10 @@ func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 		line, err := sh.readLine(sh.prompt())
 		if errors.Is(err, ErrInterrupted) {
 			continue // Ctrl-C discards the line
+		}
+		if errors.Is(err, ErrPasted) {
+			sh.addOutput("Pasted line not run: " + line)
+			continue
 		}
 		if err != nil { // Ctrl-D on an empty line, or the connection ended
 			return

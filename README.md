@@ -8,7 +8,7 @@ Members sign in with SSH keys. An administrator creates invitation codes for new
 
 To run the server from source, install:
 
-- Go 1.24.4 or newer.
+- Go 1.26 or newer.
 - A C compiler and CGO support, required by the SQLite driver.
 - An OpenSSH client to connect to the server.
 
@@ -143,17 +143,21 @@ The forum shows each time as a date, a time, and a time zone, such as `2026-12-0
 
 ### The command line
 
-The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history. While you write a post or a message, or enter a title or a subject, Tab inserts four spaces, and the up and down arrows don't bring back commands.
+The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history. While you enter a title or a subject, Tab inserts four spaces, and the up and down arrows don't bring back commands. At the prompt, the forum doesn't run a line that you paste with its line break. Type the command, or paste it and press Enter yourself.
 
 ### Create threads and replies
 
-From inside a board, run `new`. Enter a title, then enter the body one line at a time. Finish the body by entering a single period (`.`) on its own line. To abandon the draft, enter `/cancel` at a prompt, press Ctrl-C, or press Ctrl-D on an empty line. To include a period on its own line in the body, enter two periods (`..`). Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
+From inside a board, run `new` and enter a title. To abandon the thread at the title prompt, enter `/cancel`, press Ctrl-C, or press Ctrl-D on an empty line.
 
-From inside a thread, run `reply` and enter the reply body using the same period and cancellation rules. Members can delete their own threads and replies, and administrators can delete any thread or reply. Run `help delete-thread` and `help delete-reply` to see how to use these commands. `show` prints a number next to each reply, as in `[7] bob · …`, and you pass that number to `delete-reply`.
+After the title, the forum opens an editor below the prompt. Type freely, and move with the arrow keys, Home, End, Page Up, and Page Down. The editor wraps lines to fit the window, and Tab inserts four spaces. Paste from your terminal as usual. Press Ctrl-D to post. Press Esc or Ctrl-C to cancel, and the forum asks first if you have written anything. Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
+
+If you change the width of the window while you write, the forum clears the screen, shows the most recent lines again, and reopens the editor with your draft.
+
+From inside a thread, run `reply` to write a reply in the same editor. Members can delete their own threads and replies, and administrators can delete any thread or reply. Run `help delete-thread` and `help delete-reply` to see how to use these commands. `show` prints a number next to each reply, as in `[7] bob · …`, and you pass that number to `delete-reply`.
 
 ### Private conversations
 
-Use `msg <username>` to start a private conversation with another member. Enter a subject, then the first message using the same period and cancellation rules as threads. Only the two members in a conversation can read it; administrators cannot.
+Use `msg <username>` to start a private conversation with another member. Enter a subject, then write the first message in the same editor that threads use, where Ctrl-D sends the message. Only the two members in a conversation can read it; administrators cannot.
 
 Your conversations live in `/self/messages` (`/self` is a shortcut for your own `/users/<username>`). The name of each conversation is its ID, and both members see the same ID:
 
@@ -163,7 +167,7 @@ cd /self/messages/3
 reply
 ```
 
-`show /self/messages` lists your conversations, most recently active first. A `*` before the ID marks a conversation with messages that you haven't read. Running `show` on a conversation marks it as read, but sending a message does not. Inside a conversation, `reply` adds a message. From `/self/messages`, you can also run `reply <id>` without opening the conversation. When someone writes to you while you are connected, the shell prints a notice on each of your connections, such as `* bob sent you a message: /self/messages/3`.
+`show /self/messages` lists your conversations, most recently active first. A `*` before the ID marks a conversation with messages that you haven't read. Running `show` on a conversation marks it as read, but sending a message does not. Inside a conversation, `reply` adds a message. From `/self/messages`, you can also run `reply <id>` without opening the conversation. When someone writes to you while you are connected, the shell prints a notice on each of your connections, such as `* bob sent you a message: /self/messages/3`. Notices that arrive while you write appear when you close the editor.
 
 ### Rooms
 
@@ -234,7 +238,7 @@ config timezone America/New_York
 
 The new time zone applies to all of your connections, starting with your next command. Other members can't see your time zone.
 
-`config bio` sets the bio that appears on your profile. It uses the same editor as a post, so end the bio with a line that contains only `.`, or type `/cancel` to keep your current bio. A bio can be up to 1,000 characters long. If you enter an empty bio, the forum removes your current bio.
+`config bio` sets the bio that appears on your profile. It opens the same editor as a post, where Ctrl-D saves the bio, and Esc or Ctrl-C keeps your current one. A bio can be up to 1,000 characters long. The editor starts empty, and if you press Ctrl-D with an empty bio, the forum removes your current bio.
 
 ## Administrator commands
 

@@ -66,6 +66,7 @@ func TestServeRunsCommandsUntilExitAndSavesOnlyCommandsToHistory(t *testing.T) {
 	// "new" asks for a title and a body, which must not reach history.
 	m.readLine = typing("cd /boards/general", "", "new", "Title", "Body", ".", "pwd", "exit", "pwd")
 	m.readText = m.readLine
+	m.editText = scriptedEditor(m.readLine)
 	var history []string
 	m.serve(context.Background(), func(line string) { history = append(history, line) })
 
