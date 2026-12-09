@@ -14,6 +14,7 @@ func newTerminal(sess ssh.Session) *shell.Terminal {
 		<-sess.Context().Done()
 		t.Close()
 	}()
+	t.SetEnvironment(append(sess.Environ(), "TERM="+pty.Term))
 	_ = t.SetSize(pty.Window.Width, pty.Window.Height)
 	go func() {
 		for w := range windows { // closed when the session ends

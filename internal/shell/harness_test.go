@@ -107,6 +107,26 @@ func typing(lines ...string) func(string) (string, error) {
 	}
 }
 
+// scriptedEditor returns an editText that reads a body with readLine, up to a
+// line that holds only ".". It cancels for a line that holds only "/cancel", or
+// when the lines run out. It lets tests script a body line by line. Members use
+// the editor.
+func scriptedEditor(readLine func(string) (string, error)) func(context.Context, string, int) (string, bool) {
+	return func(context.Context, string, int) (string, bool) {
+		var lines []string
+		for {
+			line, err := readLine("")
+			if err != nil || line == "/cancel" {
+				return "", false
+			}
+			if line == "." {
+				return strings.Join(lines, "\n"), true
+			}
+			lines = append(lines, line)
+		}
+	}
+}
+
 // take returns what the model's commands printed since the last call.
 func take(m *shell) string { return m.out.(*syncBuffer).take() }
 
@@ -125,9 +145,12 @@ func run(m *shell, line string) string {
 func runTyping(m *shell, line string, input ...string) string {
 	m.readLine = typing(input...)
 	m.readText = m.readLine
+	editText := m.editText
+	m.editText = scriptedEditor(m.readLine)
 	defer func() {
 		m.readLine = typing()
 		m.readText = m.readLine
+		m.editText = editText
 	}()
 	return run(m, line)
 }

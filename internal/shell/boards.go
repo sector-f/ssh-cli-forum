@@ -282,8 +282,7 @@ func (sh *shell) startNewThread(ctx context.Context) {
 		sh.addOutput("Cancelled.")
 		return
 	}
-	sh.addOutput(composeHint("post"))
-	body, ok := sh.readBody()
+	body, ok := sh.readBody(ctx, "post", service.MaxBodyLength)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return
@@ -315,8 +314,7 @@ func (sh *shell) startReply(ctx context.Context) {
 		sh.fail(err)
 		return
 	}
-	sh.addOutput(composeHint("post"))
-	body, ok := sh.readBody()
+	body, ok := sh.readBody(ctx, "post", service.MaxBodyLength)
 	if !ok {
 		sh.addOutput("Cancelled.")
 		return

@@ -3,8 +3,10 @@ package shell
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 // screen is a member's terminal that sends keys and records everything written
@@ -17,18 +19,95 @@ type screen struct {
 func (s *screen) Read(p []byte) (int, error)  { return s.keys.Read(p) }
 func (s *screen) Write(p []byte) (int, error) { return s.written.Write(p) }
 
-func TestTabAndUpInAPostStayInThePost(t *testing.T) {
+// pipeTerminal returns a Terminal whose member types into the returned pipe,
+// and the buffer that holds what the Terminal writes. A pipe's Write returns
+// once the Terminal has read it.
+func pipeTerminal(t *testing.T) (*Terminal, *io.PipeWriter, *syncBuffer) {
+	t.Helper()
+	session, member := io.Pipe()
+	t.Cleanup(func() { member.Close() })
+	written := &syncBuffer{}
+	return NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{session, written}), member, written
+}
+
+type textResult struct {
+	text string
+	ok   bool
+}
+
+// inBackground runs read in a goroutine, and returns a channel that receives
+// its result.
+func inBackground(read func() (string, bool)) <-chan textResult {
+	result := make(chan textResult, 1)
+	go func() {
+		text, ok := read()
+		result <- textResult{text, ok}
+	}()
+	return result
+}
+
+// await returns the result from inBackground, and fails the test if it takes
+// more than 10 seconds.
+func await(t *testing.T, result <-chan textResult) textResult {
+	t.Helper()
+	select {
+	case r := <-result:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for the member's text")
+		return textResult{}
+	}
+}
+
+func TestTheEditorReturnsWhatTheMemberTyped(t *testing.T) {
 	m := newTestForum(t, "alice").model("alice")
-	display := &screen{keys: keystrokes{"\tx\r", "\x1b[A\r", ".\r"}}
-	term := NewTerminal(display)
+	term, member, written := pipeTerminal(t)
 	term.history.record("whoami")
 	m.useTerminal(context.Background(), term)
 
-	body, ok := m.readBody()
-	if want := "    x\n"; !ok || body != want {
-		t.Errorf("readBody() = %q, %v; want %q, true", body, ok, want)
+	result := inBackground(func() (string, bool) { return m.readBody(context.Background(), "post", 100) })
+	for _, keys := range []string{"héllo", "\r", "\tx", "\x1b[A", "\x04"} {
+		typeKeys(t, member, keys)
 	}
-	if written := display.written.String(); strings.Contains(written, "whoami") {
-		t.Errorf("the editor showed the command whoami:\n%q", written)
+
+	if got, want := await(t, result), (textResult{"héllo\n    x", true}); got != want {
+		t.Errorf("readBody() = %q, %v; want %q, true", got.text, got.ok, want.text)
+	}
+	if output := written.take(); strings.Contains(output, "whoami") {
+		t.Errorf("the editor showed the command whoami:\n%q", output)
+	}
+}
+
+func TestTheShellGetsTheKeyAfterTheEditor(t *testing.T) {
+	term, member, _ := pipeTerminal(t)
+
+	edited := inBackground(func() (string, bool) { return term.Edit(context.Background(), "post", 100) })
+	typeKeys(t, member, "hi")
+	typeKeys(t, member, "\x04")
+	if got := await(t, edited); got != (textResult{"hi", true}) {
+		t.Fatalf("Edit() = %q, %v; want \"hi\", true", got.text, got.ok)
+	}
+
+	line := inBackground(func() (string, bool) {
+		line, err := term.ReadLine("> ")
+		return line, err == nil
+	})
+	typeKeys(t, member, "whoami\r")
+	if got := await(t, line); got != (textResult{"whoami", true}) {
+		t.Errorf("ReadLine() = %q, %v; want \"whoami\", true", got.text, got.ok)
+	}
+}
+
+func TestTheEditorClosesWhenTheSessionEnds(t *testing.T) {
+	term, member, _ := pipeTerminal(t)
+
+	edited := inBackground(func() (string, bool) { return term.Edit(context.Background(), "post", 100) })
+	typeKeys(t, member, "half a post")
+	member.Close()
+	if got := await(t, edited); got != (textResult{}) {
+		t.Errorf("Edit() = %q, %v; want \"\", false", got.text, got.ok)
 	}
 }

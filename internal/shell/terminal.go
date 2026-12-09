@@ -2,12 +2,15 @@ package shell
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 	"golang.org/x/term"
 )
 
@@ -39,6 +42,14 @@ type Terminal struct {
 	keys    *sessionInput
 	input   *keyInput
 	history *History
+	// out is the writer that the Terminal was created with. Edit gives it to
+	// Bubble Tea.
+	out io.Writer
+	// env is the environment that Edit gives Bubble Tea.
+	env []string
+	// mu guards width and height, which are the size of the member's window.
+	mu            sync.Mutex
+	width, height int
 	// complete handles every key except interruptKey and endKey, unless ReadText
 	// is reading. Run sets it to the shell's tab completion. It is nil during
 	// signup.
@@ -54,7 +65,15 @@ type Terminal struct {
 // NewTerminal returns a Terminal that reads keys from rw and writes to rw.
 func NewTerminal(rw io.ReadWriter) *Terminal {
 	keys := newSessionInput(rw)
-	t := &Terminal{keys: keys, input: &keyInput{r: keys}, history: NewHistory()}
+	t := &Terminal{
+		keys:    keys,
+		input:   &keyInput{r: keys},
+		history: NewHistory(),
+		out:     rw,
+		// term.Terminal starts with the same size.
+		width:  80,
+		height: 24,
+	}
 	t.t = term.NewTerminal(struct {
 		io.Reader
 		io.Writer
@@ -78,12 +97,66 @@ func (t *Terminal) ReadLine(prompt string) (string, error) {
 }
 
 // ReadText shows prompt and returns a line of text that belongs to a title or
-// a post. While it reads, Tab inserts four spaces, and the up and down arrows
+// a subject. While it reads, Tab inserts four spaces, and the up and down arrows
 // don't bring back commands.
 func (t *Terminal) ReadText(prompt string) (string, error) {
 	t.text, t.history.hidden = true, true
 	defer func() { t.text, t.history.hidden = false, false }()
 	return t.ReadLine(prompt)
+}
+
+// Edit opens the editor below the prompt and returns the text that the member
+// sends. ok is false if they cancel or the connection ends. verb names what
+// Ctrl-D does, and limit is the most characters that the editor accepts. Call
+// it only between two ReadLine calls.
+func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text string, ok bool) {
+	t.mu.Lock()
+	width, height := t.width, t.height
+	t.mu.Unlock()
+
+	// Bubble Tea keeps running after its input ends, so Edit stops it when the
+	// session's input ends.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-t.keys.ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	input := t.keys.borrow()
+	program := tea.NewProgram(newEditor(verb, limit, width, height),
+		tea.WithInput(input),
+		tea.WithOutput(t.out),
+		tea.WithWindowSize(width, height),
+		tea.WithEnvironment(t.env),
+		// Bubble Tea would strip every style, because it doesn't see a TTY in an
+		// SSH channel. This profile keeps the reverse video that shows a
+		// selection, and drops colors.
+		tea.WithColorProfile(colorprofile.ASCII),
+		tea.WithContext(ctx),
+		// Bubble Tea's signal handler would listen for the server process's
+		// SIGINT and SIGTERM.
+		tea.WithoutSignalHandler(),
+	)
+	model, err := program.Run()
+	input.Close()
+	if err != nil {
+		return "", false
+	}
+	final := model.(editor)
+	if final.result != sent {
+		return "", false
+	}
+	return final.text.Value(), true
+}
+
+// SetEnvironment sets the environment that Edit gives Bubble Tea, which reads
+// TERM and other variables from it to decide what the member's terminal can do.
+func (t *Terminal) SetEnvironment(env []string) {
+	t.env = env
 }
 
 // Write prints p above the prompt. It is safe to call while another goroutine
@@ -100,6 +173,9 @@ func (t *Terminal) Close() {
 
 // SetSize tells the terminal the width and height of the member's window.
 func (t *Terminal) SetSize(width, height int) error {
+	t.mu.Lock()
+	t.width, t.height = width, height
+	t.mu.Unlock()
 	return t.t.SetSize(width, height)
 }
 
@@ -187,6 +263,8 @@ func (in *keyInput) pressEnter() {
 type sessionInput struct {
 	chunks chan []byte
 	stop   chan struct{}
+	// ended is closed when the goroutine has finished reading the session.
+	ended chan struct{}
 	// err is the error from the session, or io.EOF if stop was closed. The
 	// goroutine sets it before it closes chunks.
 	err error
@@ -196,7 +274,7 @@ type sessionInput struct {
 
 // newSessionInput starts the goroutine that reads r.
 func newSessionInput(r io.Reader) *sessionInput {
-	in := &sessionInput{chunks: make(chan []byte), stop: make(chan struct{})}
+	in := &sessionInput{chunks: make(chan []byte), stop: make(chan struct{}), ended: make(chan struct{})}
 	go in.receive(r)
 	return in
 }
@@ -205,6 +283,7 @@ func newSessionInput(r io.Reader) *sessionInput {
 // returns when r returns an error, or when stop is closed while it waits to
 // send a chunk.
 func (in *sessionInput) receive(r io.Reader) {
+	defer close(in.ended)
 	defer close(in.chunks)
 	for {
 		buf := make([]byte, 1024)
