@@ -33,15 +33,29 @@ func (tr *transcript) add(text string) {
 }
 
 // last returns the newest complete lines that fit in rows rows of a window
-// width columns wide, oldest first.
+// width columns wide, oldest first. When last reaches a line that needs more
+// rows than remain, and at least one row remains, it adds the end of that line
+// with "…" in front, so that the end fills at most the remaining rows, and
+// then stops.
 func (tr *transcript) last(width, rows int) []string {
 	// The SSH client chooses the width, and it can send zero.
 	width = max(width, 1)
 	first := len(tr.lines)
 	for first > 0 {
-		height := max(1, (ansi.StringWidth(tr.lines[first-1])+width-1)/width)
+		line := tr.lines[first-1]
+		lineWidth := ansi.StringWidth(line)
+		height := max(1, (lineWidth+width-1)/width)
 		if height > rows {
-			break
+			if rows == 0 {
+				break
+			}
+			cut := lineWidth - (rows*width - 1)
+			end := ansi.TruncateLeft(line, cut, "…")
+			if ansi.StringWidth(end) > rows*width {
+				// The cut fell inside a wide character, which TruncateLeft keeps.
+				end = ansi.TruncateLeft(line, cut+1, "…")
+			}
+			return append([]string{end}, tr.lines[first:]...)
 		}
 		rows -= height
 		first--
