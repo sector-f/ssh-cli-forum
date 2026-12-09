@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -358,5 +359,23 @@ func TestTheEditorShowsTheConversationAgainAfterARestart(t *testing.T) {
 	draft := strings.Index(redrawn, "| ")
 	if replied < 0 || title < replied || draft < title {
 		t.Errorf("the screen after the restart is out of order:\n%q", redrawn)
+	}
+}
+
+func TestTheTranscriptLeavesOutPastedControlKeys(t *testing.T) {
+	term, member, _ := pipeTerminal(t)
+
+	line := inBackground(func() (string, bool) {
+		line, err := term.ReadLine("> ")
+		return line, errors.Is(err, ErrPasted)
+	})
+	typeKeys(t, member, pasteStart+"a\x03b\r"+pasteEnd)
+	if got := await(t, line); got != (textResult{"ab", true}) {
+		t.Fatalf("ReadLine() = %q, pasted %v; want \"ab\", true", got.text, got.ok)
+	}
+	term.mu.Lock()
+	defer term.mu.Unlock()
+	if got, want := term.transcript.last(80, 10), []string{"> ab"}; !slices.Equal(got, want) {
+		t.Errorf("transcript.last(80, 10) = %q, want %q", got, want)
 	}
 }
