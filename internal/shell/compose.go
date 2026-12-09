@@ -2,17 +2,23 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
-// ask prompts until the member enters something that validate accepts. ok is
-// false if they cancel with /cancel or Ctrl-C.
+// ask prompts until the member enters something that validate accepts. It
+// accepts a pasted answer if the answer is a single line. ok is false if the
+// member cancels with /cancel or Ctrl-C.
 func (sh *shell) ask(prompt, required string, validate func(string) error) (answer string, ok bool) {
 	for {
 		line, err := sh.readText(prompt)
 		line = strings.TrimSpace(line)
-		if err != nil || line == "/cancel" {
+		if (err != nil && !errors.Is(err, ErrPasted)) || line == "/cancel" {
 			return "", false
+		}
+		if strings.Contains(line, "\n") {
+			sh.addOutput("Enter a single line.")
+			continue
 		}
 		if line == "" {
 			sh.addOutput(required)

@@ -18,6 +18,10 @@ import (
 // presses Ctrl-C.
 var ErrInterrupted = errors.New("interrupted")
 
+// ErrPasted is the error that Terminal.ReadLine and Terminal.ReadText return
+// with a line that came from a paste.
+var ErrPasted = errors.New("pasted")
+
 // interruptKey and endKey are the keys that keyInput sends in place of Ctrl-C
 // and Ctrl-D. They are in Unicode's private use area, so no keyboard sends
 // them.
@@ -25,6 +29,10 @@ const (
 	interruptKey = ''
 	endKey       = ''
 )
+
+// removeControlRunes removes interruptKey and endKey from a line. Only a paste
+// can put them there, because handleKey doesn't see pasted keys.
+var removeControlRunes = strings.NewReplacer(string(interruptKey), "", string(endKey), "")
 
 // tabSpaces is what the shell writes in place of a tab.
 const tabSpaces = "    "
@@ -47,7 +55,7 @@ type Terminal struct {
 	out io.Writer
 	// env is the environment that Edit gives Bubble Tea.
 	env []string
-	// mu guards width, height, program and held.
+	// mu guards width, height, program, held and bracketedPaste.
 	mu sync.Mutex
 	// width and height are the size of the member's window.
 	width, height int
@@ -56,6 +64,8 @@ type Terminal struct {
 	program *tea.Program
 	// held is what Write received while program was running.
 	held []byte
+	// bracketedPaste is the last value given to SetBracketedPaste.
+	bracketedPaste bool
 	// complete handles every key except interruptKey and endKey, unless ReadText
 	// is reading. Run sets it to the shell's tab completion. It is nil during
 	// signup.
@@ -91,13 +101,20 @@ func NewTerminal(rw io.ReadWriter) *Terminal {
 
 // ReadLine shows prompt and returns the line that the member types. It returns
 // ErrInterrupted if the member presses Ctrl-C, and io.EOF if they press Ctrl-D
-// on an empty line.
+// on an empty line. It returns ErrPasted together with the line if the line came
+// from a paste.
 func (t *Terminal) ReadLine(prompt string) (string, error) {
 	t.t.SetPrompt(prompt)
 	line, err := t.t.ReadLine()
 	if t.endErr != nil {
 		err, t.endErr = t.endErr, nil
 		return "", err
+	}
+	line = removeControlRunes.Replace(line)
+	// Some terminals send pasted line breaks as "\n", which term.Terminal keeps
+	// inside the line.
+	if errors.Is(err, term.ErrPasteIndicator) || (err == nil && strings.Contains(line, "\n")) {
+		return line, ErrPasted
 	}
 	return line, err
 }
@@ -153,6 +170,9 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 	model, err := program.Run()
 	input.Close()
 	t.closeEditor()
+	// A paste that began at a title prompt can end inside the editor, and
+	// term.Terminal would then wait for that end forever.
+	t.input.endPaste()
 	if err != nil {
 		return "", false
 	}
@@ -163,14 +183,28 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 	return final.text.Value(), true
 }
 
-// closeEditor writes what Write held while the editor was open. It holds mu
-// until it has written, so that nothing newer can print first.
+// closeEditor restores bracketed paste and writes what Write held while the
+// editor was open. It holds mu until it has written, so that nothing newer can
+// print first.
 func (t *Terminal) closeEditor() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// Bubble Tea turns bracketed paste off as it closes.
+	if t.bracketedPaste {
+		t.t.SetBracketedPasteMode(true)
+	}
 	// If the write fails, the connection has ended, and ReadLine reports that.
 	_, _ = t.t.Write(t.held)
 	t.program, t.held = nil, nil
+}
+
+// SetBracketedPaste asks the member's terminal to mark pasted text, or to stop
+// marking it.
+func (t *Terminal) SetBracketedPaste(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.bracketedPaste = on
+	t.t.SetBracketedPasteMode(on)
 }
 
 // SetEnvironment sets the environment that Edit gives Bubble Tea, which reads
@@ -391,4 +425,10 @@ func (b *borrowedInput) Close() {
 	close(b.closed)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+}
+
+// endPaste makes a later Read return the marker that ends a paste.
+// term.Terminal ignores the marker if no paste is in progress.
+func (in *keyInput) endPaste() {
+	in.pending = append(in.pending, "\x1b[201~"...)
 }

@@ -143,7 +143,7 @@ The forum shows each time as a date, a time, and a time zone, such as `2026-12-0
 
 ### The command line
 
-The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history. While you enter a title or a subject, Tab inserts four spaces, and the up and down arrows don't bring back commands.
+The prompt supports line editing. Press Tab to complete a command, a path, a username, or an ID. If several candidates match, Tab fills in the part that they share, and pressing Tab again lists them. Use the up and down arrows to bring back earlier commands. Press Ctrl-C to discard what you have typed. To disconnect, run `exit` or press Ctrl-D on an empty line. The shell never adds the text of a post or message to the history. While you enter a title or a subject, Tab inserts four spaces, and the up and down arrows don't bring back commands. At the prompt, the forum doesn't run a line that you paste with its line break. Type the command, or paste it and press Enter yourself.
 
 ### Create threads and replies
 

@@ -68,6 +68,11 @@ func TestTerminalReadLine(t *testing.T) {
 			input: keystrokes{"ab\x04\r"},
 			want:  []readResult{{"ab", nil}},
 		},
+		{
+			name:  "a pasted Ctrl-C or Ctrl-D leaves nothing in the line",
+			input: keystrokes{"\x1b[200~a\x03b\x04c\x1b[201~", "\r"},
+			want:  []readResult{{"abc", nil}},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

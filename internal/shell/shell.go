@@ -35,8 +35,9 @@ type shell struct {
 	out    io.Writer
 	events io.Writer
 	// readLine shows the prompt and returns what the member types. It returns
-	// ErrInterrupted when the member presses Ctrl-C, and another error when they
-	// press Ctrl-D on an empty line or the connection ends.
+	// ErrInterrupted when the member presses Ctrl-C, ErrPasted with a line that
+	// came from a paste, and another error when they press Ctrl-D on an empty
+	// line or the connection ends.
 	readLine func(prompt string) (string, error)
 	// readText is like readLine, but it reads a title or a subject, so it offers
 	// no tab completion and no command history.
@@ -76,6 +77,8 @@ func Run(
 	sh.useTerminal(ctx, t)
 
 	go sh.printNotices(notices)
+	t.SetBracketedPaste(true)
+	defer t.SetBracketedPaste(false)
 	sh.serve(ctx, t.history.record)
 }
 
@@ -111,6 +114,10 @@ func (sh *shell) serve(ctx context.Context, saveHistory func(string)) {
 		line, err := sh.readLine(sh.prompt())
 		if errors.Is(err, ErrInterrupted) {
 			continue // Ctrl-C discards the line
+		}
+		if errors.Is(err, ErrPasted) {
+			sh.addOutput("Pasted line not run: " + line)
+			continue
 		}
 		if err != nil { // Ctrl-D on an empty line, or the connection ended
 			return
