@@ -120,3 +120,21 @@ func TestTheEditorFollowsTheWindowHeight(t *testing.T) {
 		t.Errorf("MaxHeight = %d, want 4", e.text.MaxHeight)
 	}
 }
+
+func TestARestartStopsTheEditorAndKeepsTheDraft(t *testing.T) {
+	e := typeText(newEditor("post", 100, 80, 24), "abc")
+	e, cmd := press(e, restartEditor{})
+	checkQuit(t, cmd)
+	if got := e.text.Value(); got != "abc" || e.result != restarting {
+		t.Errorf("value = %q, result = %v; want \"abc\", restarting", got, e.result)
+	}
+}
+
+func TestARestartDoesNotUndoCtrlD(t *testing.T) {
+	e := typeText(newEditor("post", 100, 80, 24), "abc")
+	e, _ = press(e, ctrlD)
+	e, _ = press(e, restartEditor{})
+	if e.result != sent {
+		t.Errorf("result = %v, want sent", e.result)
+	}
+}

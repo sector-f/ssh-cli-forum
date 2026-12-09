@@ -59,10 +59,11 @@ type Terminal struct {
 	mu sync.Mutex
 	// width and height are the size of the member's window.
 	width, height int
-	// program is the editor that Edit is running, or nil. While it runs, Bubble
-	// Tea owns the screen, so Write must not write through term.Terminal.
+	// program is the newest program that Edit has started, or nil if the editor
+	// is closed. While the editor is open, Bubble Tea owns the screen, so Write
+	// must not write through term.Terminal.
 	program *tea.Program
-	// held is what Write received while program was running.
+	// held is what Write received while the editor was open.
 	held []byte
 	// bracketedPaste is the last value given to SetBracketedPaste.
 	bracketedPaste bool
@@ -145,15 +146,40 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 		}
 	}()
 
-	input := t.keys.borrow()
-	// Edit holds mu while it creates the program, so that SetSize can't change
-	// the size without telling the program.
 	t.mu.Lock()
-	width, height := t.width, t.height
-	program := tea.NewProgram(newEditor(verb, limit, width, height),
+	e := newEditor(verb, limit, t.width, t.height)
+	t.mu.Unlock()
+	var err error
+	for {
+		e, err = t.runEditor(ctx, e)
+		if err != nil || e.result != restarting {
+			break
+		}
+		e.result = editing
+		t.clearScreen()
+	}
+	t.closeEditor()
+	// A paste that began at a title prompt can end inside the editor, and
+	// term.Terminal would then wait for that end forever.
+	t.input.endPaste()
+	if err != nil || e.result != sent {
+		return "", false
+	}
+	return e.text.Value(), true
+}
+
+// runEditor runs e until the member sends or cancels the draft, or until the
+// editor stops to start again. It returns the final model.
+func (t *Terminal) runEditor(ctx context.Context, e editor) (editor, error) {
+	input := t.keys.borrow()
+	defer input.Close()
+	// runEditor holds mu while it creates the program, so that SetSize can't
+	// change the size without telling the program.
+	t.mu.Lock()
+	program := tea.NewProgram(e,
 		tea.WithInput(input),
 		tea.WithOutput(t.out),
-		tea.WithWindowSize(width, height),
+		tea.WithWindowSize(t.width, t.height),
 		tea.WithEnvironment(t.env),
 		// Bubble Tea would strip every style, because it doesn't see a TTY in an
 		// SSH channel. This profile keeps the reverse video that shows a
@@ -168,19 +194,21 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 	t.mu.Unlock()
 
 	model, err := program.Run()
-	input.Close()
-	t.closeEditor()
-	// A paste that began at a title prompt can end inside the editor, and
-	// term.Terminal would then wait for that end forever.
-	t.input.endPaste()
 	if err != nil {
-		return "", false
+		return e, err
 	}
-	final := model.(editor)
-	if final.result != sent {
-		return "", false
-	}
-	return final.text.Value(), true
+	return model.(editor), nil
+}
+
+// clearScreen clears the member's screen and moves the cursor to the top. When
+// the window's width changes, the terminal rewraps the editor's rows, and
+// nothing tells Edit or Bubble Tea where they went, so only clearing the whole
+// screen removes them.
+func (t *Terminal) clearScreen() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// If the write fails, the connection has ended, and ReadLine reports that.
+	_, _ = io.WriteString(t.out, "\x1b[H\x1b[2J")
 }
 
 // closeEditor restores bracketed paste and writes what Write held while the
@@ -232,15 +260,20 @@ func (t *Terminal) Close() {
 	close(t.keys.stop)
 }
 
-// SetSize tells the terminal the width and height of the member's window.
+// SetSize tells the terminal the width and height of the member's window. If
+// the editor is open and the width changes, the editor starts again.
 func (t *Terminal) SetSize(width, height int) error {
 	t.mu.Lock()
+	var msg tea.Msg = tea.WindowSizeMsg{Width: width, Height: height}
+	if width != t.width {
+		msg = restartEditor{}
+	}
 	t.width, t.height = width, height
 	program := t.program
 	t.mu.Unlock()
 	if program != nil {
 		// Send returns at once if the program has ended.
-		program.Send(tea.WindowSizeMsg{Width: width, Height: height})
+		program.Send(msg)
 	}
 	return t.t.SetSize(width, height)
 }

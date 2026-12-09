@@ -19,7 +19,13 @@ const (
 	editing editorResult = iota
 	sent
 	cancelled
+	restarting
 )
+
+// restartEditor tells the editor to stop, so that Edit can clear the screen
+// and start it again with the same draft. Terminal sends it when the window's
+// width changes.
+type restartEditor struct{}
 
 // editor is the Bubble Tea model of the post editor. It wraps a textarea and
 // adds the keys that send the draft and cancel it.
@@ -101,6 +107,14 @@ func (e editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		e.text.MaxHeight = editorHeight(msg.Height)
 		e.text.SetHeight(e.text.Height())
 		return e, nil
+	case restartEditor:
+		// The member may have sent or cancelled the draft just before this
+		// message arrived, and that choice stands.
+		if e.result != editing {
+			return e, nil
+		}
+		e.result = restarting
+		return e, tea.Quit
 	case tea.KeyPressMsg:
 		if e.confirming {
 			if msg.String() == "y" {
@@ -131,9 +145,9 @@ func (e editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return e, cmd
 }
 
-// View shows the draft above a line that names the keys. Once the member has
-// sent or cancelled the draft, the view is empty, so that Bubble Tea erases the
-// editor's rows as it closes.
+// View shows the draft above a line that names the keys. Once the editor is
+// stopping, the view is empty, so that Bubble Tea erases the editor's rows as it
+// closes.
 func (e editor) View() tea.View {
 	if e.result != editing {
 		return tea.NewView("")

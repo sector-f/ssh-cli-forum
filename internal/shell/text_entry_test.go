@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -25,13 +26,70 @@ func (s *screen) Write(p []byte) (int, error) { return s.written.Write(p) }
 // once the Terminal has read it.
 func pipeTerminal(t *testing.T) (*Terminal, *io.PipeWriter, *syncBuffer) {
 	t.Helper()
+	written := &syncBuffer{}
+	term, member := terminalWritingTo(t, written)
+	return term, member, written
+}
+
+// terminalWritingTo returns a Terminal that writes to w, and the pipe that its
+// member types into.
+func terminalWritingTo(t *testing.T, w io.Writer) (*Terminal, *io.PipeWriter) {
+	t.Helper()
 	session, member := io.Pipe()
 	t.Cleanup(func() { member.Close() })
-	written := &syncBuffer{}
 	return NewTerminal(struct {
 		io.Reader
 		io.Writer
-	}{session, written}), member, written
+	}{session, w}), member
+}
+
+// watchedBuffer holds what a Terminal writes, and lets a test wait until some
+// text appears.
+type watchedBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+	// changed has room for one value. Write sends on it without blocking.
+	changed chan struct{}
+}
+
+func (w *watchedBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
+	return w.text.Write(p)
+}
+
+// String returns everything written so far.
+func (w *watchedBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.text.String()
+}
+
+// waitFor waits until text appears in the output, and fails the test if it
+// takes more than 10 seconds.
+func (w *watchedBuffer) waitFor(t *testing.T, text string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for !strings.Contains(w.String(), text) {
+		select {
+		case <-w.changed:
+		case <-timeout:
+			t.Fatalf("timed out waiting for %q in the output:\n%q", text, w.String())
+		}
+	}
+}
+
+// watchedTerminal is like pipeTerminal, but its buffer lets a test wait for
+// output.
+func watchedTerminal(t *testing.T) (*Terminal, *io.PipeWriter, *watchedBuffer) {
+	t.Helper()
+	written := &watchedBuffer{changed: make(chan struct{}, 1)}
+	term, member := terminalWritingTo(t, written)
+	return term, member, written
 }
 
 type textResult struct {
@@ -212,5 +270,54 @@ func TestAPasteThatEndsInTheEditorDoesNotAffectThePrompt(t *testing.T) {
 	typeKeys(t, member, "whoami\r")
 	if got := await(t, line); got != (textResult{"whoami", true}) {
 		t.Errorf("ReadLine() = %q, ran %v; want \"whoami\", true", got.text, got.ok)
+	}
+}
+
+// clearsScreen is what the Terminal writes to clear the member's screen.
+const clearsScreen = "\x1b[H\x1b[2J"
+
+// waitForEditor returns once the editor is running and has handled every key
+// typed before the call. It types three right arrows, which move nothing when
+// the cursor is at the end of the draft. Bubble Tea can read two chunks ahead
+// of the keys that it is still delivering, so two arrows are not enough.
+func waitForEditor(t *testing.T, member io.Writer) {
+	t.Helper()
+	for range 3 {
+		typeKeys(t, member, "\x1b[C")
+	}
+}
+
+func TestTheEditorStartsAgainWhenTheWidthChanges(t *testing.T) {
+	term, member, written := watchedTerminal(t)
+
+	edited := inBackground(func() (string, bool) { return term.Edit(context.Background(), "post", 100) })
+	typeKeys(t, member, "abc")
+	waitForEditor(t, member)
+	check(t, term.SetSize(40, 24))
+	// The first program has stopped reading once the screen is clear.
+	written.waitFor(t, clearsScreen)
+	typeKeys(t, member, "d")
+	typeKeys(t, member, "\x04")
+
+	if got := await(t, edited); got != (textResult{"abcd", true}) {
+		t.Errorf("Edit() = %q, %v; want \"abcd\", true", got.text, got.ok)
+	}
+}
+
+func TestTheEditorKeepsRunningWhenOnlyTheHeightChanges(t *testing.T) {
+	term, member, written := watchedTerminal(t)
+
+	edited := inBackground(func() (string, bool) { return term.Edit(context.Background(), "post", 100) })
+	typeKeys(t, member, "abc")
+	waitForEditor(t, member)
+	check(t, term.SetSize(80, 30))
+	typeKeys(t, member, "d")
+	typeKeys(t, member, "\x04")
+
+	if got := await(t, edited); got != (textResult{"abcd", true}) {
+		t.Errorf("Edit() = %q, %v; want \"abcd\", true", got.text, got.ok)
+	}
+	if output := written.String(); strings.Contains(output, "\x1b[2J") {
+		t.Errorf("the editor cleared the screen:\n%q", output)
 	}
 }
