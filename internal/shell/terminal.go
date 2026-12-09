@@ -114,7 +114,7 @@ func (t *Terminal) ReadLine(prompt string) (string, error) {
 	// line.
 	if err == nil || errors.Is(err, term.ErrPasteIndicator) {
 		t.mu.Lock()
-		t.transcript.add(prompt + line + "\n")
+		t.transcript.add(prompt + removeControlRunes.Replace(line) + "\n")
 		t.mu.Unlock()
 	}
 	if t.endErr != nil {
