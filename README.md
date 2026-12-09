@@ -151,6 +151,8 @@ From inside a board, run `new` and enter a title. To abandon the thread at the t
 
 After the title, the forum opens an editor below the prompt. Type freely, and move with the arrow keys, Home, End, Page Up, and Page Down. The editor wraps lines to fit the window, and Tab inserts four spaces. Paste from your terminal as usual. Press Ctrl-D to post. Press Esc or Ctrl-C to cancel, and the forum asks first if you have written anything. Titles and subjects can be up to 120 characters long, and bodies, replies, and messages can be up to 20,000 characters long.
 
+If you change the width of the window while you write, the forum clears the screen, shows the most recent lines again, and reopens the editor with your draft.
+
 From inside a thread, run `reply` to write a reply in the same editor. Members can delete their own threads and replies, and administrators can delete any thread or reply. Run `help delete-thread` and `help delete-reply` to see how to use these commands. `show` prints a number next to each reply, as in `[7] bob · …`, and you pass that number to `delete-reply`.
 
 ### Private conversations

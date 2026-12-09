@@ -55,7 +55,7 @@ type Terminal struct {
 	out io.Writer
 	// env is the environment that Edit gives Bubble Tea.
 	env []string
-	// mu guards width, height, program, held and bracketedPaste.
+	// mu guards width, height, program, held, bracketedPaste and transcript.
 	mu sync.Mutex
 	// width and height are the size of the member's window.
 	width, height int
@@ -67,6 +67,9 @@ type Terminal struct {
 	held []byte
 	// bracketedPaste is the last value given to SetBracketedPaste.
 	bracketedPaste bool
+	// transcript holds the newest lines that the screen has shown, apart from
+	// the editor's own rows.
+	transcript transcript
 	// complete handles every key except interruptKey and endKey, unless ReadText
 	// is reading. Run sets it to the shell's tab completion. It is nil during
 	// signup.
@@ -107,6 +110,13 @@ func NewTerminal(rw io.ReadWriter) *Terminal {
 func (t *Terminal) ReadLine(prompt string) (string, error) {
 	t.t.SetPrompt(prompt)
 	line, err := t.t.ReadLine()
+	// If term.Terminal returns a line, the screen shows the prompt and that
+	// line.
+	if err == nil || errors.Is(err, term.ErrPasteIndicator) {
+		t.mu.Lock()
+		t.transcript.add(prompt + line + "\n")
+		t.mu.Unlock()
+	}
 	if t.endErr != nil {
 		err, t.endErr = t.endErr, nil
 		return "", err
@@ -156,7 +166,7 @@ func (t *Terminal) Edit(ctx context.Context, verb string, limit int) (text strin
 			break
 		}
 		e.result = editing
-		t.clearScreen()
+		t.redrawAbove()
 	}
 	t.closeEditor()
 	// A paste that began at a title prompt can end inside the editor, and
@@ -200,15 +210,21 @@ func (t *Terminal) runEditor(ctx context.Context, e editor) (editor, error) {
 	return model.(editor), nil
 }
 
-// clearScreen clears the member's screen and moves the cursor to the top. When
+// redrawAbove clears the member's screen and prints again the newest lines
+// that it showed, leaving room below them for the editor at its tallest. When
 // the window's width changes, the terminal rewraps the editor's rows, and
 // nothing tells Edit or Bubble Tea where they went, so only clearing the whole
 // screen removes them.
-func (t *Terminal) clearScreen() {
+func (t *Terminal) redrawAbove() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var screen strings.Builder
+	screen.WriteString("\x1b[H\x1b[2J") // Move to the top and clear the screen.
+	for _, line := range t.transcript.last(t.width, t.height-editorHeight(t.height)-1) {
+		screen.WriteString(line + "\r\n")
+	}
 	// If the write fails, the connection has ended, and ReadLine reports that.
-	_, _ = io.WriteString(t.out, "\x1b[H\x1b[2J")
+	_, _ = io.WriteString(t.out, screen.String())
 }
 
 // closeEditor restores bracketed paste and writes what Write held while the
@@ -221,6 +237,7 @@ func (t *Terminal) closeEditor() {
 	if t.bracketedPaste {
 		t.t.SetBracketedPasteMode(true)
 	}
+	t.transcript.add(string(t.held))
 	// If the write fails, the connection has ended, and ReadLine reports that.
 	_, _ = t.t.Write(t.held)
 	t.program, t.held = nil, nil
@@ -251,6 +268,7 @@ func (t *Terminal) Write(p []byte) (int, error) {
 		t.held = append(t.held, p...)
 		return len(p), nil
 	}
+	t.transcript.add(string(p))
 	return t.t.Write(p)
 }
 

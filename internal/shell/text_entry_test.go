@@ -73,12 +73,19 @@ func (w *watchedBuffer) String() string {
 // takes more than 10 seconds.
 func (w *watchedBuffer) waitFor(t *testing.T, text string) {
 	t.Helper()
+	w.waitUntil(t, func(output string) bool { return strings.Contains(output, text) })
+}
+
+// waitUntil waits until done accepts the output, and fails the test if it takes
+// more than 10 seconds.
+func (w *watchedBuffer) waitUntil(t *testing.T, done func(output string) bool) {
+	t.Helper()
 	timeout := time.After(10 * time.Second)
-	for !strings.Contains(w.String(), text) {
+	for !done(w.String()) {
 		select {
 		case <-w.changed:
 		case <-timeout:
-			t.Fatalf("timed out waiting for %q in the output:\n%q", text, w.String())
+			t.Fatalf("timed out waiting for the output:\n%q", w.String())
 		}
 	}
 }
@@ -319,5 +326,37 @@ func TestTheEditorKeepsRunningWhenOnlyTheHeightChanges(t *testing.T) {
 	}
 	if output := written.String(); strings.Contains(output, "\x1b[2J") {
 		t.Errorf("the editor cleared the screen:\n%q", output)
+	}
+}
+
+func TestTheEditorShowsTheConversationAgainAfterARestart(t *testing.T) {
+	term, member, written := watchedTerminal(t)
+	_, err := term.Write([]byte("first context\r\nsecond context\r\n"))
+	check(t, err)
+	typeKeys(t, member, "Hi\r")
+	_, err = term.ReadLine("Thread title: ")
+	check(t, err)
+
+	edited := inBackground(func() (string, bool) { return term.Edit(context.Background(), "post", 100) })
+	// The renderer leaves out the space after "|" on an empty row, so the test
+	// writes a draft.
+	typeKeys(t, member, "draft")
+	waitForEditor(t, member)
+	check(t, term.SetSize(40, 24))
+	afterClear := func(output string) string {
+		return output[max(0, strings.LastIndex(output, clearsScreen)):]
+	}
+	written.waitUntil(t, func(output string) bool {
+		return strings.Contains(output, clearsScreen) && strings.Contains(afterClear(output), "| draft")
+	})
+	typeKeys(t, member, "\x04")
+	await(t, edited)
+
+	redrawn := afterClear(written.String())
+	replied := strings.Index(redrawn, "second context")
+	title := strings.Index(redrawn, "Thread title: Hi")
+	draft := strings.Index(redrawn, "| ")
+	if replied < 0 || title < replied || draft < title {
+		t.Errorf("the screen after the restart is out of order:\n%q", redrawn)
 	}
 }
