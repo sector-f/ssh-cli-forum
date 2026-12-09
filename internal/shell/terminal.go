@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -35,6 +36,7 @@ const tabSpaces = "    "
 // interruptKey and endKey in their place, and handleKey ends the line itself.
 type Terminal struct {
 	t       *term.Terminal
+	keys    *sessionInput
 	input   *keyInput
 	history *History
 	// complete handles every key except interruptKey and endKey, unless ReadText
@@ -51,7 +53,8 @@ type Terminal struct {
 
 // NewTerminal returns a Terminal that reads keys from rw and writes to rw.
 func NewTerminal(rw io.ReadWriter) *Terminal {
-	t := &Terminal{input: &keyInput{r: rw}, history: NewHistory()}
+	keys := newSessionInput(rw)
+	t := &Terminal{keys: keys, input: &keyInput{r: keys}, history: NewHistory()}
 	t.t = term.NewTerminal(struct {
 		io.Reader
 		io.Writer
@@ -87,6 +90,12 @@ func (t *Terminal) ReadText(prompt string) (string, error) {
 // is in ReadLine.
 func (t *Terminal) Write(p []byte) (int, error) {
 	return t.t.Write(p)
+}
+
+// Close stops the goroutine that reads the member's keys, if it is waiting for
+// someone to take them. Call it once.
+func (t *Terminal) Close() {
+	close(t.keys.stop)
 }
 
 // SetSize tells the terminal the width and height of the member's window.
@@ -170,4 +179,105 @@ func (in *keyInput) Read(p []byte) (int, error) {
 // input.
 func (in *keyInput) pressEnter() {
 	in.pending = append([]byte{'\r'}, in.pending...)
+}
+
+// sessionInput is the only reader of the member's keys. Its goroutine reads
+// them and hands each chunk to whoever reads next, so a reader that stops
+// early never loses keys.
+type sessionInput struct {
+	chunks chan []byte
+	stop   chan struct{}
+	// err is the error from the session, or io.EOF if stop was closed. The
+	// goroutine sets it before it closes chunks.
+	err error
+	// pending holds the part of a chunk that the last reader didn't take.
+	pending []byte
+}
+
+// newSessionInput starts the goroutine that reads r.
+func newSessionInput(r io.Reader) *sessionInput {
+	in := &sessionInput{chunks: make(chan []byte), stop: make(chan struct{})}
+	go in.receive(r)
+	return in
+}
+
+// receive sends each chunk that it reads from r on chunks. It closes chunks and
+// returns when r returns an error, or when stop is closed while it waits to
+// send a chunk.
+func (in *sessionInput) receive(r io.Reader) {
+	defer close(in.chunks)
+	for {
+		buf := make([]byte, 1024)
+		n, err := r.Read(buf)
+		if n > 0 {
+			select {
+			case in.chunks <- buf[:n]:
+			case <-in.stop:
+				in.err = io.EOF
+				return
+			}
+		}
+		if err != nil {
+			in.err = err
+			return
+		}
+	}
+}
+
+// Read returns the member's next keys. It blocks until keys arrive.
+func (in *sessionInput) Read(p []byte) (int, error) {
+	return in.read(p, nil)
+}
+
+// read is like Read, but it returns io.EOF once closed is closed. It keeps any
+// keys that arrive at that moment in pending.
+func (in *sessionInput) read(p []byte, closed <-chan struct{}) (int, error) {
+	if len(in.pending) == 0 {
+		select {
+		case chunk, ok := <-in.chunks:
+			if !ok {
+				return 0, in.err
+			}
+			in.pending = chunk
+		case <-closed:
+		}
+	}
+	select {
+	case <-closed:
+		return 0, io.EOF
+	default:
+	}
+	n := copy(p, in.pending)
+	in.pending = in.pending[n:]
+	return n, nil
+}
+
+// borrow returns a reader of the member's keys that can stop waiting. After
+// Close, its Read returns io.EOF at once, and keys that it didn't read stay
+// for the next reader. Only one reader may read at a time.
+func (in *sessionInput) borrow() *borrowedInput {
+	return &borrowedInput{in: in, closed: make(chan struct{})}
+}
+
+// borrowedInput is the reader that sessionInput.borrow returns.
+type borrowedInput struct {
+	in     *sessionInput
+	closed chan struct{}
+	// mu is held during each Read, so that Close can wait for a Read that is in
+	// progress.
+	mu sync.Mutex
+}
+
+func (b *borrowedInput) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.in.read(p, b.closed)
+}
+
+// Close ends a Read that is waiting for keys, and returns once no Read is in
+// progress, so that the next reader can start. Call it once.
+func (b *borrowedInput) Close() {
+	close(b.closed)
+	b.mu.Lock()
+	defer b.mu.Unlock()
 }

@@ -10,6 +10,10 @@ import (
 func newTerminal(sess ssh.Session) *shell.Terminal {
 	pty, windows, _ := sess.Pty() // activeterm middleware guarantees a PTY
 	t := shell.NewTerminal(sess)
+	go func() {
+		<-sess.Context().Done()
+		t.Close()
+	}()
 	_ = t.SetSize(pty.Window.Width, pty.Window.Height)
 	go func() {
 		for w := range windows { // closed when the session ends
